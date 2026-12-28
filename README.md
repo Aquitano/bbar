@@ -49,7 +49,7 @@ bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for
 
 ## Build it yourself
 
-You need [mise](https://mise.jdx.dev), Rust, the MSVC toolchain and LLVM. Clone blood-tree beside bbar.
+You need [mise](https://mise.jdx.dev), Rust, PowerShell 7, the MSVC toolchain and LLVM. Clone blood-tree beside bbar.
 
 ```sh
 git clone https://github.com/Aquitano/bbar.git

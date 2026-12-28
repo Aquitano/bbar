@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\.."
 $tree = Resolve-Path ..\blood-tree
 $env:PATH = "$(Split-Path (mise which blood));$env:PATH"
+mise run fetch
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $env:CARGO_TARGET_DIR = "$PWD\target\package"
 $env:RUSTFLAGS = "--remap-path-prefix=$HOME=home --remap-path-prefix=$HOME\.cargo=cargo --remap-path-prefix=$PWD=bbar --remap-path-prefix=$tree=blood-tree"
 cargo build --release --locked
