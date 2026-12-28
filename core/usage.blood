@@ -1,0 +1,144 @@
+/// What the user opens, so that it comes first the next time, and the names and hotkeys they gave.
+namespace bbar
+
+/// After two weeks, opening something counts half.
+priv const HALF_LIFE: f64 = 1_209_600.0
+/// More queries than this are not remembered.
+priv const MOST_QUERIES: u64 = 500
+
+pub struct Habit {
+    pub id: str
+    /// How often it was opened, where older times count less. Right at the time `at`.
+    pub count: f64
+    pub at: u64
+}
+
+/// What the user last opened after typing `query`.
+pub struct Pick { pub query: str, pub id: str }
+
+/// A short name or a hotkey for something.
+pub struct Name {
+    /// `ff`, or `ctrl+alt+f` for a hotkey.
+    pub word: str
+    pub is_key: bool
+    pub kind: str
+    pub id: str
+    pub title: str
+}
+
+pub fn Name.is_alias(n: Name) -> bool { !n.is_key }
+
+/// Raycast has Alt+Space, and both should run while someone compares them.
+priv const HOTKEY: str = "alt+shift+space"
+
+pub struct Usage {
+    priv file: str
+    /// The keys that open the window from anywhere.
+    pub hotkey: str
+    pub habits: Vec<Habit>
+    pub picks: Vec<Pick>
+    pub names: Vec<Name>
+}
+
+pub fn Usage.open(folder: str) -> Usage needs { std.sys.Fs } {
+    let file = std.path.join(folder, "bbar.txt")
+    let text = open_text(mut file)
+    Usage.parse(move file, text)
+}
+
+pub fn Usage.parse(move file: str, text: str) -> Usage {
+    let usage = Usage { file: move file, hotkey: HOTKEY, habits: [], picks: [], names: [] }
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && parts[0] == "hotkey" { usage.hotkey = parts[1].clone() }
+        if parts.len() == 5 && (parts[0] == "alias" || parts[0] == "keys") {
+            usage.names.push(Name { word: parts[1].clone(), is_key: parts[0] == "keys", kind: parts[2].clone(), id: parts[3].clone(), title: parts[4].clone() })
+        }
+        if parts.len() != 3 { continue }
+        if parts[0] == "?" {
+            usage.picks.push(Pick { query: parts[1].clone(), id: parts[2].clone() })
+            continue
+        }
+        let count = std.num.parse_f64(parts[0]) ?? 0.0
+        let at = std.num.parse_u64(parts[1]) ?? 0
+        if count > 0.0 && std.f64.is_finite(count) { usage.habits.push(Habit { id: parts[2].clone(), count, at }) }
+    }
+    usage
+}
+
+pub fn Usage.text(u: Usage) -> str {
+    let out = "hotkey\t${u.hotkey}\n"
+    for h in u.habits {
+        std.text.push_f64(mut out, h.count, 4)
+        out.push("\t${h.at}\t${h.id}\n")
+    }
+    for n in u.names { out.push("${if n.is_key { "keys" } else { "alias" }}\t${n.word}\t${n.kind}\t${n.id}\t${n.title}\n") }
+    for p in u.picks { out.push("?\t${p.query}\t${p.id}\n") }
+    out
+}
+
+pub fn Bar.save_usage(mut b: Bar) { b.unsaved.push((b.usage.file.clone(), b.usage.text())) }
+
+/// How often `id` was opened lately.
+pub fn Usage.weight(u: Usage, id: str, now: u64) -> f64 {
+    for h in u.habits {
+        if h.id == id { return h.weight(now) }
+    }
+    0.0
+}
+
+pub fn Habit.weight(h: Habit, now: u64) -> f64 {
+    let age = if now > h.at { now - h.at } else { 0 }
+    h.count * std.f64.exp2(-age.to_f64() / HALF_LIFE)
+}
+
+pub fn Usage.add(mut u: Usage, id: str, query: str, now: u64) {
+    // These would break the file.
+    if id.contains("\t") || id.contains("\n") { return }
+    let count = u.weight(id, now) + 1.0
+    u.habits.retain { h => h.id != id }
+    // Whatever nobody opened for months makes room.
+    u.habits.retain { h => h.weight(now) > 0.02 }
+    u.habits.push(Habit { id: id.clone(), count, at: now })
+    let typed = std.text.lower(query.trim())
+    if typed.is_empty() || typed.contains("\t") || typed.contains("\n") { return }
+    u.picks.retain { p => p.query != typed }
+    if u.picks.len() >= MOST_QUERIES { let _ = try u.picks.remove(0) }
+    u.picks.push(Pick { query: move typed, id: id.clone() })
+}
+
+pub fn Usage.forget(mut u: Usage, id: str) {
+    u.habits.retain { h => h.id != id }
+    u.picks.retain { p => p.id != id }
+}
+
+/// Whether the user opened `id` the last time they typed this, which has to be in lower case.
+pub fn Usage.is_pick(u: Usage, typed: str, id: str) -> bool {
+    for p in u.picks {
+        if p.query == typed { return p.id == id }
+    }
+    false
+}
+
+/// Gives something a name or a hotkey instead of its last one. An empty word only takes the last one away.
+pub fn Usage.name(mut u: Usage, word: str, is_key: bool, row: Row) {
+    u.names.retain { n => n.is_key != is_key || n.word != word && (n.kind != row.kind || n.id != row.id) }
+    if word.is_empty() { return }
+    u.names.push(Name { word: word.clone(), is_key, kind: row.kind.clone(), id: row.id.clone(), title: row.title.clone() })
+}
+
+pub fn Usage.is_alias(u: Usage, typed: str, kind: str, id: str) -> bool {
+    for n in u.names { if !n.is_key && n.word == typed && n.kind == kind && n.id == id { return true } }
+    false
+}
+
+/// What stands beside the name: the short name, or else the hotkey.
+pub fn Usage.tag_of(u: Usage, kind: str, id: str) -> str {
+    let tag = ""
+    for n in u.names {
+        if n.kind != kind || n.id != id { continue }
+        if !n.is_key { return n.word.clone() }
+        tag = label(n.word)
+    }
+    tag
+}

@@ -1,0 +1,115 @@
+/// How a feature becomes part of bbar.
+///
+/// A plugin is one file with the functions below and one line in `plugins`. For every letter the list starts empty,
+/// and each plugin adds its rows, in this order. None of them sees or changes what another one did, so nothing has to
+/// be kept in step. A plugin cannot write files or call Windows either: it returns effects, which `Session.on` lists,
+/// or leaves them in `Bar.effects`, and the files to write in `Bar.unsaved`.
+namespace bbar
+
+pub struct Plugin {
+    /// Also the name of the view that has only its rows, which the command `show:name` opens.
+    pub name: str
+    /// What the empty search field says in that view.
+    pub hint: str
+    /// What it adds to the list of everything there is. It also does what these commands say.
+    pub commands: fn() -> Vec<Item>
+    pub rows: fn(mut Bar, Ask) -> Vec<Row>
+    /// What can be done with a row, where Enter does the first one. Empty for the rows of others.
+    pub actions: fn(Row) -> Vec<Action>
+    /// Does an action with one of its rows or commands, and returns the effects.
+    pub act: fn(mut Bar, Row, str) -> str
+    /// What stands beside the list for a row.
+    pub preview: fn(Bar, Row) -> Option<Preview>
+    /// Hears of every event with its text and the time, also of the answer to `get`. The list is made again after it.
+    pub on: fn(mut Bar, str, str, u64) -> ()
+}
+
+/// A plugin that does nothing. With `..idle()` the others only name what they do.
+pub fn idle() -> Plugin {
+    Plugin { name: "", hint: "", commands: no_commands, rows: no_rows, actions: no_actions, act: no_effects, preview: no_preview, on: no_change }
+}
+
+priv fn no_commands() -> Vec<Item> { [] }
+priv fn no_rows(mut _b: Bar, _: Ask) -> Vec<Row> { [] }
+priv fn no_actions(_: Row) -> Vec<Action> { [] }
+priv fn no_effects(mut _b: Bar, _: Row, _: str) -> str { "" }
+priv fn no_preview(_: Bar, _: Row) -> Option<Preview> { .None }
+priv fn no_change(mut _b: Bar, _: str, _: str, _: u64) {}
+
+/// What the rows have to fit.
+pub struct Ask {
+    /// In lower case, without spaces around it.
+    pub typed: str
+    /// As it was typed.
+    pub text: str
+    /// The plugin whose view is open, or nothing.
+    pub view: str
+    /// What blood-tree found.
+    pub files: str
+    pub now: u64
+    /// Whether a plugin before this one had the answer to a question.
+    pub is_answered: bool
+}
+
+pub struct Action { id: str, title: str, icon: str, keys: str }
+
+pub struct Preview {
+    /// `text`, or `image` with the name of its file.
+    pub kind: str
+    pub body: str
+    /// Names and values that stand below it.
+    pub facts: Vec<(str, str)>
+}
+
+pub fn plugins() -> Vec<Plugin> { [answers(), apps(), system(), snippets(), windows(), clips(), files(), web()] }
+
+/// Opens something and closes the window.
+pub fn run(verb: str, target: str, title: str) -> str { "hide\nrun\t$verb\t$target\t$title\n" }
+
+/// Copies one line and closes the window.
+pub fn copy(line: str) -> str { "copy\t$line\nhide\n" }
+
+/// Closes the window and does `paste` or `copy` with a `text`, `files` with a path on each line, or an `image` and its file.
+pub fn put(action: str, kind: str, file: str, text: str) -> str { "hide\nput\t$action\t$kind\t$file\t${escape(text)}\n" }
+
+/// Gets what is at an address, and brings it as an event with this name. Its text is empty when there was no answer.
+pub fn get(event: str, address: str) -> str { "get\t$event\t$address\n" }
+
+/// Whether these rows belong here: in the plugin's own view, or among everything once something is typed.
+pub fn Ask.is_for(a: Ask, name: str) -> bool { a.view == name || a.view.is_empty() && !a.typed.is_empty() }
+
+pub fn actions_of(row: Row) -> Vec<Action> {
+    for p in plugins() {
+        let find = p.actions
+        let actions = find(row)
+        if !actions.is_empty() { return actions.clone() }
+    }
+    if row.kind == "command" { run_command() } else { [] }
+}
+
+pub fn run_command() -> Vec<Action> { [Action { id: "open", title: "Run Command", icon: "open", keys: "enter" }] }
+
+pub fn Bar.act(mut b: Bar, row: Row, action: str) -> str {
+    for p in plugins() {
+        if !p.has(row) { continue }
+        let act = p.act
+        return act(mut b, row, action)
+    }
+    ""
+}
+
+priv fn Plugin.has(p: Plugin, row: Row) -> bool {
+    let make = p.commands
+    if row.kind == "command" { for c in make() { if c.id == row.id { return true } } }
+    let find = p.actions
+    !find(row).is_empty()
+}
+
+pub fn Bar.preview_of(b: Bar, row: Row) -> Option<Preview> {
+    for p in plugins() {
+        let make = p.preview
+        let preview = make(b, row)
+        if preview.is_some() { return preview.clone() }
+    }
+    .None
+}

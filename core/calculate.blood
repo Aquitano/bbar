@@ -1,0 +1,525 @@
+/// The calculator: numbers, units and percentages, the way people type them.
+namespace bbar
+
+@derive(Copy)
+struct NotMath {}
+
+priv enum Token {
+    Number { value: f64, text: str, is_code: bool }
+    Word(str)
+    Sign(u8)
+}
+
+priv struct Amount {
+    n: f64
+    unit: Option<Unit>
+    is_percent: bool = false
+}
+
+/// Longer text is not a sum, and deeper brackets could use up the stack.
+priv const LONGEST: u64 = 200
+priv const DEEPEST: u64 = 30
+
+priv struct Reader {
+    tokens: Vec<Token>
+    at: u64
+    depth: u64
+    /// Whether there is anything to work out. A number alone is no question.
+    is_sum: bool
+    rates: Rates
+}
+
+/// The answer, or `None` when the text is no calculation.
+///
+/// `money` is the code of the user's own currency.
+pub fn calculate(text: str, has_comma: bool, rates: Rates, money: str) -> Option<Answer> {
+    // Always, and not 3.43.
+    if text.len() > LONGEST || text.trim() == "24/7" || is_date_or_phone(without_equals(text)) { return .None }
+    (try work_out(text, has_comma, rates, money)).ok()
+}
+
+/// `text` without the equals signs and question marks that some people start or end with.
+priv fn without_equals(text: str) -> str {
+    let t = text.trim()
+    if t.starts_with("=") { t = t[1..t.len()].clone() }
+    while t.ends_with("=") || t.ends_with("?") { t = t[0..t.len() - 1].trim() }
+    t
+}
+
+priv fn is_year(n: u64) -> bool { n >= 1900 && n <= 2100 }
+
+/// Whether this is a date, a month, the years of a season or a phone number: 24-12-2026, 2026/12/24, 12/2026, 2025/26, 2025-2026 and 061/234567.
+priv fn is_date_or_phone(text: str) -> bool {
+    let sign = if text.contains("/") { "/" } else { "-" }
+    let n: Vec<u64> = []
+    let has_zero = false
+    for part in text.trim().split(sign) {
+        let .Some(value) = (try std.num.parse_u64(part)).ok() else { return false }
+        if part.len() > 1 && part.starts_with("0") { has_zero = true }
+        n.push(value)
+    }
+    if has_zero { return n.len() > 1 }
+    if n.len() == 2 && is_year(n[0]) { return n[1] == (if sign == "/" { (n[0] + 1) % 100 } else { n[0] + 1 }) }
+    if n.len() == 2 { return sign == "/" && n[0] >= 1 && n[0] <= 12 && is_year(n[1]) }
+    n.len() == 3 && n[1] >= 1 && n[1] <= 31 && (is_year(n[2]) && n[0] >= 1 && n[0] <= 31 || is_year(n[0]) && n[2] >= 1 && n[2] <= 31)
+}
+
+/// Takes away how a computer rounds: an f64 has 15 good digits, and `most` is the largest number that went in. 0.3 - 0.1 - 0.2 is 0.
+priv fn tidy(n: f64, most: f64, digits: f64) -> f64 {
+    if most <= 0.0 || most >= 1e15 || most < 1e-200 { return n }
+    let by = std.f64.pow(10.0, digits - 1.0 - std.f64.floor(std.f64.log10(most)))
+    std.f64.round(n * by) / by
+}
+
+priv fn work_out(text: str, has_comma: bool, rates: Rates, money: str) -> Answer fails { NotMath } {
+    let r = Reader { tokens: with_pounds(tokens_of(without_equals(text), has_comma)?, rates), at: 0, depth: 0, is_sum: false, rates: rates.clone() }
+    let from = r.sum()?
+    if r.is_bridge(r.at) {
+        r.at += 1
+        let target = r.unit()?
+        r.end()?
+        return converted(r, from, target, has_comma)?
+    }
+    r.end()?
+    if from.unit is .Some(u) {
+        // An amount in another currency is a question about one's own.
+        if u.measure == .Money && u.sign != money && rates.unit(std.text.lower(money)) is .Some(own) { return converted(r, from, own, has_comma)? }
+    }
+    if !r.is_sum || !std.f64.is_finite(from.n) { fail NotMath {} }
+    let n = if from.is_percent { from.n / 100.0 } else { from.n }
+    let shown = number(n, 10, has_comma, true)
+    Answer {
+        question: r.question(), shown: match from.unit { .Some(u) => "$shown ${u.sign_for(shown)}", .None => shown }, plain: number(n, 10, has_comma, false),
+        left: "Expression", right: match from.unit { .Some(u) => u.label.clone(), .None => "Result" },
+    }
+}
+
+priv fn converted(r: Reader, from: Amount, target: Unit, has_comma: bool) -> Answer fails { NotMath } {
+    if target.measure == .Base {
+        if from.unit.is_some() || from.is_percent { fail NotMath {} }
+        let code = in_base(from.n, target.size)?
+        return Answer { question: r.question(), shown: code.clone(), plain: code, left: "Number", right: target.label.clone() }
+    }
+    let .Some(unit) = from.unit else { fail NotMath {} }
+    let n = change(from.n, unit, target)?
+    if !std.f64.is_finite(n) { fail NotMath {} }
+    let is_money = target.measure == .Money
+    // Nobody measures a room to a billionth, but small numbers need their digits.
+    let digits: u64 = if std.f64.abs(n) >= 1.0 { whole_digits(n) + (if is_money { 2 } else { 4 }) } else if is_money { 3 } else { 6 }
+    let shown = number(n, digits, has_comma, true)
+    Answer {
+        question: r.question(), shown: "$shown ${target.sign_for(shown)}", plain: number(n, digits, has_comma, false),
+        left: unit.label.clone(), right: if is_money { "${target.label}, ${r.rates.day}" } else { target.label.clone() },
+    }
+}
+
+/// `1 day`, and `2 days`.
+priv fn Unit.sign_for(u: Unit, shown: str) -> str { if shown == "1" && u.sign.len() > 3 && u.sign.ends_with("s") { u.sign[0..u.sign.len() - 1].clone() } else { u.sign.clone() } }
+
+/// Pounds are money beside another currency, and a weight otherwise.
+priv fn with_pounds(tokens: Vec<Token>, rates: Rates) -> Vec<Token> {
+    let is_money = false
+    for t in tokens { if t is .Word(w) && rates.unit(w).is_some() { is_money = true } }
+    if !is_money { return tokens.clone() }
+    let out: Vec<Token> = []
+    for t in tokens { out.push(if t is .Word(w) && (w == "pound" || w == "pounds") { .Word("gbp") } else { t.clone() }) }
+    out
+}
+
+priv fn change(n: f64, from: Unit, to: Unit) -> f64 fails { NotMath } {
+    if from.measure != to.measure || from.size == 0.0 || to.size == 0.0 { fail NotMath {} }
+    (n * from.size + from.offset - to.offset) / to.size
+}
+
+// Reading
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Letters of words. Every byte of a letter outside ASCII is above 127.
+priv fn is_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b > 127 }
+
+priv fn tokens_of(text: str, has_comma: bool) -> Vec<Token> fails { NotMath } {
+    // These look like more than one letter to the loop below.
+    let s = text.replace("×", "*").replace("÷", "/").replace("−", "-").replace("·", "*").replace("π", "pi").replace("√", "sqrt ").replace("**", "^").replace("$$", " usd ").replace("£", " gbp ").replace("\"", " in ").replace("fl oz", "floz")
+    let out: Vec<Token> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        let from = at
+        if b == ' ' { at += 1; continue }
+        if b == '0' && at + 2 < s.len() && (s.byte(at + 1) == 'x' || s.byte(at + 1) == 'X' || s.byte(at + 1) == 'b' || s.byte(at + 1) == 'B') {
+            at += 2
+            while at < s.len() && (is_digit(s.byte(at)) || is_letter(s.byte(at))) { at += 1 }
+            let word = s[from..at].clone()
+            out.push(.Number { value: code_value(word)?, text: move word, is_code: true })
+        } else if is_digit(b) || (b == '.' || b == ',') && at + 1 < s.len() && is_digit(s.byte(at + 1)) {
+            while at < s.len() && (is_digit(s.byte(at)) || (s.byte(at) == '.' || s.byte(at) == ',') && at + 1 < s.len() && is_digit(s.byte(at + 1))) { at += 1 }
+            let digits = s[from..at].clone()
+            out.push(.Number { value: value_of(digits, has_comma)?, text: move digits, is_code: false })
+        } else if is_letter(b) {
+            while at < s.len() && is_letter(s.byte(at)) { at += 1 }
+            let word = std.text.lower(s[from..at])
+            // A small b after a large letter is a bit.
+            match s[from..at] { "Mb" => { word = "mbit" }, "Gb" => { word = "gbit" }, "Tb" => { word = "tbit" }, "Kb" => { word = "kbit" }, _ => () }
+            // 12 x 4, but 1920x1080 is a size.
+            let next = at
+            while next < s.len() && s.byte(next) == ' ' { next += 1 }
+            if word == "x" && next > at && from > 0 && s.byte(from - 1) == ' ' && next < s.len() && is_digit(s.byte(next)) && !out.is_empty() && (out[out.len() - 1] is .Number { .. } || out[out.len() - 1] is .Word(k) && k == "k") { out.push(.Sign('*')); continue }
+            // `km/h`, `m/s` and `m2` are one word, but only as a whole.
+            for end in ["/h", "/s", "2"] {
+                let long = "$word$end"
+                let is_there = has_at(s, at, end)
+                let is_over = at + end.len() >= s.len() || !is_letter(s.byte(at + end.len())) && !is_digit(s.byte(at + end.len()))
+                if is_there && is_over && unit_of(long).is_some() { word = long; at += end.len(); break }
+            }
+            out.push(.Word(move word))
+        } else {
+            match b {
+                '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' => out.push(.Sign(b))
+                _ => fail NotMath {}
+            }
+            at += 1
+        }
+    }
+    out
+}
+
+/// Compares bytes, because `at` can be inside a letter that `text` does not end before.
+priv fn has_at(text: str, at: u64, part: str) -> bool {
+    if at + part.len() > text.len() { return false }
+    for i in 0..part.len() {
+        if text.byte(at + i) != part.byte(i) { return false }
+    }
+    true
+}
+
+/// `0xff` and `0b101`.
+priv fn code_value(word: str) -> f64 fails { NotMath } {
+    let base: u64 = if word.byte(1) == 'x' || word.byte(1) == 'X' { 16 } else { 2 }
+    // Above 2^53 not every whole number has an `f64`.
+    if word.len() > 15 && base == 16 { fail NotMath {} }
+    if word.len() > 54 { fail NotMath {} }
+    if word.len() == 2 { fail NotMath {} }
+    let n: u64 = 0
+    for i in 2..word.len() {
+        let b = word.byte(i)
+        let digit: u64 = if is_digit(b) { (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u64() + 10 } else { 99 }
+        if digit >= base { fail NotMath {} }
+        n = n * base + digit
+    }
+    n.to_f64()
+}
+
+/// Both 1,234.5 and 1.234,5 are numbers. `has_comma` decides when only the user's country can.
+priv fn value_of(digits: str, has_comma: bool) -> f64 fails { NotMath } {
+    // A phone number.
+    if digits.len() > 3 && digits.byte(0) == '0' && is_digit(digits.byte(1)) { fail NotMath {} }
+    let commas: u64 = 0
+    let dots: u64 = 0
+    let last: u64 = 0
+    for i in 0..digits.len() {
+        if digits.byte(i) == ',' { commas += 1; last = i }
+        if digits.byte(i) == '.' { dots += 1; last = i }
+    }
+    let has_point = commas + dots > 0
+    if commas > 0 && dots > 0 {
+        // The one that comes last starts the fraction, so it is there once.
+        if (if digits.byte(last) == ',' { commas } else { dots }) != 1 { fail NotMath {} }
+    } else if commas + dots > 1 {
+        has_point = false
+        // 192.168.0.1 is no number.
+        for group in std.text.split_whitespace(digits.replace(",", " .").replace(".", " .")) { if group.starts_with(".") && group.len() != 4 { fail NotMath {} } }
+    } else if has_point {
+        let is_own = (digits.byte(last) == ',') == has_comma
+        if !is_own && digits.len() - last == 4 && last >= 1 && last <= 3 && digits.byte(0) != '0' { has_point = false }
+    }
+    let clean = std.bytes.Bytes.new()
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        if is_digit(b) { clean.push_byte(b) } else if has_point && i == last { clean.push_byte('.') }
+    }
+    std.num.parse_f64_bytes(clean) catch { _ => fail NotMath {} }
+}
+
+// Working out, from what binds least to what binds most
+
+priv fn Reader.sign(r: Reader) -> u8 {
+    match r.tokens.get_view(r.at) { .Some(.Sign(b)) => b, _ => 0 }
+}
+
+priv fn Reader.word_is(r: Reader, word: str) -> bool {
+    match r.tokens.get_view(r.at) { .Some(.Word(w)) => w == word, _ => false }
+}
+
+priv fn Reader.unit_of(r: Reader, word: str) -> Option<Unit> { if unit_of(word) is .Some(u) { .Some(u) } else { r.rates.unit(word) } }
+
+priv fn Reader.end(r: Reader) fails { NotMath } { if r.at != r.tokens.len() { fail NotMath {} } }
+
+priv fn Reader.unit(mut r: Reader) -> Unit fails { NotMath } {
+    let found = match r.tokens.get_view(r.at) { .Some(.Word(w)) => r.unit_of(w), _ => Option<Unit>.None }
+    let .Some(u) = found else { fail NotMath {} }
+    r.at += 1
+    u
+}
+
+priv fn Reader.sum(mut r: Reader) -> Amount fails { NotMath } {
+    let left = r.product()?
+    let most = std.f64.abs(left.n)
+    while r.sign() == '+' || r.sign() == '-' {
+        let is_minus = r.sign() == '-'
+        r.at += 1
+        r.is_sum = true
+        let right = r.product()?
+        let n = if right.is_percent && !left.is_percent {
+            // 80 + 15% means 15% of the 80.
+            left.n * right.n / 100.0
+        } else if left.unit is .Some(a) {
+            let .Some(b) = right.unit else { fail NotMath {} }
+            // Degrees do not add up.
+            if a.measure == .Temperature { fail NotMath {} }
+            change(right.n, b, a)?
+        } else if right.unit.is_some() || right.is_percent != left.is_percent {
+            fail NotMath {}
+        } else {
+            right.n
+        }
+        left.n = if is_minus { left.n - n } else { left.n + n }
+        most = std.f64.max(most, std.f64.max(std.f64.abs(n), std.f64.abs(left.n)))
+        left.n = tidy(left.n, most, 15.0)
+    }
+    left
+}
+
+priv fn Reader.product(mut r: Reader) -> Amount fails { NotMath } {
+    let left = r.negative()?
+    loop {
+        let sign = r.sign()
+        let is_of = r.word_is("of") || r.word_is("von")
+        // 2(3 + 4) and 2 pi
+        let is_joined = sign == '(' || r.starts_name()
+        if sign != '*' && sign != '/' && sign != '%' && !is_of && !is_joined { break }
+        if !is_joined { r.at += 1 }
+        r.is_sum = true
+        let right = r.negative()?
+        let a = if left.is_percent { left.n / 100.0 } else { left.n }
+        let b = if right.is_percent { right.n / 100.0 } else { right.n }
+        let unit: Option<Unit> = .None
+        if sign == '/' {
+            if b == 0.0 { fail NotMath {} }
+            if right.unit is .Some(u) {
+                let .Some(v) = left.unit else { fail NotMath {} }
+                if u.measure == .Temperature { fail NotMath {} }
+                b = change(right.n, u, v)?
+                if b == 0.0 { fail NotMath {} }
+            } else {
+                unit = left.unit.clone()
+            }
+            left = Amount { n: a / b, unit: move unit }
+        } else if sign == '%' {
+            if b == 0.0 || left.unit.is_some() || right.unit.is_some() { fail NotMath {} }
+            left = Amount { n: a % b, unit: .None }
+        } else {
+            if left.unit.is_some() && right.unit.is_some() { fail NotMath {} }
+            unit = if left.unit.is_some() { left.unit.clone() } else { right.unit.clone() }
+            left = Amount { n: a * b, unit: move unit }
+        }
+    }
+    left
+}
+
+priv fn Reader.starts_name(r: Reader) -> bool {
+    match r.tokens.get_view(r.at) { .Some(.Word(w)) => w == "pi" || is_function(w), _ => false }
+}
+
+priv fn Reader.negative(mut r: Reader) -> Amount fails { NotMath } {
+    r.depth += 1
+    if r.depth > DEEPEST { fail NotMath {} }
+    let sign = r.sign()
+    let value = if sign == '-' || sign == '+' {
+        r.at += 1
+        let v = r.negative()?
+        if sign == '-' { v.n = -v.n }
+        v
+    } else {
+        r.power()?
+    }
+    r.depth -= 1
+    value
+}
+
+priv fn Reader.power(mut r: Reader) -> Amount fails { NotMath } {
+    let base = r.single()?
+    if r.sign() != '^' { return base }
+    r.at += 1
+    r.is_sum = true
+    let by = r.negative()?
+    if base.unit.is_some() || by.unit.is_some() || base.is_percent || by.is_percent { fail NotMath {} }
+    Amount { n: std.f64.pow(base.n, by.n), unit: .None }
+}
+
+/// A number, a name or brackets, and what belongs to it.
+priv fn Reader.single(mut r: Reader) -> Amount fails { NotMath } {
+    let .Some(token) = r.tokens.get_cloned(r.at) else { fail NotMath {} }
+    r.at += 1
+    let n = match token {
+        .Number { value, is_code, .. } => {
+            if is_code { r.is_sum = true }
+            if r.word_is("k") && !r.is_bridge(r.at + 1) { r.at += 1; value * 1000.0 } else { value }
+        }
+        .Word(w) => {
+            if w == "pi" { std.f64.PI } else if w == "e" { std.f64.E } else if is_function(w) {
+                r.is_sum = true
+                let of = r.negative()?
+                if of.unit.is_some() || of.is_percent { fail NotMath {} }
+                apply(w, of.n)
+            } else if !is_other_word(w) && r.rates.unit(w) is .Some(u) {
+                // $50 has its sign first.
+                let .Some(.Number { value, .. }) = r.tokens.get_cloned(r.at) else { fail NotMath {} }
+                r.at += 1
+                return Amount { n: value, unit: .Some(u) }
+            } else {
+                fail NotMath {}
+            }
+        }
+        .Sign(b) => {
+            if b != '(' { fail NotMath {} }
+            let inner = r.sum()?
+            if r.sign() != ')' { fail NotMath {} }
+            r.at += 1
+            if inner.unit.is_some() || inner.is_percent { return inner }
+            inner.n
+        }
+    }
+    // 17 % 5 is what remains, and 17% alone is a share.
+    if r.sign() == '%' && !r.starts_value(r.at + 1) {
+        r.at += 1
+        r.is_sum = true
+        return Amount { n, unit: .None, is_percent: true }
+    }
+    // In `5 in to cm` the first word is a unit, and in `5 ft in cm` it is not.
+    let is_bridge = r.word_is("in") && r.starts_word(r.at + 1) && !r.is_bridge(r.at + 1)
+    if !is_bridge && r.tokens.get_view(r.at) is .Some(.Word(w)) {
+        if r.unit_of(w) is .Some(u) {
+            if u.measure == .Base { fail NotMath {} }
+            r.at += 1
+            return Amount { n, unit: .Some(u) }
+        }
+    }
+    Amount { n, unit: .None }
+}
+
+priv fn Reader.starts_value(r: Reader, at: u64) -> bool {
+    match r.tokens.get_view(at) { .Some(.Number { .. }) => true, .Some(.Sign(b)) => b == '(', _ => false }
+}
+
+priv fn Reader.starts_word(r: Reader, at: u64) -> bool { r.tokens.get_view(at) is .Some(.Word(_)) }
+
+priv fn Reader.is_bridge(r: Reader, at: u64) -> bool {
+    match r.tokens.get_view(at) { .Some(.Word(w)) => w == "to" || w == "in" || w == "as" || w == "nach", _ => false }
+}
+
+priv fn is_function(word: str) -> bool {
+    match word { "sqrt" | "sin" | "cos" | "tan" | "ln" | "log" | "abs" | "round" | "floor" | "ceil" => true, _ => false }
+}
+
+priv fn apply(name: str, of: f64) -> f64 {
+    // 0.57 * 100 is a little less than 57 for a computer.
+    let n = tidy(of, std.f64.abs(of), 15.0)
+    match name {
+        "sqrt" => std.f64.sqrt(n)
+        "sin" => turned(std.f64.sin(of), of)
+        "cos" => turned(std.f64.cos(of), of)
+        "tan" => turned(std.f64.tan(of), of)
+        "ln" => std.f64.ln(n)
+        "log" => std.f64.log10(n)
+        "abs" => std.f64.abs(n)
+        "round" => std.f64.round(n)
+        "floor" => std.f64.floor(n)
+        _ => std.f64.ceil(n)
+    }
+}
+
+/// No f64 is exactly π, so its sine is not exactly 0.
+priv fn turned(n: f64, angle: f64) -> f64 { if std.f64.abs(angle) > 1.0 && std.f64.abs(n) < 1e-15 * std.f64.abs(angle) { 0.0 } else { n } }
+
+// Writing
+
+/// How many digits stand before the point, where a lone 0 is none.
+priv fn whole_digits(n: f64) -> u64 {
+    let rest = std.f64.abs(n)
+    let count: u64 = 0
+    while rest >= 1.0 && count < 400 { rest = rest / 10.0; count += 1 }
+    count
+}
+
+/// `digits` counts the ones that matter. More would show how a computer rounds: 0.1 + 0.2 is 0.3.
+priv fn number(n: f64, digits: u64, has_comma: bool, is_grouped: bool) -> str {
+    let size = std.f64.abs(n)
+    let text = ""
+    if size >= 1e15 || size > 0.0 && size < 1e-6 {
+        std.text.push_f64_shortest_compact(mut text, if size < 1.0 { tidy(n, size, digits.to_f64()) } else { n })
+        return if has_comma { text.replace(".", ",") } else { text }
+    }
+    // Zeros right after the point do not count.
+    let whole = whole_digits(n)
+    let places = if digits > whole { digits - whole } else { 0 }
+    let small = size
+    while small > 0.0 && small < 0.1 && places < 15 { small = small * 10.0; places += 1 }
+    std.text.push_f64_trimmed(mut text, n, places.to_u8())
+    if text == "-0" { text = "0" }
+    let point = text.find(".") ?? text.len()
+    let from: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        if is_grouped && i > from && i < point && (point - i) % 3 == 0 { out.push_byte(if has_comma { '.' } else { ',' }) }
+        out.push_byte(if i == point && has_comma { ',' } else { text.byte(i) })
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn in_base(n: f64, base: f64) -> str fails { NotMath } {
+    if n < 0.0 || n > 9007199254740991.0 || n != std.f64.floor(n) { fail NotMath {} }
+    let by = base.to_u64()
+    let rest = n.to_u64()
+    let digits: Vec<u8> = []
+    while digits.is_empty() || rest > 0 {
+        let d = (rest % by).to_u8()
+        digits.push(if d < 10 { '0' + d } else { 'A' + (d - 10) })
+        rest = rest / by
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(if by == 16 { "0x" } else if by == 2 { "0b" } else { "" })
+    for i in 0..digits.len() { out.push_byte(digits[digits.len() - 1 - i]) }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn Reader.question(r: Reader) -> str {
+    let tokens = r.tokens.clone()
+    let out = ""
+    let glued = true
+    for i in 0..tokens.len() {
+        match tokens[i] {
+            .Number { text, .. } => {
+                if !glued { out.push(" ") }
+                out.push(text)
+                glued = false
+            }
+            .Word(w) => {
+                if !glued { out.push(" ") }
+                let is_weak = w == "to" || w == "of" || w == "as" || w == "von" || w == "nach" || w == "in" && i + 1 < tokens.len() && tokens[i + 1] is .Word(_)
+                let name = if w == "pi" { "π" } else { match r.unit_of(w) { .Some(u) => if u.sign.is_empty() { w } else { u.sign_for(if i > 0 && tokens[i - 1] is .Number { text, .. } { text } else { "" }) }, .None => w } }
+                out.push(if is_weak { "\x01$w\x01" } else { name })
+                glued = is_function(w) && i + 1 < tokens.len() && tokens[i + 1] is .Sign('(')
+            }
+            .Sign(b) => {
+                let sign = match b { '*' => "×", '/' => "÷", '-' => "−", '+' => "+", '^' => "^", '%' => "%", '(' => "(", _ => ")" }
+                let is_tight = b == '(' || b == ')' || b == '^' || b == '%' && !(i + 1 < tokens.len() && tokens[i + 1] is .Number { .. })
+                if b == '(' && !glued { out.push(" ") }
+                let is_front = b == '-' && (i == 0 || tokens[i - 1] is .Sign(_) && !(tokens[i - 1] is .Sign(')') || tokens[i - 1] is .Sign('%')))
+                out.push(if is_tight || is_front { sign } else { " \x01$sign\x01" })
+                glued = b == '(' || b == '^' || is_front
+            }
+        }
+    }
+    out
+}
