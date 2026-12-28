@@ -613,6 +613,8 @@ mod tests {
         let (file, broken) = (folder.path().join("clips").join("history"), folder.path().join("clips").join("history.broken"));
         drop(Vault::open(folder.path()));
         std::fs::write(&file, b"broken").unwrap();
+        // There can be one from the last time.
+        std::fs::write(&broken, b"older").unwrap();
         let (mut bbar, _) = bbar(folder.path());
         send(&mut bbar, &[("clip", "text\tA\nnew")]);
         assert!(is_kept(folder.path(), |history| history.contains("new")));

@@ -18,6 +18,10 @@ const HISTORY: &str = "history";
 /// A history that is broken for good. It goes when it is as old as the images may get.
 const BROKEN: &str = "history.broken";
 
+/// What Windows says about a file that another program keeps for itself.
+const SHARING_VIOLATION: i32 = 32;
+const LOCK_VIOLATION: i32 = 33;
+
 pub enum Job {
     /// The whole history as the core writes it.
     Keep(String),
@@ -29,8 +33,9 @@ pub enum Job {
 
 /// Why a file that is there cannot be read.
 enum Unread {
-    /// Perhaps only for now, because another program is using it.
+    /// Only for now, because another program is using it.
     Blocked,
+    /// Damaged, or closed to this user.
     Broken,
 }
 
@@ -65,11 +70,11 @@ impl Vault {
                         Job::Drop(name) => _ = std::fs::remove_file(place.join(name)),
                     }
                 }
-                if let Some(text) = history {
-                    _ = write(&place.join(HISTORY), text.as_bytes());
-                    if text.is_empty() {
-                        _ = std::fs::remove_file(place.join(BROKEN));
-                    }
+                if let Some(text) = history
+                    && write(&place.join(HISTORY), text.as_bytes())
+                    && text.is_empty()
+                {
+                    _ = std::fs::remove_file(place.join(BROKEN));
                 }
             }
         });
@@ -191,7 +196,8 @@ fn read(file: &Path) -> Result<Option<Vec<u8>>, Unread> {
     match std::fs::read(file) {
         Ok(bytes) => crypt(&bytes, false).map(Some).ok_or(Unread::Broken),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(Unread::Blocked),
+        Err(error) if matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION)) => Err(Unread::Blocked),
+        Err(_) => Err(Unread::Broken),
     }
 }
 
