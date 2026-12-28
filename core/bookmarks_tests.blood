@@ -40,6 +40,14 @@ test "the bookmarks of both browsers are there once, and a half written file los
         std.sys.Fs.write(std.path.join(brave, "Bookmarks"), bytes_of("{\"roots\":{\"bookm"))?
         m.read(HOME)
         assert m.list.len() == 3
+        // The other browser still brings what is new, and one that starts with a broken file does not hide it.
+        std.sys.Fs.write(std.path.join(backups, "bookmarks-2026-12-28_1_a==.jsonlz4"), packed("{\"title\":\"New one\",\"uri\":\"https://new.example\"}"))?
+        m.read(HOME)
+        assert m.list.len() == 3 && m.list[2].name == "New one"
+        let late = Bookmarks.none()
+        late.read(HOME)
+        assert late.list.len() == 1
+        std.sys.Fs.write(std.path.join(backups, "bookmarks-2026-12-28_1_a==.jsonlz4"), packed(OF_LIBREWOLF))?
         std.sys.Fs.remove(std.path.join(brave, "Bookmarks"))?
         m.read(HOME)
         assert m.list.len() == 2
@@ -79,4 +87,23 @@ test "a bookmark can have a short name" {
     s.bar.usage.name("mk", false, row)
     let _ = play(mut s, [("typed", "mk")])
     assert s.rows[0].id == "https://zaw.example/"
+}
+
+test "bookmarks are there as soon as they are turned on" {
+    provide { std.sys.MemFs } {
+        let brave = std.path.join(HOME, "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default")
+        std.sys.Fs.make_dir_all(brave)?
+        std.sys.Fs.write(std.path.join(brave, "Bookmarks"), bytes_of(OF_BRAVE))?
+        let s = session()
+        s.bar.place.home = HOME
+        let all = s.bar.settings.clone()
+        all.off = ["bookmarks"]
+        s.bar.use_settings(all)
+        let _ = s.on("windows", "", NOW)
+        assert s.bar.bookmarks.list.is_empty()
+        let _ = s.on("key", "ctrl+,", NOW)
+        for i in 0..s.rows.len() { if s.rows[i].id == "plugin:bookmarks" { s.at = i } }
+        let _ = s.on("key", "enter", NOW)
+        assert s.bar.bookmarks.list.len() == 2
+    }
 }

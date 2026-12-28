@@ -29,48 +29,70 @@ priv struct Roots { bookmark_bar: Mark, other: Mark, synced: Mark }
 priv struct BraveFile { roots: Roots }
 
 pub struct Bookmarks {
+    /// Of all browsers, each address once.
     pub list: Vec<Item>
-    /// The files that the list is from, and when they were written.
-    priv source: str
+    priv sources: Vec<Source>
 }
 
-pub fn Bookmarks.none() -> Bookmarks { Bookmarks { list: [], source: "" } }
+/// What was read of one browser, or of one profile of it.
+priv struct Source {
+    /// Stays the same when the browser starts a new file.
+    folder: str
+    /// The file, when it was written, and its size.
+    stamp: str
+    items: Vec<Item>
+}
 
-/// Reads the files again if one of them changed.
+pub fn Bookmarks.none() -> Bookmarks { Bookmarks { list: [], sources: [] } }
+
+/// Reads each file again that has changed. While one is locked, half written or broken, what it had before stays.
 pub fn Bookmarks.read(mut m: Bookmarks, home: str) needs { std.sys.Fs } {
-    let brave = std.path.join(home, BRAVE)
-    let files: Vec<str> = [brave.clone()]
-    for file in backups(std.path.join(home, LIBREWOLF)) { files.push(file.clone()) }
-    let source = ""
-    for file in files {
+    let files: Vec<(str, str)> = [(BRAVE, std.path.join(home, BRAVE))]
+    for found in backups(std.path.join(home, LIBREWOLF)) { files.push((found.0.clone(), found.1.clone())) }
+    let sources: Vec<Source> = []
+    let is_new = false
+    for (folder, file) in files {
         let looked = try std.sys.Fs.stat(file)
-        if looked is .Ok(about) { source.push("$file ${about.modified.ns}\n") }
-    }
-    if source == m.source { return }
-    let marks: Vec<Mark> = []
-    for file in files {
-        let read = try std.sys.Fs.read(file)
-        let .Ok(bytes) = read else { continue }
-        if file == brave {
-            // Whatever cannot be read may be half written. The last list stays, and the next time tries again.
-            let .Ok(all) = try std.json.decode_bytes<BraveFile>(bytes) else { return }
-            marks.push(all.roots.bookmark_bar.clone())
-            marks.push(all.roots.other.clone())
-            marks.push(all.roots.synced.clone())
-        } else {
-            let .Ok(all) = try std.json.decode_bytes<Mark>(unpack(bytes)) else { return }
-            marks.push(move all)
+        let .Ok(about) = looked else { continue }
+        let stamp = "$file ${about.modified.ns} ${about.len}"
+        let source = Source { folder: folder.clone(), stamp: "", items: [] }
+        for old in m.sources { if old.folder == folder { source = old.clone() } }
+        if source.stamp != stamp && marks_in(file, folder == BRAVE) is .Some(marks) {
+            source.stamp = move stamp
+            source.items.clear()
+            for mark in marks { collect(mark, mut source.items) }
+            is_new = true
         }
+        sources.push(move source)
     }
-    m.source = move source
+    if !is_new && sources.len() == m.sources.len() { return }
+    m.sources = move sources
     m.list.clear()
     let seen: std.Map<str, bool> = std.Map.new()
-    for mark in marks { m.add(mark, mut seen) }
+    for source in m.sources {
+        for item in source.items {
+            if seen.contains(item.id) { continue }
+            let _ = seen.insert(item.id.clone(), true)
+            m.list.push(item.clone())
+        }
+    }
+}
+
+/// `None` when the file cannot be read whole.
+priv fn marks_in(file: str, is_brave: bool) -> Option<Vec<Mark>> needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(file)
+    let .Ok(bytes) = read else { return .None }
+    if is_brave {
+        let .Ok(all) = try std.json.decode_bytes<BraveFile>(bytes) else { return .None }
+        return .Some([all.roots.bookmark_bar.clone(), all.roots.other.clone(), all.roots.synced.clone()])
+    }
+    let .Ok(all) = try std.json.decode_bytes<Mark>(unpack(bytes)) else { return .None }
+    .Some([all.clone()])
 }
 
 /// LibreWolf locks its database, but it writes a copy of the bookmarks every day. This is the last one of each profile.
-priv fn backups(profiles: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
+priv fn backups(profiles: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
     let .Ok(folders) = try std.sys.Fs.list(profiles) else { return out }
     for folder in folders {
         let inside = std.path.join(std.path.join(profiles, folder.name), "bookmarkbackups")
@@ -78,7 +100,10 @@ priv fn backups(profiles: str) -> Vec<str> needs { std.sys.Fs } {
         let last = ""
         // The name starts with the date.
         for file in files { if file.name.ends_with(".jsonlz4") && file.name > last { last = file.name.clone() } }
-        if !last.is_empty() { out.push(std.path.join(inside, last)) }
+        if !last.is_empty() {
+            let file = std.path.join(inside, last)
+            out.push((move inside, move file))
+        }
     }
     out
 }
@@ -91,19 +116,18 @@ priv fn unpack(packed: [u8]) -> Vec<u8> {
     match try lz4.decompress_block(packed[12..packed.len()], std.num.min(length, LARGEST_BACKUP)) { .Ok(text) => text, .Err(_) => [] }
 }
 
-priv fn Bookmarks.add(mut m: Bookmarks, mark: Mark, mut seen: std.Map<str, bool>) {
-    for child in mark.children { m.add(child, mut seen) }
+priv fn collect(mark: Mark, mut into: Vec<Item>) {
+    for child in mark.children { collect(child, mut into) }
     let address = if mark.url.is_empty() { mark.uri.clone() } else { mark.url.clone() }
     // The others are scripts and searches inside the browser.
     if !address.starts_with("https://") && !address.starts_with("http://") { return }
-    if address.contains("\t") || address.contains("\n") || seen.contains(address) { return }
-    let _ = seen.insert(address.clone(), true)
+    if address.contains("\t") || address.contains("\n") { return }
     let site = site_of(address)
     let title = if mark.name.is_empty() { mark.title.clone() } else { mark.name.clone() }
     title = std.text.join(std.text.split_whitespace(title), " ")
     if title.is_empty() { title = site.clone() }
     let words = std.text.join(words_of("$site $title"), " ")
-    m.list.push(Item { kind: "bookmark", id: move address, name: move title, detail: site.clone(), words, icon: "bookmark" })
+    into.push(Item { kind: "bookmark", id: move address, name: move title, detail: site.clone(), words, icon: "bookmark" })
 }
 
 /// The same for a title, an address and what is typed, so that `rust-lang.org` finds `doc.rust-lang.org`.

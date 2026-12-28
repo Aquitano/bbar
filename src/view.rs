@@ -97,7 +97,7 @@ fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
         .fill(if is_selected { selected } else { rest })
         .hover_fill(if is_selected { selected } else { t.hover })
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            s.on("press", &index.to_string(), tx);
+            s.press("press", index, tx);
         });
     let heading = starts_section(s, index).then(|| row().h(SECTION_HEIGHT).px(PAD).pb(4.0).items_end().child(text(item.section.clone()).font(SMALL).color(t.weak).truncate()));
     col().w_full().children(heading).child(body)
@@ -201,7 +201,7 @@ fn footer(s: &State, t: &Theme) -> El {
     let main = (!first.is_empty()).then(|| {
         button("first-action", first)
             .on_press(|s: &mut State, tx: &mut Tx| {
-                s.on("press", &s.model.selected.to_string(), tx);
+                s.press("press", s.model.selected, tx);
             })
             .child(text(first.clone()).font(SMALL).color(t.text))
             .child(cap(icon(&RETURN, 13.0).color(t.weak), t))
@@ -264,7 +264,7 @@ fn panel(s: &State, t: &Theme) -> El {
                 .fill(if is_selected { t.selected } else { Color::TRANSPARENT })
                 .hover_fill(if is_selected { t.selected } else { t.hover })
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.on("press-action", &index.to_string(), tx);
+                    s.press("press-action", index, tx);
                 })
                 .children(icons::glyph(&action.icon).map(|(glyph, _)| icon(glyph, 18.0).color(t.text)))
                 .child(text(action.title.clone()).font(TITLE.lh(18.0)).color(t.text))

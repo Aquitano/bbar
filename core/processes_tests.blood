@@ -52,3 +52,30 @@ test "a port is found among everything else" {
     let _ = play(mut s, [("typed", "port 3000"), ("processes", RUNNING)])
     assert s.rows[0].title == "Port 3000" || s.rows[1].title == "Port 3000"
 }
+
+test "one long press neither opens nor stops anything after the first" {
+    let s = session()
+    let _ = play(mut s, [("typed", "running programs"), ("key", "enter"), ("processes", RUNNING)])
+    for _ in 0..5 { assert play(mut s, [("held", "enter")]) == "used\n" && s.notice.is_empty() }
+    let _ = play(mut s, [("key", "enter")])
+    for _ in 0..5 { assert play(mut s, [("held", "enter")]) == "used\n" }
+    let _ = play(mut s, [("held", "down")])
+    assert s.at == 1 && s.notice.is_empty() && play(mut s, [("held", "backspace")]).is_empty()
+    s.bar.settings.is_vim = true
+    let _ = play(mut s, [("key", "escape"), ("key", "x")])
+    assert s.notice.contains("again") && play(mut s, [("held", "x")]) == "used\n" && play(mut s, [("held", "l")]) == "used\n"
+    let _ = play(mut s, [("held", "k")])
+    assert s.at == 0
+}
+
+test "the first Enter counts for one program only, and Escape takes it back" {
+    let s = session()
+    let two = "port\t3000\tC:\\node.exe\tNode.js\nport\t3000\tC:\\code.exe\tCode\n"
+    let _ = play(mut s, [("typed", "port 3000"), ("processes", two), ("press", "0")])
+    assert !play(mut s, [("press", "1")]).contains("end") && s.notice.contains("Code")
+    let again = looking()
+    let _ = play(mut again, [("typed", "code"), ("key", "enter"), ("key", "escape")])
+    assert again.notice.is_empty() && !play(mut again, [("key", "enter")]).contains("end")
+    let _ = play(mut again, [("key", "escape"), ("typed", "running programs"), ("key", "enter")])
+    assert !play(mut again, [("key", "enter")]).contains("end")
+}

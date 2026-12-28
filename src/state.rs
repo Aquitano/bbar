@@ -24,6 +24,8 @@ pub const PREVIEW: &str = "preview";
 const PAUSE: Duration = Duration::from_millis(40);
 /// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
 const FRESH: Duration = Duration::from_secs(60);
+/// As long as Windows waits for the second click of two.
+const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
 const MARGIN: f32 = 170.0;
 /// How long a program may take to paste a snippet before the clipboard gets back what was in it.
@@ -43,8 +45,10 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
-    /// Whether the core wants to know what is copied.
+    /// Whether the core wants to know what is copied. It says so at the start.
     follows: bool,
+    /// When something was clicked last.
+    pressed: Option<Instant>,
     hotkey: Option<ShortcutId>,
     /// The hotkeys of single rows.
     shortcuts: HashMap<String, ShortcutId>,
@@ -90,7 +94,8 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
-            follows: true,
+            follows: false,
+            pressed: None,
             hotkey: None,
             shortcuts: HashMap::new(),
             windows: Latest::default(),
@@ -236,7 +241,15 @@ impl State {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        keys(event, tx).is_some_and(|keys| self.on("key", &keys, tx))
+        let kind = if tx.key_repeat() { "held" } else { "key" };
+        keys(event, tx).is_some_and(|keys| self.on(kind, &keys, tx))
+    }
+
+    /// Does what a click on a row or an action does. The second one of a double click is not an answer to anything.
+    pub fn press(&mut self, event: &str, index: usize, tx: &mut Tx) {
+        if self.pressed.replace(Instant::now()).is_none_or(|last| last.elapsed() > DOUBLE) {
+            self.on(event, &index.to_string(), tx);
+        }
     }
 
     /// Unique even if the same path comes twice.
@@ -265,13 +278,15 @@ impl State {
         let Some(app) = self.app.clone() else { return };
         std::thread::spawn(move || {
             let result = stopped.map(|[file, port, title]| match processes::end(&file, &port) {
-                Ok(()) => ("say", format!("{title} was stopped")),
+                Ok(true) => ("say", format!("{title} was stopped")),
+                Ok(false) => ("say", format!("{title} had already stopped")),
                 Err(error) => ("failed", format!("{title} still runs. {error}")),
             });
             let list = processes::list();
             app.update(move |s, tx| {
                 s.on("processes", &list, tx);
-                if let Some((event, text)) = result {
+                // Once the window is hidden, it would be about something long forgotten.
+                if let Some((event, text)) = result.filter(|_| s.is_shown) {
                     s.on(event, &text, tx);
                 }
             });
@@ -495,6 +510,7 @@ fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
         Key::Function(n) => format!("f{n}"),
         Key::Enter => "enter".to_owned(),
         Key::Backspace => "backspace".to_owned(),
+        Key::Delete => "delete".to_owned(),
         Key::Escape => "escape".to_owned(),
         Key::Up => "up".to_owned(),
         Key::Down => "down".to_owned(),
@@ -572,5 +588,17 @@ mod tests {
         assert!(bbar.state.model.is_error && !bbar.state.model.rows.is_empty());
         send(&mut bbar, &[("typed", "clipboard history"), ("key", "enter")]);
         assert_eq!(bbar.state.model.rows[0].title, "old");
+    }
+
+    #[test]
+    fn a_double_click_is_one_click() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        send(&mut bbar, &[("typed", "vim"), ("key", "ctrl+,")]);
+        let vim = bbar.state.model.rows.iter().position(|row| row.id == "vim").unwrap();
+        for _ in 0..2 {
+            bbar.update(|s, tx| s.press("press", vim, tx));
+        }
+        assert_eq!(bbar.state.model.rows[vim].right, "On");
     }
 }

@@ -158,7 +158,7 @@ test "in Vim mode no key changes the text, and the sign for it is there only the
     let _ = play(mut s, [("key", "ctrl+,")])
     s.bar.settings.is_vim = true
     let _ = play(mut s, [("key", "escape")])
-    for keys in ["ctrl+alt+q", "shift+space", "shift+backspace", "ctrl+backspace", "7", "shift+7", "a"] { swallows(mut s, keys) }
+    for keys in ["ctrl+v", "ctrl+z", "ctrl+x", "delete", "ctrl+alt+q", "shift+space", "shift+backspace", "ctrl+backspace", "7", "shift+7", "a"] { swallows(mut s, keys) }
     assert s.model().contains("NORMAL")
     go_to(mut s, "vim")
     let _ = play(mut s, [("key", "l")])
@@ -178,4 +178,6 @@ test "an umlaut without its dots is no second mistake" {
     let b = Bar.with(Usage.parse("unused", ""), Place {})
     b.set_apps("m\tMüllkalender\tC:\\m.exe\n")
     assert finds(mut b, .Typos, "mullkalendr", "m")
+    b.set_apps("t\tTour Planner\tC:\\t.exe\n")
+    assert !finds(mut b, .Typos, "tür", "t")
 }

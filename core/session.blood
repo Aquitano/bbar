@@ -31,7 +31,7 @@ pub struct Session {
     priv panel: Option<Panel>
     pub notice: str
     pub is_error: bool
-    /// The command or program that Enter has to be pressed a second time for.
+    /// What Enter has to be pressed a second time for, as `name_of` calls it.
     priv unsure: str
     /// The hotkey that a row got last, until Windows says whether it is free.
     priv new_keys: str
@@ -68,8 +68,9 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     let out = ""
+    let had_bookmarks = s.bar.settings.is_on("bookmarks")
     // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
-    if event == "windows" && s.bar.settings.is_on("bookmarks") { s.bar.bookmarks.read(s.bar.place.home) }
+    if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
     for p in plugins() {
         let on = p.on
         on(mut s.bar, event, text, now)
@@ -80,6 +81,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         "files" => { s.files = text.clone(); s.refresh(mut out, now) }
         "fired" => s.fire(mut out, text, now)
         "key" => s.key(mut out, text, now)
+        "held" => s.hold(mut out, text, now)
         "press" => {
             let at = std.num.parse_u64(text) ?? 0
             if at < s.rows.len() { s.at = at; s.act_first(mut out, now) }
@@ -118,6 +120,10 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         "say" => s.say(text, false)
         // A plugin has heard of it, and its rows can be others now.
         _ => s.refresh(mut out, now)
+    }
+    if !had_bookmarks && s.bar.settings.is_on("bookmarks") {
+        s.bar.bookmarks.read(s.bar.place.home)
+        s.refresh(mut out, now)
     }
     if !s.bar.settings.is_vim { s.is_normal = false }
     s.save()
@@ -229,8 +235,12 @@ priv fn Session.refresh(mut s: Session, mut out: str, now: u64) {
     if s.panel.is_some() { s.close_panel(mut out) }
 }
 
+/// Takes back the first Enter of two.
+priv fn Session.calm(mut s: Session) { if !s.unsure.is_empty() { s.say("", false) } }
+
 /// Opens a view, or the list of everything when it has no name, with nothing typed.
 priv fn Session.enter(mut s: Session, view_name: str, now: u64) {
+    s.calm()
     s.view_name = view_name.clone()
     s.is_direct = false
     s.prompt = .None
@@ -294,7 +304,7 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
         _ => .None
     }
     if next is .Some(at) {
-        if !s.unsure.is_empty() { s.say("", false) }
+        s.calm()
         s.at = std.num.min(at, last)
         out.push("used\nscroll\n")
     } else if keys == "ctrl+," {
@@ -359,8 +369,24 @@ priv fn Session.vim(mut s: Session, mut out: str, keys: str, now: u64) -> str {
         }
         "up" | "down" | "pageup" | "pagedown" | "enter" | "escape" => keys.clone()
         // Everything else would change the text. AltGr is Ctrl and Alt, and types signs such as @.
-        _ => if keys.starts_with("alt+") || keys.starts_with("ctrl+") && !keys.contains("alt+") && !keys.ends_with("backspace") { keys.clone() } else { "" }
+        _ => {
+            let is_ours = keys.starts_with("alt+") || keys == "ctrl+k" || keys == "ctrl+,"
+            if s.at < s.rows.len() { for a in s.actions_for(s.rows[s.at]) { if a.keys == keys { is_ours = true } } }
+            if is_ours { keys.clone() } else { "" }
+        }
     }
+}
+
+/// A key that is held repeats itself. Only moving may, or a long Enter would open or stop one row after the other.
+priv fn Session.hold(mut s: Session, mut out: str, keys: str, now: u64) {
+    let is_vim = s.is_normal && s.prompt.is_none()
+    let is_moving = match keys {
+        "up" | "down" | "pageup" | "pagedown" => !s.is_recording()
+        "j" | "k" | "ctrl+d" | "ctrl+u" => is_vim
+        _ => false
+    }
+    // What is left belongs to the field, such as Backspace.
+    if is_moving { s.key(mut out, keys, now) } else if is_vim || s.is_recording() || keys == "enter" || keys == "escape" { out.push("used\n") }
 }
 
 /// Whether the text of a snippet waits for its keyword. One Backspace too many must not lose it.
@@ -369,6 +395,7 @@ priv fn Session.has_draft(s: Session) -> bool { s.prompt is .Some(p) && p.what =
 /// One step at a time: what was typed, what was asked for, the view, and then the window.
 priv fn Session.go_back(mut s: Session, mut out: str, now: u64) {
     if s.query.is_empty() && s.prompt.is_none() && (s.view_name.is_empty() || s.is_direct) { out.push("hide\n"); return }
+    s.calm()
     if !s.query.is_empty() {
         s.query = ""
         s.files = ""
@@ -505,13 +532,16 @@ priv fn Session.act_chosen(mut s: Session, mut out: str, now: u64) {
     if !id.is_empty() { s.act(mut out, id, now) }
 }
 
+/// Two programs can listen on the same port, so the program is part of it.
+priv fn name_of(row: Row) -> str { "${row.kind}\t${row.id}\t${row.left}" }
+
 priv fn Session.act(mut s: Session, mut out: str, action: str, now: u64) {
     if s.at >= s.rows.len() { return }
     let row = s.rows[s.at].clone()
     if s.panel.is_some() { s.close_panel(mut out) }
-    if (action == "stop" || action == "open" && s.bar.is_final(row.id)) && s.unsure != row.id {
+    if (action == "stop" || action == "open" && s.bar.is_final(row.id)) && s.unsure != name_of(row) {
         s.say(if action == "stop" { "Press Enter again to stop ${row.right}. Unsaved work is lost" } else { "Press Enter again to ${row.title}" }, false)
-        s.unsure = row.id.clone()
+        s.unsure = name_of(row)
         return
     }
     s.act_on(mut out, row, action, now)
