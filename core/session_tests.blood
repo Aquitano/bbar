@@ -1,0 +1,249 @@
+namespace bbar
+
+/// Sends events to a session that writes its file into memory, and returns the effects of the last one.
+priv fn play(mut s: Session, events: [(str, str)]) -> str {
+    let last = ""
+    for e in events { last = provide { std.sys.MemFs } { s.on(e.0, e.1, NOW) } }
+    last
+}
+
+priv fn session() -> Session {
+    let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place {}), NOW)
+    let _ = play(mut s, [("apps", "code\tVisual Studio Code\tC:\\code.exe\npad\tNotepad\t\nnote\tOneNote\t")])
+    s
+}
+
+test "typing and Enter open an app, and it is remembered" {
+    let s = session()
+    assert play(mut s, [("typed", "vsc")]) == "scroll\nfind\tvsc\n"
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nrun\topen\tshell:AppsFolder\\code\tVisual Studio Code\n"
+    let _ = play(mut s, [("hidden", "")])
+    assert s.query.is_empty() && s.rows[0].section == "Suggestions" && s.rows[0].id == "code"
+}
+
+test "the arrows stay inside the list" {
+    let s = session()
+    let _ = play(mut s, [("key", "up")])
+    assert s.at == 0
+    let _ = play(mut s, [("key", "down"), ("key", "pagedown"), ("key", "up")])
+    assert s.at == 8
+    for _ in 0..20 { let _ = play(mut s, [("key", "pagedown")]) }
+    assert s.at == s.rows.len() - 1
+}
+
+test "files that arrive late do not move the selection" {
+    let s = session()
+    let _ = play(mut s, [("typed", "note"), ("key", "down")])
+    let chosen = s.rows[1].id.clone()
+    let _ = play(mut s, [("files", "C:\\a\\note.txt\n")])
+    assert s.rows[s.at].id == chosen && s.rows.len() == 6
+}
+
+test "an open panel keeps its row when the list changes, or closes with it" {
+    let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place {}), NOW)
+    let _ = play(mut s, [("typed", "note"), ("key", "ctrl+k")])
+    assert s.rows[s.at].kind == "web"
+    assert play(mut s, [("apps", "pad\tNotepad\t")]) == "scroll\n"
+    assert s.rows[0].id == "pad" && s.rows[s.at].kind == "web" && s.model().contains("\naction\tSearch the Web\t")
+    let _ = play(mut s, [("key", "escape"), ("key", "up"), ("key", "ctrl+k")])
+    assert play(mut s, [("apps", "")]) == "focus\tquery\n"
+}
+
+test "Escape closes the panel, then clears, then hides" {
+    let s = session()
+    let _ = play(mut s, [("typed", "note"), ("key", "ctrl+k")])
+    assert s.model().contains("\naction\tRun as Administrator\tshield\tctrl+shift+enter\n")
+    assert play(mut s, [("key", "escape")]) == "used\nfocus\tquery\n"
+    assert play(mut s, [("key", "escape")]) == "used\nclear\nstop\nscroll\n"
+    assert play(mut s, [("key", "escape")]) == "used\nhide\n"
+}
+
+test "typing in the panel narrows it, and Enter does what is left" {
+    let s = session()
+    assert play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "NAME"), ("key", "enter")]) == "used\nfocus\tquery\ncopy\tOneNote\nhide\n"
+    assert play(mut s, [("key", "ctrl+k"), ("typed-action", "zzz"), ("key", "enter")]) == "used\n"
+}
+
+test "an answer is copied, and blood-tree is left alone" {
+    let s = session()
+    assert play(mut s, [("typed", "2*21")]) == "scroll\nstop\n"
+    assert play(mut s, [("key", "enter")]) == "used\ncopy\t42\nhide\n"
+    assert play(mut s, [("key", "ctrl+shift+c")]) == "used\ncopy\t2 × 21 = 42\nhide\n"
+}
+
+test "a typed path is not mixed up with the file of that name" {
+    let s = session()
+    let _ = play(mut s, [("typed", "C:\\a.txt"), ("key", "down"), ("key", "ctrl+k")])
+    assert s.rows[s.at].kind == "web"
+    let _ = play(mut s, [("files", "C:\\a.txt\n")])
+    assert s.rows[s.at].kind == "web" && s.rows[s.at].id == "C:\\a.txt" && s.rows[s.at].detail == "YouTube"
+}
+
+test "a drive keeps its separator, and a folder in the bin does not" {
+    let s = session()
+    let _ = play(mut s, [("typed", "kind:folder"), ("files", "Z:\\\nZ:\\zz\\\n")])
+    for (id, path) in [("Z:\\", "Z:\\"), ("Z:\\zz\\", "Z:\\zz")] {
+        for i in 0..s.rows.len() { if s.rows[i].id == id { s.at = i } }
+        assert s.rows[s.at].id == id
+        assert play(mut s, [("key", "ctrl+k"), ("typed-action", "recycle"), ("key", "enter")]).contains("\ttrash\t$path\t")
+    }
+}
+
+test "keys on a file do what the panel says" {
+    let s = session()
+    let _ = play(mut s, [("typed", "report"), ("files", "C:\\a b\\report\\\n")])
+    assert play(mut s, [("key", "ctrl+enter")]) == "used\nhide\nrun\treveal\tC:\\a b\\report\\\treport\n"
+    assert play(mut s, [("key", "ctrl+d")]) == "used\nhide\nrun\tusage\tC:\\a b\\report\\\treport\n"
+    assert play(mut s, [("key", "ctrl+shift+c")]) == "used\ncopy\tC:\\a b\\report\nhide\n"
+    assert play(mut s, [("key", "x")]).is_empty()
+}
+
+test "a new hotkey needs Ctrl, Alt or Win" {
+    let s = session()
+    let _ = play(mut s, [("typed", "change hotkey")])
+    assert play(mut s, [("key", "enter")]) == "used\nclear\nstop\n"
+    assert play(mut s, [("key", "shift+a")]) == "used\n" && s.is_recording()
+    assert play(mut s, [("key", "super+f2")]) == "used\nhotkey\tsuper+f2\n" && !s.is_recording()
+    let _ = play(mut s, [("hotkey-taken", "super+f2")])
+    assert s.is_error && s.notice.starts_with("Another program already uses Win+F2")
+    let _ = play(mut s, [("hotkey-set", "super+f2")])
+    assert s.bar.usage.hotkey == "super+f2" && !s.is_error
+}
+
+test "a web search keeps every letter" {
+    let s = session()
+    let _ = play(mut s, [("typed", "c++ & ä=1")])
+    assert play(mut s, [("press", "0")]) == "hide\nrun\topen\thttps://www.google.com/search?q=c%2B%2B%20%26%20%C3%A4%3D1\tSearch the Web\n"
+}
+
+test "an error with line breaks stays one line of the model" {
+    let s = session()
+    let _ = play(mut s, [("failed", "a\r\nb\tc")])
+    assert s.model().lines()[0].split("\t").len() == 8
+}
+
+test "a short name wins, and an empty one goes away again" {
+    let s = session()
+    let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "short"), ("key", "enter")])
+    assert s.rows.len() == 1 && s.model().contains("Type a short name for OneNote")
+    let _ = play(mut s, [("typed", "VS"), ("key", "enter")])
+    assert s.query.is_empty() && s.notice == "vs opens OneNote now"
+    let _ = play(mut s, [("typed", "vs")])
+    assert s.rows[0].id == "note" && s.rows[0].tag == "vs" && s.rows[1].id == "code"
+    let _ = play(mut s, [("key", "ctrl+k"), ("typed-action", "short"), ("key", "enter"), ("key", "enter"), ("typed", "vs")])
+    assert s.rows[0].id == "code"
+}
+
+test "a hotkey opens its row from anywhere" {
+    let s = session()
+    let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter")])
+    assert s.is_recording() && play(mut s, [("key", "o")]) == "used\n"
+    assert play(mut s, [("key", "ctrl+alt+o")]) == "used\nlisten\tctrl+alt+o\n"
+    assert play(mut s, [("fired", "ctrl+alt+o")]) == "hide\nrun\topen\tshell:AppsFolder\\note\tOneNote\n"
+    assert play(mut s, [("start", "")]) == "listen\tctrl+alt+o\nlearn\t\n"
+    assert play(mut s, [("fired", "ctrl+alt+x")]).is_empty()
+}
+
+test "the hotkey of a view opens it, and closes it again" {
+    let s = session()
+    let _ = play(mut s, [("typed", "clipboard history"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+v"), ("hidden", "")])
+    assert play(mut s, [("fired", "ctrl+alt+v")]) == "show\nclear\nstop\nscroll\n" && s.view_name == "clips"
+    assert play(mut s, [("key", "escape")]) == "used\nhide\n"
+    assert play(mut s, [("fired", "ctrl+alt+v")]) == "hide\n"
+}
+
+test "what was copied can be found, pasted and deleted" {
+    let s = session()
+    assert play(mut s, [("clip", "text\tEditor\nfirst\nline")]).starts_with("keep\ttext\\tEditor\\t")
+    let _ = play(mut s, [("clip", "image\tPaint\nab12 8 × 6"), ("typed", "clipboard history"), ("key", "enter")])
+    assert s.view_name == "clips" && s.rows.len() == 2 && s.rows[0].title == "Image 8 × 6"
+    assert play(mut s, [("typed", "FIRST"), ("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\tfirst\\nline\n"
+    assert s.model().contains("\npreview\ttext\tfirst\\nline\nfact\tType\tText\n")
+    let _ = play(mut s, [("key", "escape")])
+    assert play(mut s, [("key", "ctrl+shift+x")]).starts_with("used\ndrop\tab12\nkeep\ttext\\t") && s.rows.len() == 1
+    assert play(mut s, [("key", "backspace")]) == "used\nclear\nstop\nscroll\n" && s.view_name.is_empty()
+    let _ = play(mut s, [("typed", "first")])
+    for r in s.rows { assert r.kind != "clip" }
+}
+
+test "a snippet is made from a text or from the history" {
+    let s = session()
+    let _ = play(mut s, [("typed", "create snippet"), ("key", "enter"), ("typed", "me@example.com"), ("key", "enter")])
+    assert play(mut s, [("typed", "\"email"), ("key", "enter")]) == "used\nclear\nstop\nscroll\nlearn\temail\\tme@example.com\\n\n"
+    let _ = play(mut s, [("typed", "email")])
+    assert s.rows.len() > 1 && [r.kind.clone() for r in s.rows if r.id == "email"] == ["snippet", "web", "web", "web"]
+    let _ = play(mut s, [("clip", "text\tEditor\na\nb"), ("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+s"), ("typed", "ab"), ("key", "enter")])
+    assert s.bar.snippets.find("ab") == .Some("a\nb") && s.view_name == "clips"
+}
+
+test "windows start with the one before, and close without closing bbar" {
+    let s = session()
+    let _ = play(mut s, [("windows", "1\tFront\tEditor\tC:\\e.exe\n2\tMail - Inbox\tFirefox\tC:\\f.exe\n"), ("typed", "firefox")])
+    assert [r.id.clone() for r in s.rows if r.kind == "window"] == ["2"]
+    let _ = play(mut s, [("typed", "switch windows"), ("key", "enter")])
+    assert s.rows[0].id == "2" && s.rows[1].id == "1"
+    assert play(mut s, [("key", "ctrl+w")]) == "used\nwindow\tclose\t2\n" && s.rows.len() == 1
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nwindow\tswitch\t1\n"
+}
+
+test "currency rates are only fetched when somebody asks for one" {
+    let s = session()
+    assert play(mut s, [("typed", "20 km")]) == "scroll\nfind\t20 km\n"
+    assert play(mut s, [("typed", "20 usd")]).ends_with("find\t20 usd\nget\trates\t$RATES\n")
+    let _ = play(mut s, [("rates", "<Cube time='2026-12-23'><Cube currency='USD' rate='1.25'/><Cube currency='CHF' rate='0.9'/></Cube>")])
+    assert s.rows[0].kind == "answer" && s.rows[0].detail == "16 EUR" && s.rows[0].right == "Euro, 2026-12-23"
+    assert !play(mut s, [("typed", "$$20 in chf")]).contains("get\t") && s.rows[0].detail == "14.4 CHF"
+}
+
+test "what is too old leaves the file, too, and not only the list" {
+    let s = session()
+    assert play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\n"), ("windows", "")]).is_empty()
+    let effects = play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\nimage\tPaint\t${NOW - 8 * 86400}\tab12 8 × 6\n"), ("windows", "")])
+    assert effects.starts_with("drop\tab12\nkeep\t") && effects.contains("\\tnew\\n") && !effects.contains("8 × 6")
+}
+
+test "what cannot be undone never moves up in the list" {
+    let s = session()
+    let _ = play(mut s, [("typed", "clip"), ("key", "down"), ("key", "enter"), ("key", "enter"), ("hidden", ""), ("typed", "clip")])
+    assert s.notice.is_empty() && s.rows[0].id == "show:clips" && s.rows[1].id == "bbar:clear-clips"
+}
+
+test "keys that others need, or that something has, open nothing new" {
+    let s = session()
+    let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter")])
+    assert play(mut s, [("key", "ctrl+c")]) == "used\n" && s.is_recording() && s.is_error
+    let _ = play(mut s, [("key", "ctrl+alt+o"), ("hidden", ""), ("typed", "change hotkey"), ("key", "enter")])
+    assert play(mut s, [("key", "ctrl+alt+o")]) == "used\n" && s.notice == "Ctrl+Alt+O already opens OneNote"
+    for keys in ["alt+f4", "ctrl+enter", "ctrl++"] { assert is_needed_elsewhere(keys) }
+    for keys in ["alt+space", "ctrl+space", "ctrl+f5", "ctrl+alt+c", "ctrl+shift+v"] { assert !is_needed_elsewhere(keys) }
+    assert label("ctrl++") == "Ctrl++"
+}
+
+test "one Backspace too many does not lose the text of a snippet" {
+    let s = session()
+    let _ = play(mut s, [("typed", "create snippet"), ("key", "enter"), ("typed", "my text"), ("key", "enter"), ("key", "backspace"), ("typed", "me"), ("key", "enter")])
+    assert s.bar.snippets.find("me") == .Some("my text")
+}
+
+test "words that are also currencies do not ask for rates" {
+    for text in ["try windows 11", "php 8", "i won 3 games", "cad 2024"] { assert !mentions_money(text) }
+    for text in ["8 php", "20 try in eur", "usd 50", "50$$"] { assert mentions_money(text) }
+}
+
+test "logging out needs Enter twice, and a snippet's keyword comes before it" {
+    let s = session()
+    assert play(mut s, [("typed", "log out"), ("key", "enter")]) == "used\n" && s.notice == "Press Enter again to Log Out"
+    let _ = play(mut s, [("key", "down"), ("key", "up")])
+    assert play(mut s, [("key", "enter")]) == "used\n"
+    assert play(mut s, [("key", "enter")]).contains("run\topen\tos:logout")
+    let _ = play(mut s, [("hidden", ""), ("typed", "create snippet"), ("key", "enter"), ("typed", "Best, Alex"), ("key", "enter"), ("typed", "sig"), ("key", "enter"), ("typed", "sig")])
+    assert s.rows[0].kind == "snippet"
+}
+
+test "a row does not show a hotkey that another program has" {
+    let s = session()
+    let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+o"), ("hotkey-taken", "ctrl+alt+o")])
+    assert s.is_error && s.bar.usage.names.is_empty()
+    let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+p"), ("start", ""), ("hotkey-taken", "ctrl+alt+o")])
+    assert s.bar.usage.names.len() == 1
+}

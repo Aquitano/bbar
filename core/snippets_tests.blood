@@ -1,0 +1,60 @@
+namespace bbar
+
+priv fn typist() -> Typist {
+    let t = Typist.new()
+    t.learn("email\tme@example.com\nyt\thttps://youtube.com\\nsecond line\nü\tumlaut\n")
+    t
+}
+
+/// Types all letters and returns what the last one brings.
+priv fn type_all(mut t: Typist, text: str) -> str {
+    let last = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at + 1
+        while end < text.len() && text.byte(end) & 0xC0 == 0x80 { end += 1 }
+        last = match t.key(text[at..end]) { .Some(e) => "${e.letters} ${e.text}", .None => "" }
+        at = end
+    }
+    last
+}
+
+test "a keyword with its sign and a space becomes its text" {
+    let t = typist()
+    assert type_all(mut t, "write to \"email ") == "6 me@example.com"
+    assert type_all(mut t, "\"yt ") == "3 https://youtube.com\nsecond line"
+    assert type_all(mut t, "\"ü ") == "2 umlaut"
+    assert type_all(mut t, "\"emaul\x08\x08il ") == "6 me@example.com"
+}
+
+test "code and words stay what they are" {
+    let t = typist()
+    for text in ["email ", "\"email\": ", "\"email\" ", "x\"email ", "\"emails ", "\"Email ", "\" "] {
+        assert type_all(mut t, text).is_empty()
+    }
+    let _ = type_all(mut t, "\"ema")
+    let _ = t.key("")
+    assert type_all(mut t, "il ").is_empty()
+}
+
+test "text survives its file" {
+    let s = Snippets.none()
+    s.set("a", "1\t2\n\\n C:\\new")
+    assert snippets_of(s.text())[0].text == "1\t2\n\\n C:\\new"
+    assert keyword_of(" \"mail ") == .Some("mail") && keyword_of("two words").is_none() && keyword_of("\"").is_none()
+}
+
+test "the history has everything once, the newest first, for a week" {
+    let c = Clips.new()
+    for text in ["one", "https://a.b/c", "#ff8800", "one"] { assert c.add("text", "Editor", text, 1000) }
+    assert c.list.len() == 3 && c.list[0].text == "one" && c.list[1].kind == "color" && c.list[2].kind == "link"
+    assert !c.add("text", "Editor", "  \n", 1000)
+    assert c.add("image", "Paint", "ab12 800 × 600", 1001) && c.list[0].title() == "Image 800 × 600"
+    assert c.add("files", "Explorer", "C:\\a\\b.txt\nC:\\c", 1002) && c.list[0].title() == "b.txt and 1 more"
+    assert c.rows("paint", 1002, 0).len() == 1 && c.rows("link", 1002, 0).len() == 1 && c.rows("one", 1002, 0).len() == 1
+    let copy = Clips.new()
+    copy.load(c.text())
+    assert copy.list.len() == 5 && copy.list[0].text == c.list[0].text
+    assert copy.tidy(1001 + 7 * 86400) .is_empty() && copy.list.len() == 2
+    assert copy.tidy(9_000_000) == ["ab12"] && copy.list.is_empty()
+}

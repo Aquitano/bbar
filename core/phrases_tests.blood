@@ -1,0 +1,45 @@
+/// A small grammar of what people type. It makes a meaning first and then words for it, so the right answer never comes from reading the words again.
+namespace bbar
+
+priv fn iso_of(day: i64) -> str { std.time.format_date(std.time.civil_from_days(day)) }
+
+/// A question in one of its wordings, and its answer to paste. The answer is `no` for a search.
+priv fn phrase(mut t: std.Tape) -> (str, str) {
+    let n = t.pick(40) + 2
+    let (day, month) = (t.pick(28) + 1, t.pick(12))
+    let short = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    let german = ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"]
+    let day_number = civil(2028, month.to_i64() + 1, day.to_i64()) ?? 0
+    let iso = iso_of(day_number)
+    let date = one_of(mut t, ["$day ${short[month]} 2028", "${short[month]} $day, 2028", "$day. ${german[month]} 2028", "$day.${month + 1}.2028", iso.clone()])
+    let to = one_of(mut t, ["to", "in", "nach"])
+    match t.pick(12) {
+        0 => ("$n ${one_of(mut t, ["km", "kilometers", "kilometer"])} $to ${one_of(mut t, ["m", "meters", "metern"])}", "${n * 1000}")
+        1 => ("$n ${one_of(mut t, ["h", "hours", "stunden"])} $to ${one_of(mut t, ["min", "minutes", "minuten"])}", "${n * 60}")
+        2 => ("${n * 10} ${one_of(mut t, ["usd", "dollars", "$$"])} $to ${one_of(mut t, ["chf", "franken"])}", "${n * 9}")
+        3 => ("${n * 100}${one_of(mut t, ["", " "])}+${one_of(mut t, ["", " "])}50${one_of(mut t, ["%", " %"])}", "${n * 150}")
+        4 => ("$n% ${one_of(mut t, ["of", "von"])} 200", "${n * 2}")
+        5 => ("${n}k ${one_of(mut t, ["*", "×", "x"])} 3", "${n * 3000}")
+        6 => ("0x1$n in dec", "${std.num.parse_u64_radix("1$n", 16) ?? 0}")
+        7 => (date, iso)
+        8 => if t.pick(2) == 0 { ("$n ${one_of(mut t, ["days", "tage"])} after $date", iso_of(day_number + n.to_i64())) } else { ("$date - $n days", iso_of(day_number - n.to_i64())) }
+        9 => ("${one_of(mut t, ["1 jan 2028", "1.1.2028"])} ${one_of(mut t, ["to", "bis"])} $date", "${day_number - (civil(2028, 1, 1) ?? 0)}")
+        // What looks like a sum or a date, and is a search.
+        10 => (one_of(mut t, ["$day/${month + 1}/2028", "$day-${month + 1}-2028", "2028/${month + 1}/$day", "${month + 1}/2028", "2028/29", "2028-2029", "ws 2028/29", "10.0.$n.1", "0${n}1/234567", "report-$iso.pdf"]), "no")
+        _ => ("${one_of(mut t, ["windows", "php", "area", "chapter", "log", "cos i"])} $n ${one_of(mut t, ["to", "of", "plan"])}", "no")
+    }
+}
+
+test "one meaning has one answer in all its wordings, and a search has none" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let b = bar(false)
+    assert b.rates.read("time='2026-12-23' currency='USD' rate='1.25' currency='CHF' rate='1.125'")
+    for _ in 0..150 {
+        let (text, want) = phrase(mut t)
+        // The ways in which nobody means anything else.
+        let typed = match t.pick(6) { 0 => std.text.upper(text), 1 => " ${text.replace(" ", "  ")} ", 2 => text.replace(" ", "\u{a0}"), 3 => "$text?", _ => text.clone() }
+        let rows = b.list(typed, "", "", NOW)
+        let got = if !rows.is_empty() && rows[0].kind == "answer" { rows[0].id.clone() } else { "no" }
+        assert "$typed is $got" == "$typed is $want"
+    }
+}

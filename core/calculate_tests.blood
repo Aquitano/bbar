@@ -1,0 +1,76 @@
+namespace bbar
+
+priv fn shown(text: str, has_comma: bool) -> str {
+    match calculate(text, has_comma, Rates.none(), "EUR") { .Some(a) => a.shown.clone(), .None => "no" }
+}
+
+test "sums follow the rules of arithmetic" {
+    let cases = [
+        ("1+2*3", "7"), ("(1+2)*3", "9"), ("2^3^2", "512"), ("-2^2", "-4"), ("10-4-3", "3"), ("12*3.5", "42"),
+        ("0.1+0.2", "0.3"), ("1/3", "0.3333333333"), ("2(3+4)", "14"), ("2 pi", "6.283185307"), ("sqrt 16 + 1", "5"), ("sqrt(9)", "3"),
+        ("17 % 5", "2"), ("7 × 6 ÷ 2", "21"), ("1,234*2", "2,468"), ("1000000*3", "3,000,000"), ("3--2", "5"),
+        ("0xff", "255"), ("0b101+1", "6"), ("1/8", "0.125"), ("0.001/4", "0.00025"), ("5-5", "0"), ("2**10", "1,024"),
+    ]
+    for c in cases { assert shown(c.0, false) == c.1 }
+}
+
+test "percentages mean what people mean" {
+    let cases = [("15% of 80", "12"), ("80 + 15%", "92"), ("80 - 25%", "60"), ("50% * 20", "10"), ("5% + 5%", "0.1"), ("19%", "0.19")]
+    for c in cases { assert shown(c.0, false) == c.1 }
+}
+
+test "units change into others of their kind" {
+    let cases = [
+        ("72 f to c", "22.2222 °C"), ("0 c in f", "32 °F"), ("-40 c to f", "-40 °F"), ("0 k to c", "-273.15 °C"), ("5 km to miles", "3.1069 mi"), ("5 in to cm", "12.7 cm"),
+        ("5 in in cm", "12.7 cm"), ("6 ft in m", "1.8288 m"), ("100 km/h to mph", "62.1371 mph"), ("1 gib in mb", "1,073.7418 MB"),
+        ("90 min in h", "1.5 h"), ("1 mm to km", "0.000001 km"), ("20 m2 to ft2", "215.2782 ft²"), ("5 km + 300 m", "5.3 km"),
+        ("2 * 5 kg", "10 kg"), ("10 km / 2 km", "5"), ("255 in hex", "0xFF"), ("0xff in bin", "0b11111111"),
+    ]
+    for c in cases { assert shown(c.0, false) == c.1 }
+}
+
+test "numbers follow the country" {
+    let cases = [("1,5*2", "3"), ("1.000*2", "2.000"), ("1.234,5+1", "1.235,5"), ("72 f to c", "22,2222 °C"), ("0.5*3", "1,5"), ("3.14*2", "6,28")]
+    for c in cases { assert shown(c.0, true) == c.1 }
+    let .Some(a) = calculate("1000000/3", true, Rates.none(), "EUR") else { assert false; return }
+    assert a.plain == "333333,3333"
+}
+
+test "what is no question gets no answer" {
+    for text in [
+        "", "12", "-5", "12,5", "pi", "e", "c", "5 km", "note", "7-zip", "vs code", "1password", "3d", "c++", "1/0", "5 km to kg", "5 +", "(3", "3)", "2 3",
+        "5 c + 3 c", "2 kg * 3 kg", "in", "to", "%", "log", "-1 in hex", "1.5 in hex", "0xzz", "1.2.3,4,5", "sqrt(-1)", "10 mod", "steam", "e4", "9e99999",
+    ] { assert shown(text, false) == "no" }
+}
+
+test "deep brackets and long text end quickly" {
+    let deep = ""
+    for _ in 0..90 { deep.push("(") }
+    assert shown(deep, false) == "no"
+    deep = "1"
+    for _ in 0..500 { deep.push("+1") }
+    assert shown(deep, false) == "no"
+}
+
+test "no text makes the calculator trap" {
+    let parts = ["1", "2,5", "0x", "0b2", "(", ")", "+", "-", "*", "/", "%", "^", " ", "in", "to", "km", "c", "hex", "of", "pi", "sqrt", ".", ",", "ä", "°", "²", "9999999999999999999", "m/s"]
+    let state: u64 = 11
+    let broken = ""
+    for _ in 0..4000 {
+        let text = ""
+        for _ in 0..7 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            text.push(parts[(state >> 33) % parts.len()])
+        }
+        // A line of the list has one tab between fields.
+        if calculate(text, state >> 63 == 1, Rates.none(), "EUR") is .Some(a) && (a.question.is_empty() || a.plain.contains("\t")) { broken = move text }
+    }
+    assert broken == ""
+}
+
+test "the question reads well" {
+    let .Some(a) = calculate("12*3.5", false, Rates.none(), "EUR") else { assert false; return }
+    assert a.question == "12 \x01×\x01 3.5"
+    let .Some(b) = calculate("72 f to c", false, Rates.none(), "EUR") else { assert false; return }
+    assert b.question == "72 °F \x01to\x01 °C"
+}

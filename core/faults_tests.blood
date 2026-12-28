@@ -1,0 +1,118 @@
+/// Faults that the properties in `claims_tests.blood` or a longer hunt found, each with its smallest input.
+namespace bbar
+
+/// What the first line of the list answers to a typed text, or its title when it is no answer.
+priv fn answered(text: str) -> str {
+    let s = session()
+    let _ = play(mut s, [("typed", text.clone())])
+    s.rows[0].id.clone()
+}
+
+/// Gives the row that `text` finds a short name or a hotkey.
+priv fn give(mut s: Session, text: str, what: str, word: str) {
+    let _ = play(mut s, [("typed", text.clone()), ("key", "ctrl+k"), ("typed-action", what.clone()), ("key", "enter")])
+    let _ = if what == "hotkey" { play(mut s, [("key", word.clone())]) } else { play(mut s, [("typed", word.clone()), ("key", "enter")]) }
+}
+
+test "dates are not taken for subtractions" {
+    assert answered("24.12.2026 - 1.10.2026") == "84"
+    assert answered("2026-12-24 - 2026-10-01") == "84"
+    assert answered("2026-12-24") == "2026-12-24"
+}
+
+test "an address is no number" { assert answered("192.168.0.1/24") == "192.168.0.1/24" }
+
+test "decimals that cancel out leave nothing" {
+    assert answered("0.3-0.1-0.2") == "0"
+    assert answered("1000000.1-1000000") == "0.1"
+}
+
+test "the last Friday is not today, and Monday was days ago, not a year" {
+    assert told("last friday") == "2027-01-08"
+    assert told("days since monday") == "4"
+}
+
+test "a span without years goes forward" { assert told("1 dec to 31 jan") == "61" }
+
+test "a hotkey closes the panel, so that Enter does not open what was copied" {
+    let s = session()
+    give(mut s, "clipboard history", "hotkey", "ctrl+alt+v")
+    let _ = play(mut s, [("clip", "text\tEditor\ncalc.exe"), ("typed", "notepad"), ("key", "ctrl+k"), ("fired", "ctrl+alt+v")])
+    assert play(mut s, [("key", "enter")]).contains("put\tpaste\ttext")
+}
+
+test "a hotkey does not teach what stands in the field" {
+    let s = session()
+    give(mut s, "onenote", "hotkey", "ctrl+alt+o")
+    let _ = play(mut s, [("typed", "vis"), ("fired", "ctrl+alt+o")])
+    assert !s.bar.usage.is_pick("vis", "note")
+}
+
+test "a cleared history is gone from its view, too" {
+    let s = session()
+    give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
+    let _ = play(mut s, [("clip", "text\tEditor\nsecret"), ("typed", "clipboard history"), ("key", "enter"), ("fired", "ctrl+alt+x")])
+    assert s.rows.is_empty()
+}
+
+test "after a week away the window opens without the old history" {
+    let s = session()
+    let _ = play(mut s, [("clip", "text\tEditor\nold")])
+    let effects = provide { std.sys.MemFs } { s.on("windows", "", NOW + 8 * A_DAY) }
+    assert s.bar.clips.list.is_empty() && effects.contains("keep\t\n")
+}
+
+test "line breaks of Windows survive a restart" {
+    assert unescape(escape("a\r\nb")) == "a\r\nb"
+}
+
+test "a short name comes before an answer" {
+    let s = session()
+    give(mut s, "onenote", "short", "kw")
+    let _ = play(mut s, [("typed", "kw")])
+    assert s.rows[0].id == "note"
+}
+
+test "one broken letter does not cost all snippets" {
+    provide { std.sys.MemFs } {
+        // `grün`, saved by an editor that does not write UTF-8.
+        let bytes = std.bytes.of_str("mail\tme@example.com\ncolor\tgr?n\n")
+        for i in 0..bytes.len() { if bytes[i] == '?' { bytes[i] = 0xFC } }
+        std.sys.Fs.write("snippets.txt", bytes)?
+        let s = Snippets.open("")
+        assert s.find("mail") == .Some("me@example.com")
+    }
+}
+
+test "a color over several lines stays one line of the list" {
+    let s = session()
+    let _ = play(mut s, [("clip", "text\tEditor\nrgb(1,\n2, 3)"), ("typed", "clipboard history"), ("key", "enter")])
+    assert s.model().split("\n")[1].split("\t").len() == 10
+}
+
+test "what was saved is there after a power cut" (seed: u64) {
+    provide { std.sim.SimDisk() } {
+        provide { std.sys.SimFs } {
+            let s = Snippets.open("")
+            s.set("mail", "me@example.com")
+            assert save_text(s.file, s.text())
+            std.sim.Disk.crash(seed)
+            assert Snippets.open("").find("mail") == .Some("me@example.com")
+        }
+    }
+}
+
+test "without a network the rates are asked for again soon, not after hours" {
+    let s = session()
+    assert play(mut s, [("typed", "20 usd")]).contains("get\trates\t")
+    let _ = play(mut s, [("rates", "")])
+    assert !play(mut s, [("typed", "20 usd")]).contains("get\trates\t")
+    let effects = provide { std.sys.MemFs } { s.on("typed", "20 usd", NOW + 60) }
+    assert effects.contains("get\trates\t")
+}
+
+test "a pasted text still comes from the program where it was copied" {
+    let s = session()
+    let _ = play(mut s, [("clip", "text\tFirefox\nhello"), ("clip", "text\tDiscord\nhello")])
+    assert s.bar.clips.list.len() == 1 && s.bar.clips.list[0].app == "Firefox"
+}
