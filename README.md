@@ -4,7 +4,7 @@
 
 <p align="center">Open apps, files and commands from the keyboard.</p>
 
-<p align="center"><a href="https://github.com/Aquitano/bbar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aquitano/bbar/ci.yml?style=flat-square&label=CI" alt="CI"></a> <a href="https://github.com/Aquitano/bbar/releases/latest"><img src="https://img.shields.io/github/v/release/Aquitano/bbar?style=flat-square" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/Aquitano/bbar?style=flat-square" alt="Apache-2.0 license"></a></p>
+<p align="center"><a href="https://github.com/Aquitano/bbar/releases/latest"><img src="https://img.shields.io/github/v/release/Aquitano/bbar?style=flat-square" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/Aquitano/bbar?style=flat-square" alt="Apache-2.0 license"></a></p>
 
 Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to open the first result. Press `Ctrl+K` to see the other actions.
 

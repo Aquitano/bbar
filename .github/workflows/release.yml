@@ -1,19 +1,14 @@
-name: CI
+name: Release
 
+# Lint and tests run locally, with `mise run lint` and `mise run test`.
 on:
   push:
-    branches: [main]
     tags: ["v*.*.*"]
-  pull_request:
   # Packages without a release, to try it out.
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -25,33 +20,8 @@ defaults:
     working-directory: bbar
 
 jobs:
-  check:
-    name: Lint and test
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: bbar
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Aquitano/blood-tree
-          ref: ${{ env.BLOOD_TREE }}
-          path: blood-tree
-          persist-credentials: false
-      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.2.9
-        with:
-          working_directory: bbar
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: bbar
-      - run: mise run lint
-      - run: mise run test
-
   package:
     name: Package
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -93,7 +63,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.ref_type == 'tag'
-    needs: [check, package]
+    needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
