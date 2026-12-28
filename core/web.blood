@@ -1,0 +1,41 @@
+/// Web searches for whatever was typed.
+namespace bbar
+
+priv struct Site { title: str, name: str, icon: str, address: str }
+
+priv const SITES: [Site; 3] = [
+    Site { title: "Search the Web", name: "Google", icon: "globe", address: "https://www.google.com/search?q=" },
+    Site { title: "Search for Videos", name: "YouTube", icon: "video", address: "https://www.youtube.com/results?search_query=" },
+    Site { title: "Search the Web", name: "DuckDuckGo", icon: "search", address: "https://duckduckgo.com/?q=" },
+]
+
+pub fn web() -> Plugin { Plugin { name: "web", rows: web_rows, actions: web_actions, act: act_on_web, ..idle() } }
+
+priv fn web_rows(mut _b: Bar, a: Ask) -> Vec<Row> {
+    if !a.view.is_empty() || a.typed.is_empty() { return [] }
+    let shown = a.text.trim().replace("\t", " ").replace("\n", " ")
+    let out: Vec<Row> = []
+    for site in SITES { out.push(Row { section: "Use “$shown” with", kind: "web", icon: site.icon.clone(), id: shown.clone(), title: site.title.clone(), detail: site.name.clone(), left: site.address.clone() }) }
+    out
+}
+
+priv fn web_actions(row: Row) -> Vec<Action> { if row.kind == "web" { [Action { id: "open", title: "Search the Web", icon: "globe", keys: "enter" }] } else { [] } }
+
+priv fn act_on_web(mut _b: Bar, row: Row, action: str) -> str { run(action, "${row.left}${encode(row.id)}", row.title) }
+
+/// Percent-encodes everything that an address could take for its own.
+priv fn encode(text: str) -> str {
+    let digits: [u8] = b"0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.' || b == '~' {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(digits[(b >> 4).to_u64()])
+            out.push_byte(digits[(b & 15).to_u64()])
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}

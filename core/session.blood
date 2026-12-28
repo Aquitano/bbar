@@ -1,0 +1,518 @@
+/// What the window shows, and what happens when the user does something.
+///
+/// The window sends events and carries out the effects that come back. It decides nothing itself.
+namespace bbar
+
+/// Page Up and Page Down move this far.
+priv const PAGE: u64 = 8
+
+priv struct Panel { actions: Vec<Action>, at: u64 }
+
+/// What the next text or the next keys are for.
+priv struct Prompt {
+    /// `text` and `keyword` make a snippet and `rename` changes one, `alias` and `keys` name a row, and `hotkey` opens bbar.
+    what: str
+    /// What it is about: a row to name, or a snippet with its text in `detail`.
+    row: Row
+}
+
+pub struct Session {
+    pub bar: Bar
+    pub query: str
+    /// The plugin whose rows are the only ones, or nothing.
+    pub view_name: str
+    /// Whether a hotkey opened this view, so that Escape closes the window.
+    priv is_direct: bool
+    priv prompt: Option<Prompt>
+    /// What blood-tree found last. It stays for the next letters until a new answer comes.
+    priv files: str
+    pub rows: Vec<Row>
+    pub at: u64
+    priv panel: Option<Panel>
+    pub notice: str
+    pub is_error: bool
+    /// The command that Enter has to be pressed a second time for.
+    priv unsure: str
+    /// The hotkey that a row got last, until Windows says whether it is free.
+    priv new_keys: str
+    /// Kept for a caller without enough room for them.
+    pub effects: str
+}
+
+pub fn Session.new(move bar: Bar, now: u64) -> Session {
+    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", effects: "" }
+    s.make(now)
+    s
+}
+
+/// Takes in one event. The result has one effect on each line, with tabs between its fields:
+///
+/// - `used`: the key is used up
+/// - `find` and a query: ask blood-tree. `stop`: its answer is not needed anymore
+/// - `clear`, `focus` and `query` or `actions`, `scroll`: what to do with the fields and lists
+/// - `copy` and a text, `show`, `hide`, `quit`, `autostart`, `blood-tree`
+/// - `put`, `paste` or `copy`, `text`, `files` or `image`, its file, and the text or the paths
+/// - `window`, `switch` or `close`, and its number
+/// - `hotkey` and keys: listen for them, and answer with `hotkey-set` or `hotkey-taken`
+/// - `listen` or `unlisten` and keys: the same for the hotkey of a row, where `fired` tells that it was pressed
+/// - `learn` and the snippets to expand, `keep` and the clipboard history to encrypt
+/// - `drop` and a file: an image that nobody needs anymore
+/// - `get`, a name and an address: get that in the background, and answer with an event of that name
+/// - `run`, an action, a target and its title: do that in the background, and answer with `failed`
+///
+/// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
+pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
+    let out = ""
+    for p in plugins() {
+        let on = p.on
+        on(mut s.bar, event, text, now)
+    }
+    match event {
+        "start" => { for n in s.bar.usage.names { if n.is_key { out.push("listen\t${n.word}\n") } } }
+        "typed" => s.type_query(mut out, text, now)
+        "files" => { s.files = text.clone(); s.refresh(mut out, now) }
+        "fired" => s.fire(mut out, text, now)
+        "key" => s.key(mut out, text, now)
+        "press" => {
+            let at = std.num.parse_u64(text) ?? 0
+            if at < s.rows.len() { s.at = at; s.act_first(mut out, now) }
+        }
+        "panel" => if s.panel.is_some() { s.close_panel(mut out) } else { s.open_panel(mut out) }
+        "typed-action" => s.narrow(text)
+        "press-action" => {
+            let at = std.num.parse_u64(text) ?? 0
+            if s.panel is .Some(p) && at < p.actions.len() {
+                s.panel = .Some(Panel { actions: p.actions.clone(), at })
+                s.act_chosen(mut out, now)
+            }
+        }
+        "hidden" => {
+            s.panel = .None
+            s.say("", false)
+            s.enter("", now)
+        }
+        "hotkey-set" => {
+            s.bar.usage.hotkey = text.clone()
+            s.say("${label(text)} opens bbar now", false)
+            s.bar.save_usage()
+        }
+        "hotkey-taken" => {
+            // One that worked before stays: at the next start the other program may be gone.
+            if text == s.new_keys {
+                s.bar.usage.names.retain { n => !n.is_key || n.word != text }
+                s.bar.save_usage()
+                s.make(now)
+            }
+            s.say("Another program already uses ${label(text)}. Pick other keys", true)
+        }
+        "failed" => s.say(text, true)
+        "say" => s.say(text, false)
+        // A plugin has heard of it, and its rows can be others now.
+        _ => s.refresh(mut out, now)
+    }
+    s.save()
+    out.push(s.bar.effects)
+    s.bar.effects = ""
+    out
+}
+
+/// Writes what the event changed. Plugins only say that it has to be done.
+priv fn Session.save(mut s: Session) needs { std.sys.Fs } {
+    let is_saved = true
+    for file in s.bar.unsaved { is_saved = save_text(file.0, file.1) && is_saved }
+    s.bar.unsaved.clear()
+    if !is_saved { s.say("This could not be saved, so bbar forgets it when it ends", true) }
+}
+
+/// The first line is what the window has to know, then come the rows, the actions and what stands beside the list.
+pub fn Session.model(s: Session) -> str {
+    let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
+    let flag = if s.is_error { "1" } else { "0" }
+    let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\n"
+    for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
+    if s.panel is .Some(p) {
+        for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
+    }
+    // Only a view of its own has room for it.
+    if !s.view_name.is_empty() && s.prompt.is_none() && s.rows.get_view(s.at) is .Some(r) {
+        if s.bar.preview_of(r) is .Some(p) {
+            // Nobody reads more than this beside a list.
+            let body = p.body[0..p.body.floor_char_boundary(std.num.min(p.body.len(), 6000))].clone()
+            out.push("preview\t${p.kind}\t${escape(body)}\n")
+            for f in p.facts { out.push("fact\t${f.0}\t${escape(f.1)}\n") }
+        }
+    }
+    out
+}
+
+priv fn Session.hint(s: Session) -> str {
+    let .Some(p) = s.prompt else { return hint_of(s.view_name) }
+    match p.what {
+        "hotkey" => "Press the new keys, or Esc to keep ${label(s.bar.usage.hotkey)}"
+        "keys" => "Press keys for ${p.row.title}, Backspace for none, or Esc"
+        "alias" => "Type a short name for ${p.row.title}…"
+        "text" => "Type the text of the snippet…"
+        _ => "Type a keyword, such as email…"
+    }
+}
+
+/// Whether the next keys become a hotkey.
+pub fn Session.is_recording(s: Session) -> bool { s.prompt is .Some(p) && (p.what == "hotkey" || p.what == "keys") }
+
+priv fn Session.say(mut s: Session, text: str, is_error: bool) {
+    s.notice = text.replace("\t", " ").replace("\r", "").replace("\n", " ")
+    s.is_error = is_error
+    s.unsure = ""
+}
+
+// The list
+
+priv fn Session.make(mut s: Session, now: u64) {
+    if s.prompt is .Some(p) { s.rows = prompt_rows(p, s.query, s.bar.snippets) } else { s.rows = s.bar.list(s.query, s.view_name, s.files, now) }
+}
+
+/// While something is asked for, the list only has what Enter will do with it.
+priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
+    let typed = query.trim().replace("\t", " ").replace("\n", " ")
+    let row = empty_row(p)
+    match p.what {
+        "alias" => {
+            row.title = if typed.is_empty() { "Remove the Short Name" } else { "Save “${std.text.lower(typed)}”" }
+            row.detail = if typed.is_empty() { p.row.title.clone() } else { "opens ${p.row.title}" }
+        }
+        "text" => {
+            if typed.is_empty() { return [] }
+            row.title = "Next: Pick a Keyword"
+            row.detail = first_line(typed)
+        }
+        "keyword" | "rename" => {
+            let .Some(word) = keyword_of(typed) else { return [] }
+            row.title = if snippets.find(word).is_some() { "Replace “$word”" } else { "Save “$word”" }
+            row.detail = "$TRIGGER$word and a space write it anywhere"
+        }
+        _ => return []
+    }
+    [row]
+}
+
+priv fn empty_row(p: Prompt) -> Row { Row { section: if p.what == "alias" { "Short Name" } else { "Snippet" }, kind: "prompt", icon: if p.what == "alias" { "keyboard" } else { "snippet" }, id: "", title: "", detail: "" } }
+
+/// Makes the list again, and keeps the row that the user moved to or opened the panel for.
+priv fn Session.refresh(mut s: Session, mut out: str, now: u64) {
+    let is_chosen = (s.at > 0 || s.panel.is_some()) && s.at < s.rows.len()
+    // A typed path is a file and several web searches with the same id.
+    let (kind, id, left) = if is_chosen { (s.rows[s.at].kind.clone(), s.rows[s.at].id.clone(), s.rows[s.at].left.clone()) } else { ("", "", "") }
+    let before = s.at
+    s.make(now)
+    s.at = 0
+    if !is_chosen { return }
+    for i in 0..s.rows.len() {
+        if s.rows[i].kind == kind && s.rows[i].id == id && s.rows[i].left == left {
+            s.at = i
+            if i != before { out.push("scroll\n") }
+            return
+        }
+    }
+    // The next row takes the place of one that is gone, but the actions belonged to that one.
+    s.at = std.num.min(before, if s.rows.is_empty() { 0 } else { s.rows.len() - 1 })
+    if s.panel.is_some() { s.close_panel(mut out) }
+}
+
+/// Opens a view, or the list of everything when it has no name, with nothing typed.
+priv fn Session.enter(mut s: Session, view_name: str, now: u64) {
+    s.view_name = view_name.clone()
+    s.is_direct = false
+    s.prompt = .None
+    s.query = ""
+    s.files = ""
+    s.at = 0
+    s.make(now)
+}
+
+priv fn Session.ask(mut s: Session, mut out: str, what: str, row: Row, now: u64) {
+    s.prompt = .Some(Prompt { what: what.clone(), row: row.clone() })
+    s.query = ""
+    s.at = 0
+    s.make(now)
+    out.push("clear\nstop\n")
+}
+
+priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
+    s.say("", false)
+    if s.panel.is_some() { s.close_panel(mut out) }
+    s.query = text.clone()
+    s.at = 0
+    s.make(now)
+    out.push("scroll\n")
+    if s.prompt.is_some() || !s.view_name.is_empty() { return }
+    let typed = text.trim()
+    let is_answer = s.rows.get_view(0) is .Some(r) && r.kind == "answer"
+    // One letter fits half of all files.
+    if is_answer || letters(typed) < 2 {
+        s.files = ""
+        out.push("stop\n")
+    } else {
+        out.push("find\t${typed.replace("\t", " ").replace("\n", " ")}\n")
+    }
+}
+
+// Keys
+
+/// `keys` are what is held and then the key, such as `ctrl+shift+c` or `down`.
+priv fn Session.key(mut s: Session, mut out: str, keys: str, now: u64) {
+    if s.is_recording() { return s.record(mut out, keys, now) }
+    if s.panel.is_some() { return s.panel_key(mut out, keys, now) }
+    let last = if s.rows.is_empty() { 0 } else { s.rows.len() - 1 }
+    let next: Option<u64> = match keys {
+        "down" => .Some(s.at + 1)
+        "up" => .Some(if s.at > 0 { s.at - 1 } else { 0 })
+        "pagedown" => .Some(s.at + PAGE)
+        "pageup" => .Some(if s.at > PAGE { s.at - PAGE } else { 0 })
+        _ => .None
+    }
+    if next is .Some(at) {
+        if !s.unsure.is_empty() { s.say("", false) }
+        s.at = std.num.min(at, last)
+        out.push("used\nscroll\n")
+    } else if keys == "ctrl+k" {
+        out.push("used\n")
+        if s.prompt.is_none() { s.open_panel(mut out) }
+    } else if keys == "escape" || keys == "backspace" && s.query.is_empty() && !s.has_draft() && (s.prompt.is_some() || !s.view_name.is_empty()) {
+        out.push("used\n")
+        s.go_back(mut out, now)
+    } else if s.at < s.rows.len() {
+        let r = s.rows[s.at].clone()
+        for a in s.actions_for(r) {
+            if a.keys == keys { out.push("used\n"); s.act(mut out, a.id, now); return }
+        }
+    }
+}
+
+/// Whether the text of a snippet waits for its keyword. One Backspace too many must not lose it.
+priv fn Session.has_draft(s: Session) -> bool { s.prompt is .Some(p) && p.what == "keyword" }
+
+/// One step at a time: what was typed, what was asked for, the view, and then the window.
+priv fn Session.go_back(mut s: Session, mut out: str, now: u64) {
+    if s.query.is_empty() && s.prompt.is_none() && (s.view_name.is_empty() || s.is_direct) { out.push("hide\n"); return }
+    if !s.query.is_empty() {
+        s.query = ""
+        s.files = ""
+        s.at = 0
+        s.make(now)
+    } else if s.prompt.is_some() {
+        let view_name = s.view_name.clone()
+        s.enter(view_name, now)
+    } else {
+        s.enter("", now)
+    }
+    out.push("clear\nstop\nscroll\n")
+}
+
+priv fn Session.record(mut s: Session, mut out: str, keys: str, now: u64) {
+    out.push("used\n")
+    let .Some(p) = s.prompt.clone() else { return }
+    let is_removed = keys == "backspace" && p.what == "keys"
+    // Shift alone, or no key at all, would take a letter from every other program.
+    let is_usable = keys.contains("ctrl+") || keys.contains("alt+") || keys.contains("super+")
+    if keys != "escape" && !is_removed && !is_usable { return }
+    if is_needed_elsewhere(keys) { s.say("Other programs need ${label(keys)}. Pick other keys", true); return }
+    let view_name = s.view_name.clone()
+    s.enter(view_name, now)
+    if keys == "escape" { return }
+    if p.what == "hotkey" {
+        for n in s.bar.usage.names { if n.is_key && n.word == keys { s.say("${label(keys)} already opens ${n.title}", true); return } }
+    }
+    if p.what == "hotkey" { out.push("hotkey\t$keys\n"); return }
+    if !is_removed && (keys == s.bar.usage.hotkey) { s.say("${label(keys)} already opens bbar", true); return }
+    for n in s.bar.usage.names { if n.is_key && (n.word == keys || n.kind == p.row.kind && n.id == p.row.id) { out.push("unlisten\t${n.word}\n") } }
+    s.bar.usage.name(if is_removed { "" } else { keys }, true, p.row)
+    s.bar.save_usage()
+    s.say(if is_removed { "${p.row.title} has no hotkey now" } else { "${label(keys)} opens ${p.row.title} now" }, false)
+    s.new_keys = if is_removed { "" } else { keys.clone() }
+    if !is_removed { out.push("listen\t$keys\n") }
+    s.make(now)
+}
+
+/// Ctrl and one key belong to every program, as Alt+F4 does. Ctrl+F5 and Ctrl+Space are free enough.
+priv fn is_needed_elsewhere(keys: str) -> bool {
+    if keys == "alt+f4" { return true }
+    if !keys.starts_with("ctrl+") { return false }
+    let key = keys[5..keys.len()].clone()
+    let is_more = key.len() > 1 && (key.contains("+") || key.starts_with("f") || key == "space")
+    !is_more
+}
+
+/// The hotkey of a row was pressed, whether the window is open or not.
+priv fn Session.fire(mut s: Session, mut out: str, keys: str, now: u64) {
+    let found: Option<Row> = .None
+    for n in s.bar.usage.names {
+        if n.is_key && n.word == keys { found = .Some(Row { section: "", kind: n.kind.clone(), icon: "", id: n.id.clone(), title: n.title.clone(), detail: "" }) }
+    }
+    let .Some(row) = found else { return }
+    let is_inside = row.id.starts_with("show:") || row.id.starts_with("ask:")
+    // The same keys close the view again.
+    if is_inside && s.is_direct && row.id == "show:${s.view_name}" { out.push("hide\n"); return }
+    if is_inside { out.push("show\n") }
+    if s.panel.is_some() { s.close_panel(mut out) }
+    // The keys were pressed, not what happens to stand in the field.
+    let typed = s.query.clone()
+    s.query = ""
+    s.act_on(mut out, row, "open", now)
+    if !is_inside { s.query = move typed; s.refresh(mut out, now) }
+    s.is_direct = row.id.starts_with("show:")
+}
+
+priv fn Session.panel_key(mut s: Session, mut out: str, keys: str, now: u64) {
+    let .Some(p) = s.panel.clone() else { return }
+    let last = if p.actions.is_empty() { 0 } else { p.actions.len() - 1 }
+    match keys {
+        "down" => { p.at = std.num.min(p.at + 1, last); s.panel = .Some(move p); out.push("used\n") }
+        "up" => { p.at = if p.at > 0 { p.at - 1 } else { 0 }; s.panel = .Some(move p); out.push("used\n") }
+        "escape" | "ctrl+k" => { out.push("used\n"); s.close_panel(mut out) }
+        "enter" => { out.push("used\n"); s.act_chosen(mut out, now) }
+        _ => {
+            for a in p.actions {
+                if a.keys == keys { out.push("used\n"); s.act(mut out, a.id, now); return }
+            }
+        }
+    }
+}
+
+// The panel with the actions
+
+/// Whether bbar remembers how often this is opened, and lets the user name it.
+priv fn is_lasting(kind: str) -> bool {
+    match kind { "app" | "store" | "command" | "file" | "folder" => true, _ => false }
+}
+
+/// What the plugin can do with a row, and what bbar can do with every row of that kind. There is always a first one.
+priv fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
+    if row.kind == "prompt" { return [Action { id: "answer", title: "Continue", icon: "open", keys: "enter" }] }
+    let list = actions_of(row)
+    if list.is_empty() { return [Action { id: "", title: "", icon: "", keys: "" }] }
+    if is_lasting(row.kind) {
+        list.push(Action { id: "ask:alias", title: "Set Short Name…", icon: "keyboard", keys: "" })
+        list.push(Action { id: "ask:keys", title: "Set Hotkey…", icon: "keyboard", keys: "" })
+        list.push(Action { id: "forget", title: "Reset Ranking", icon: "restart", keys: "" })
+    }
+    list
+}
+
+priv fn Session.open_panel(mut s: Session, mut out: str) {
+    if s.at >= s.rows.len() { return }
+    s.panel = .Some(Panel { actions: s.actions_for(s.rows[s.at]), at: 0 })
+    out.push("focus\tactions\n")
+}
+
+priv fn Session.close_panel(mut s: Session, mut out: str) {
+    s.panel = .None
+    out.push("focus\tquery\n")
+}
+
+priv fn Session.narrow(mut s: Session, text: str) {
+    if s.at >= s.rows.len() || s.panel.is_none() { return }
+    let typed = std.text.lower(text.trim())
+    let fitting = s.actions_for(s.rows[s.at])
+    fitting.retain { a => std.text.lower(a.title).contains(typed) }
+    s.panel = .Some(Panel { actions: move fitting, at: 0 })
+}
+
+// Doing things
+
+priv fn Session.act_first(mut s: Session, mut out: str, now: u64) {
+    if s.at >= s.rows.len() { return }
+    let id = s.actions_for(s.rows[s.at])[0].id.clone()
+    s.act(mut out, id, now)
+}
+
+priv fn Session.act_chosen(mut s: Session, mut out: str, now: u64) {
+    let id = match s.panel { .Some(p) => if p.at < p.actions.len() { p.actions[p.at].id.clone() } else { "" }, .None => "" }
+    if !id.is_empty() { s.act(mut out, id, now) }
+}
+
+priv fn Session.act(mut s: Session, mut out: str, action: str, now: u64) {
+    if s.at >= s.rows.len() { return }
+    let row = s.rows[s.at].clone()
+    if s.panel.is_some() { s.close_panel(mut out) }
+    if action == "open" && s.bar.is_final(row.id) && s.unsure != row.id {
+        s.say("Press Enter again to ${row.title}", false)
+        s.unsure = row.id.clone()
+        return
+    }
+    s.act_on(mut out, row, action, now)
+}
+
+/// What changes the window happens here, and the plugin of the row does the rest.
+priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now: u64) {
+    if action == "answer" { return s.answer(mut out, now) }
+    if action == "forget" {
+        s.bar.usage.forget(row.id)
+        s.bar.save_usage()
+        s.say("${row.title} starts from zero again", false)
+        return s.refresh(mut out, now)
+    }
+    if action.starts_with("ask:") {
+        let about = row.clone()
+        // The text waits here until it has a keyword.
+        if row.kind == "clip" { about.detail = match s.bar.clips.find(row.id) { .Some(c) => c.text.clone(), .None => "" } }
+        return s.ask(mut out, action[4..action.len()].clone(), about, now)
+    }
+    if is_lasting(row.kind) && action != "trash" && !s.bar.is_final(row.id) {
+        s.bar.usage.add(row.id, s.query, now)
+        // Not worth keeping someone from what they want to open.
+        s.bar.save_usage()
+    }
+    if row.kind == "command" && row.id.starts_with("ask:") { return s.ask(mut out, row.id[4..row.id.len()].clone(), row, now) }
+    if row.kind == "command" && row.id.starts_with("show:") {
+        s.enter(row.id[5..row.id.len()].clone(), now)
+        out.push("clear\nstop\nscroll\n")
+        return
+    }
+    for line in s.bar.act(row, action).lines() {
+        // These two are for the session itself.
+        if line == "refresh" { s.refresh(mut out, now) } else if line.starts_with("say\t") { s.say(line[4..line.len()].clone(), false) } else { out.push("$line\n") }
+    }
+}
+
+/// Enter after something was asked for.
+priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
+    let .Some(p) = s.prompt.clone() else { return }
+    let typed = s.query.trim().clone()
+    match p.what {
+        "alias" => {
+            let word = std.text.lower(typed).replace("\t", " ")
+            s.bar.usage.name(word, false, p.row)
+            s.bar.save_usage()
+            s.say(if word.is_empty() { "${p.row.title} has no short name now" } else { "$word opens ${p.row.title} now" }, false)
+        }
+        "text" => {
+            p.row.detail = move typed
+            return s.ask(mut out, "keyword", p.row, now)
+        }
+        _ => {
+            let .Some(word) = keyword_of(typed) else { return }
+            let text = if p.what == "rename" { s.bar.snippets.find(p.row.id) ?? "" } else { p.row.detail.clone() }
+            if p.what == "rename" { s.bar.snippets.remove(p.row.id) }
+            s.bar.snippets.set(word, text)
+            s.bar.save_snippets()
+            s.say("Type $TRIGGER$word and a space anywhere", false)
+        }
+    }
+    let view_name = s.view_name.clone()
+    s.enter(view_name, now)
+    out.push("clear\nstop\nscroll\n")
+}
+
+/// `Ctrl+Alt+Space` for `ctrl+alt+space`.
+pub fn label(keys: str) -> str {
+    let parts: Vec<str> = []
+    for key in (if keys.ends_with("++") { keys[0..keys.len() - 1].clone() } else { keys.clone() }).split("+") {
+        parts.push(match key {
+            "super" => "Win"
+            "" => "+"
+            _ => "${std.text.upper(key[0..key.floor_char_boundary(1)])}${key[key.floor_char_boundary(1)..key.len()]}"
+        })
+    }
+    std.text.join(parts, "+")
+}

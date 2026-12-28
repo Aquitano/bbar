@@ -1,0 +1,160 @@
+/// Texts that a keyword stands for, in bbar and in every other program.
+namespace bbar
+
+/// Comes before a keyword in other programs, so that a word alone stays a word.
+pub const TRIGGER: str = "\""
+
+pub struct Snippet { pub keyword: str, pub text: str }
+
+pub struct Snippets { priv file: str, pub list: Vec<Snippet> }
+
+pub fn Snippets.open(folder: str) -> Snippets needs { std.sys.Fs } {
+    let file = std.path.join(folder, "snippets.txt")
+    let text = open_text(mut file)
+    Snippets { file: move file, list: snippets_of(text) }
+}
+
+pub fn Snippets.none() -> Snippets { Snippets { file: "snippets.txt", list: [] } }
+
+/// Reads a keyword and its text from each line.
+pub fn snippets_of(text: str) -> Vec<Snippet> {
+    let list: Vec<Snippet> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && !parts[0].is_empty() { list.push(Snippet { keyword: parts[0].clone(), text: unescape(parts[1]) }) }
+    }
+    list
+}
+
+pub fn Snippets.text(s: Snippets) -> str {
+    let out = ""
+    for snippet in s.list { out.push("${snippet.keyword}\t${escape(snippet.text)}\n") }
+    out
+}
+
+pub fn Snippets.set(mut s: Snippets, keyword: str, text: str) {
+    s.list.retain { snippet => snippet.keyword != keyword }
+    s.list.push(Snippet { keyword: keyword.clone(), text: text.clone() })
+    s.list.sort_by { x, y => std.text.lower(x.keyword).cmp(std.text.lower(y.keyword)) }
+}
+
+pub fn Snippets.remove(mut s: Snippets, keyword: str) { s.list.retain { snippet => snippet.keyword != keyword } }
+
+pub fn Snippets.find(s: Snippets, keyword: str) -> Option<str> {
+    for snippet in s.list { if snippet.keyword == keyword { return .Some(snippet.text.clone()) } }
+    .None
+}
+
+/// A keyword without the sign before it, or `None` when it cannot be one.
+pub fn keyword_of(typed: str) -> Option<str> {
+    let word = typed.trim().clone()
+    if word.starts_with(TRIGGER) { word = word[1..word.len()].clone() }
+    if word.is_empty() || word.len() > 40 || std.text.split_whitespace(word).len() != 1 || word.contains(TRIGGER) { return .None }
+    .Some(move word)
+}
+
+pub fn Snippets.rows(s: Snippets, typed: str) -> Vec<Row> {
+    let word = if typed.starts_with(TRIGGER) { typed[1..typed.len()].clone() } else { typed.clone() }
+    let out: Vec<Row> = []
+    // A keyword that starts with the word comes before a text that only has it in it.
+    for is_first in [true, false] {
+        for snippet in s.list {
+            let starts = std.text.lower(snippet.keyword).starts_with(word)
+            if starts != is_first || !starts && !std.text.lower(snippet.text).contains(word) { continue }
+            out.push(Row { section: "Snippets", kind: "snippet", icon: "snippet", id: snippet.keyword.clone(), title: snippet.keyword.clone(), detail: first_line(snippet.text) })
+        }
+    }
+    out
+}
+
+/// Follows what is typed in other programs, and only remembers the last word.
+pub struct Typist { priv snippets: Vec<Snippet>, priv word: str }
+
+pub struct Expansion {
+    /// How many letters stand there and have to go.
+    pub letters: u64
+    pub text: str
+}
+
+pub fn Typist.new() -> Typist { Typist { snippets: [], word: "" } }
+
+pub fn Typist.learn(mut t: Typist, text: str) { t.snippets = snippets_of(text); t.word = "" }
+
+/// Takes in a letter, `\b` for Backspace, or nothing for whatever moves the caret.
+///
+/// The keyword only counts once a space follows. `"name": 1` is something that programmers type all day.
+pub fn Typist.key(mut t: Typist, key: str) -> Option<Expansion> {
+    if key == "\x08" {
+        if !t.word.is_empty() { t.word = t.word[0..t.word.floor_char_boundary(t.word.len() - 1)].clone() }
+        return .None
+    }
+    if key == " " {
+        let word = t.word.clone()
+        t.word = ""
+        if !word.starts_with(TRIGGER) { return .None }
+        for snippet in t.snippets {
+            if word[1..word.len()] == snippet.keyword { return .Some(Expansion { letters: letters(word), text: snippet.text.clone() }) }
+        }
+        return .None
+    }
+    if key.is_empty() || key.byte(0) < 32 { t.word = "" } else { t.word.push(key) }
+    .None
+}
+
+pub fn snippets() -> Plugin {
+    Plugin { name: "snippets", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
+}
+
+priv fn on_start(mut b: Bar, event: str, _: str, _: u64) { if event == "start" { b.teach() } }
+
+/// Tells the part that follows the keyboard which keywords there are.
+priv fn Bar.teach(mut b: Bar) { b.effects.push("learn\t${escape(b.snippets.text())}\n") }
+
+pub fn Bar.save_snippets(mut b: Bar) {
+    b.unsaved.push((b.snippets.file.clone(), b.snippets.text()))
+    b.teach()
+}
+
+priv fn snippet_commands() -> Vec<Item> {
+    [
+        command("show:snippets", "Search Snippets", "Snippets", "snippet", "text textbaustein"),
+        command("ask:text", "Create Snippet", "Snippets", "snippet", "new add text textbaustein"),
+    ]
+}
+
+/// Among everything else a keyword has to fit, not just the text behind it.
+priv fn snippet_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.is_for("snippets") { return [] }
+    let rows = b.snippets.rows(a.typed)
+    if a.view.is_empty() {
+        let word = if a.typed.starts_with(TRIGGER) { a.typed[1..a.typed.len()].clone() } else { a.typed.clone() }
+        rows.retain { r => std.text.lower(r.id).starts_with(word) }
+    }
+    rows
+}
+
+priv fn snippet_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind != "snippet" { return [] }
+    [
+        Action { id: "paste", title: "Paste", icon: "clipboard", keys: "enter" },
+        Action { id: "copy", title: "Copy", icon: "copy", keys: "ctrl+enter" },
+        Action { id: "ask:rename", title: "Change Keyword…", icon: "keyboard", keys: "" },
+        Action { id: "delete", title: "Delete Snippet", icon: "trash", keys: "" },
+    ]
+}
+
+priv fn act_on_snippet(mut b: Bar, row: Row, action: str) -> str {
+    if action == "delete" {
+        b.snippets.remove(row.id)
+        b.save_snippets()
+        return "refresh\n"
+    }
+    put(action, "text", "", b.snippets.find(row.id) ?? "")
+}
+
+priv fn snippet_preview(b: Bar, row: Row) -> Option<Preview> {
+    if row.kind != "snippet" { return .None }
+    let .Some(text) = b.snippets.find(row.id) else { return .None }
+    .Some(Preview { kind: "text", body: move text, facts: [("Anywhere", "$TRIGGER${row.id} and a space")] })
+}

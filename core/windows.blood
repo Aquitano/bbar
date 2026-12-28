@@ -1,0 +1,70 @@
+/// The windows that are open now.
+namespace bbar
+
+/// Among everything else, more would push the files away.
+priv const MOST_WINDOWS: u64 = 4
+
+pub fn windows() -> Plugin {
+    Plugin { name: "windows", hint: "Switch to a window…", commands: window_commands, rows: window_rows, actions: window_actions, act: act_on_window, on: on_windows, ..idle() }
+}
+
+priv fn window_commands() -> Vec<Item> { [command("show:windows", "Switch Windows", "Windows", "windows", "window open alt tab fenster")] }
+
+priv fn on_windows(mut b: Bar, event: str, text: str, _: u64) { if event == "windows" { b.set_windows(text) } }
+
+/// Each line has a window's number, its title, the name of its program and the file of that. The front one comes first.
+pub fn Bar.set_windows(mut b: Bar, list: str) {
+    b.windows.clear()
+    for line in list.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 4 { continue }
+        b.windows.push(Item { kind: "window", id: parts[0].clone(), name: parts[1].clone(), detail: parts[2].clone(), words: std.text.lower(parts[2]), icon: parts[3].clone() })
+    }
+    // The one in front is where the user already is, so the first is where they were before.
+    if b.windows.len() > 1 {
+        let front = b.windows[0].clone()
+        let _ = try b.windows.remove(0)
+        b.windows.push(move front)
+    }
+}
+
+priv fn window_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.is_for("windows") { return [] }
+    let words = std.text.split_whitespace(a.typed)
+    let hits: Vec<Hit> = []
+    for i in 0..b.windows.len() {
+        let score = 0.0
+        if !words.is_empty() {
+            let name = b.windows[i].name.clone()
+            let others = b.windows[i].words.clone()
+            let .Some(fit) = fit_of(mut b.matcher, words, name, others) else { continue }
+            score = fit
+        }
+        hits.push(Hit { at: i, score, length: 0 })
+    }
+    hits.sort_by { x, y => order(x, y) }
+    if a.view.is_empty() { hits.truncate(MOST_WINDOWS) }
+    let out: Vec<Row> = []
+    for h in hits {
+        let w = b.windows[h.at].clone()
+        out.push(Row { section: "Open Windows", kind: "window", icon: "windows", id: w.id, title: w.name, detail: w.detail, left: w.icon })
+    }
+    out
+}
+
+priv fn window_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind != "window" { return [] }
+    [
+        Action { id: "switch", title: "Switch to Window", icon: "windows", keys: "enter" },
+        Action { id: "close", title: "Close Window", icon: "close", keys: "ctrl+w" },
+    ]
+}
+
+priv fn act_on_window(mut b: Bar, row: Row, action: str) -> str {
+    if action == "close" {
+        b.windows.retain { w => w.id != row.id }
+        return "window\tclose\t${row.id}\nrefresh\n"
+    }
+    "hide\nwindow\tswitch\t${row.id}\n"
+}

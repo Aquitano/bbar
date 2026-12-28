@@ -1,0 +1,106 @@
+/// The programs in the Start menu, together with the commands of all plugins.
+namespace bbar
+
+priv const MOST_SUGGESTIONS: u64 = 6
+priv const MOST_RESULTS: u64 = 12
+
+pub fn apps() -> Plugin {
+    Plugin { name: "apps", rows: app_rows, actions: app_actions, act: act_on_app, on: on_apps, ..idle() }
+}
+
+priv fn on_apps(mut b: Bar, event: str, text: str, _: u64) { if event == "apps" { b.set_apps(text) } }
+
+/// Each line has an id, a name and the program behind it, which Store apps do not have.
+pub fn Bar.set_apps(mut b: Bar, list: str) {
+    b.apps.clear()
+    for line in list.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 3 || is_clutter(parts[1], parts[2]) { continue }
+        b.apps.push(Item { kind: if parts[2].is_empty() { "store" } else { "app" }, id: parts[0].clone(), name: parts[1].clone(), detail: "", words: "", icon: "" })
+    }
+    b.apps.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+}
+
+priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.view.is_empty() { return [] }
+    if a.typed.is_empty() { return b.start(a.now) }
+    let words = std.text.split_whitespace(a.typed)
+    let hits: Vec<Hit> = []
+    for i in 0..b.apps.len() + b.commands.len() {
+        let name = b.item(i).name.clone()
+        let others = b.item(i).words.clone()
+        let is_named = b.usage.is_alias(a.typed, b.item(i).kind, b.item(i).id)
+        let fit = fit_of(mut b.matcher, words, name, others)
+        if fit.is_none() && !is_named { continue }
+        let score = (fit ?? 0.0) + habit(b.usage.weight(b.item(i).id, a.now))
+        name = std.text.lower(name)
+        if name == a.typed { score += 40.0 } else if name.starts_with(a.typed) { score += 16.0 }
+        if b.usage.is_pick(a.typed, b.item(i).id) { score += 1000.0 }
+        if is_named { score += 5000.0 }
+        hits.push(Hit { at: i, score, length: name.len() })
+    }
+    hits.sort_by { x, y => order(x, y) }
+    hits.truncate(MOST_RESULTS)
+    let out: Vec<Row> = []
+    // A file with a short name is not in this list.
+    for n in b.usage.names {
+        if n.is_alias() && n.word == a.typed && (n.kind == "file" || n.kind == "folder") {
+            out.push(Row { section: "Results", kind: n.kind.clone(), icon: "", id: n.id.clone(), title: n.title.clone(), detail: "" })
+        }
+    }
+    for h in hits { out.push(row_of("Results", b.item(h.at))) }
+    out
+}
+
+/// Before anything is typed: what the user opens most, then everything there is.
+priv fn Bar.start(b: Bar, now: u64) -> Vec<Row> {
+    let hits: Vec<Hit> = []
+    let count = b.apps.len() + b.commands.len()
+    for i in 0..count {
+        let weight = b.usage.weight(b.item(i).id, now)
+        if weight > 0.05 { hits.push(Hit { at: i, score: weight, length: 0 }) }
+    }
+    hits.sort_by { x, y => order(x, y) }
+    hits.truncate(MOST_SUGGESTIONS)
+    let out: Vec<Row> = []
+    for h in hits { out.push(row_of("Suggestions", b.item(h.at))) }
+    for i in 0..count {
+        let is_listed = false
+        for h in hits { if h.at == i { is_listed = true } }
+        if !is_listed { out.push(row_of(if i < b.apps.len() { "Applications" } else { "Commands" }, b.item(i))) }
+    }
+    out
+}
+
+priv fn Bar.item(b: Bar, at: u64) -> view Item { if at < b.apps.len() { b.apps[at] } else { b.commands[at - b.apps.len()] } }
+
+priv fn app_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind != "app" && kind != "store" { return [] }
+    let list = [
+        Action { id: "open", title: "Open Application", icon: "open", keys: "enter" },
+        Action { id: "admin", title: "Run as Administrator", icon: "shield", keys: "ctrl+shift+enter" },
+    ]
+    // Store apps have no program file that Explorer could show.
+    if kind == "app" { list.push(Action { id: "reveal-app", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" }) }
+    list.push(Action { id: "copy", title: "Copy Name", icon: "copy", keys: "ctrl+shift+c" })
+    list
+}
+
+/// Desktop programs and Store apps alike are in the shell's folder of apps.
+priv fn act_on_app(mut _b: Bar, row: Row, action: str) -> str {
+    if action == "copy" { copy(row.title) } else { run(action, "shell:AppsFolder\\${row.id}", row.title) }
+}
+
+/// The Start menu also lists what nobody opens by name.
+priv fn is_clutter(name: str, target: str) -> bool {
+    let n = std.text.lower(name)
+    let t = std.text.lower(target)
+    for word in ["uninstall", "deinstall", "readme", "release notes", "documentation", "website"] {
+        if n.contains(word) { return true }
+    }
+    for end in [".url", ".html", ".htm", ".txt", ".pdf", ".chm", ".rtf"] {
+        if t.ends_with(end) { return true }
+    }
+    t.starts_with("http:") || t.starts_with("https:")
+}

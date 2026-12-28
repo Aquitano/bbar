@@ -1,0 +1,159 @@
+/// Everything the plugins look things up in, and the list they make from it.
+namespace bbar
+
+pub struct Bar {
+    pub commands: Vec<Item>
+    pub apps: Vec<Item>
+    pub windows: Vec<Item>
+    pub clips: Clips
+    pub snippets: Snippets
+    pub rates: Rates
+    pub usage: Usage
+    pub place: Place
+    pub matcher: fuzzy.Matcher
+    /// What has to happen after this event, besides what an action returns.
+    pub effects: str
+    /// The files to write after this event, with their texts.
+    pub unsaved: Vec<(str, str)>
+}
+
+/// What bbar has to know about this computer and its user.
+pub struct Place {
+    /// The user's own folder, which is `~` in the list.
+    pub home: str = ""
+    /// Whether 1.234,5 is a number here.
+    pub has_comma: bool = false
+    /// The code of the money here.
+    pub money: str = "EUR"
+    /// How many seconds the clocks are ahead of UTC.
+    pub zone: i64 = 0
+}
+
+/// Something with a name that can be opened.
+pub struct Item {
+    pub kind: str
+    /// What opens it: an app's id, a window's number, or `open:`, `os:`, `show:` or `bbar:` with what follows.
+    pub id: str
+    pub name: str
+    pub detail: str
+    /// Other words that find it.
+    pub words: str
+    pub icon: str
+    /// What cannot be undone needs Enter twice, and never moves up in the list.
+    pub is_final: bool = false
+}
+
+pub fn command(id: str, name: str, detail: str, icon: str, words: str) -> Item {
+    Item { kind: "command", id: id.clone(), name: name.clone(), detail: detail.clone(), words: words.clone(), icon: icon.clone() }
+}
+
+pub fn Bar.is_final(b: Bar, id: str) -> bool {
+    for c in b.commands { if c.id == id { return c.is_final } }
+    false
+}
+
+/// One line of the list.
+pub struct Row {
+    /// The heading above it.
+    pub section: str
+    pub kind: str
+    pub icon: str
+    /// An app, a path, a command, or the text to copy.
+    pub id: str
+    pub title: str
+    pub detail: str
+    /// What stands below the two halves of an answer, the colour it is about, or the program of a window.
+    pub left: str = ""
+    pub right: str = ""
+    /// Its short name or its hotkey.
+    pub tag: str = ""
+}
+
+@derive(Copy)
+pub struct Hit { at: u64, score: f64, length: u64 }
+
+pub fn Bar.open(folder: str, move place: Place) -> Bar needs { std.sys.Fs } {
+    let b = Bar.with(Usage.open(folder), move place)
+    b.snippets = Snippets.open(folder)
+    b.rates = Rates.open(folder)
+    b
+}
+
+pub fn Bar.with(move usage: Usage, move place: Place) -> Bar {
+    let commands: Vec<Item> = []
+    for p in plugins() {
+        let make = p.commands
+        for c in make() { commands.push(c.clone()) }
+    }
+    Bar {
+        commands: move commands, apps: [], windows: [], clips: Clips.new(), snippets: Snippets.none(), rates: Rates.none(),
+        usage: move usage, place: move place, matcher: fuzzy.Matcher.new(.Insensitive), effects: "", unsaved: [],
+    }
+}
+
+/// Everything to show for a query.
+pub fn Bar.list(mut b: Bar, text: str, view_name: str, files: str, now: u64) -> Vec<Row> {
+    let a = Ask { typed: std.text.lower(text.trim()), text: text.clone(), view: view_name.clone(), files: files.clone(), now, is_answered: false }
+    let out: Vec<Row> = []
+    for p in plugins() {
+        let make = p.rows
+        let rows = make(mut b, a).clone()
+        for row in rows {
+            let r = row.clone()
+            if r.kind == "answer" { a.is_answered = true }
+            if r.tag.is_empty() { r.tag = b.usage.tag_of(r.kind, r.id) }
+            out.push(move r)
+        }
+    }
+    // A whole keyword means that snippet, unless the user picked something else for it.
+    if out.is_empty() || out[0].kind == "answer" || b.usage.is_pick(a.typed, out[0].id) || b.usage.is_alias(a.typed, out[0].kind, out[0].id) { return out }
+    for i in 0..out.len() {
+        if out[i].kind == "snippet" && std.text.lower(out[i].id) == a.typed {
+            let first = out[i].clone()
+            let _ = try out.remove(i)
+            let _ = try out.insert(0, move first)
+            return out
+        }
+    }
+    out
+}
+
+pub fn hint_of(view_name: str) -> str {
+    for p in plugins() { if p.name == view_name { return p.hint.clone() } }
+    "Search for apps, files and commands…"
+}
+
+pub fn row_of(section: str, item: Item) -> Row {
+    Row { section: section.clone(), kind: item.kind.clone(), icon: item.icon.clone(), id: item.id.clone(), title: item.name.clone(), detail: item.detail.clone() }
+}
+
+pub fn order(x: Hit, y: Hit) -> Ordering {
+    if x.score != y.score { return if x.score > y.score { .Less } else { .Greater } }
+    if x.length != y.length { return x.length.cmp(y.length) }
+    x.at.cmp(y.at)
+}
+
+/// Up to 48 points for something opened often. After three times it beats a name that starts with the query.
+pub fn habit(weight: f64) -> f64 { 48.0 * weight / (weight + 2.0) }
+
+/// How well a name fits all words, from about 50 to 110. `None` when one of them is not in it.
+pub fn fit_of(mut m: fuzzy.Matcher, words: Vec<str>, name: str, others: str) -> Option<f64> {
+    let sum = 0.0
+    for word in words {
+        let length = word.len().to_f64()
+        let points = match m.score_only(std.bytes.of_str(word), std.bytes.of_str(name)) {
+            .Some(score) => score.to_f64() / length
+            .None => 0.0
+        }
+        // Letters that are far apart fit nearly every long name. vsc in Visual Studio Code gets 20, note in Change Hotkey 16.
+        if points < (if word.len() < 3 { 16.0 } else { 20.0 }) {
+            if !has_word(others, word) { return .None }
+            points = 13.0
+        }
+        sum += points * 4.0
+    }
+    .Some(sum / words.len().to_f64())
+}
+
+/// Whether one of the words in `text` starts with `start`.
+priv fn has_word(text: str, start: str) -> bool { text.starts_with(start) || text.contains(" $start") }

@@ -1,0 +1,54 @@
+/// Text that has to fit into one field of one line, and files that must not break.
+namespace bbar
+
+pub fn escape(text: str) -> str { text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t") }
+
+pub fn unescape(text: str) -> str {
+    if !text.contains("\\") { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        at += 1
+        if b != '\\' || at >= text.len() { out.push_byte(b); continue }
+        let next = text.byte(at)
+        at += 1
+        out.push_byte(match next { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => next })
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The first line with something in it, and no more than fits a row.
+pub fn first_line(text: str) -> str {
+    let words = std.text.split_whitespace(text[0..text.floor_char_boundary(std.num.min(text.len(), 400))])
+    let line = std.text.join(words, " ")
+    line[0..line.floor_char_boundary(std.num.min(line.len(), 160))].clone()
+}
+
+/// `1 day` and `2 days`
+pub fn count_of(n: i64, one: str) -> str { if n == 1 || n == -1 { "$n $one" } else { "$n ${one}s" } }
+
+/// How many letters there are. Some are more than one byte.
+pub fn letters(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() { if text.byte(i) & 0xC0 != 0x80 { count += 1 } }
+    count
+}
+
+/// The text of a file, or nothing when there is none. A broken letter only costs that letter.
+///
+/// `file` is empty afterwards when it is there but cannot be read, so that nothing writes over it.
+pub fn open_text(mut file: str) -> str needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(file)
+    if read is .Ok(bytes) { return std.text.from_utf8_lossy(bytes) }
+    let is_there = try std.sys.Fs.exists(file)
+    if !(is_there is .Ok(false)) { file = "" }
+    ""
+}
+
+/// Returns whether the file was written. The old one stays whole until the new one is, even if the power goes.
+pub fn save_text(file: str, text: str) -> bool needs { std.sys.Fs } {
+    if file.is_empty() { return false }
+    let saved = try std.sys.Fs.write_durable(file, std.bytes.of_str(text), .Stable)
+    saved.is_ok()
+}

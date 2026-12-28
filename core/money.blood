@@ -1,0 +1,126 @@
+/// Currencies. The European Central Bank publishes its rates once on each working day, for anyone and without a key.
+namespace bbar
+
+/// Asking for this says nothing about the user.
+pub const RATES: str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+/// The rates are asked for again after this, and only when somebody wants to know one.
+priv const FRESH_RATES: u64 = 6 * 3600
+/// The same when there was no answer, for example without a network.
+priv const NO_ANSWER: u64 = 60
+
+priv struct Rate { code: str, per_euro: f64 }
+
+pub struct Rates {
+    priv file: str
+    priv list: Vec<Rate>
+    /// The day they are from: `2026-12-23`.
+    pub day: str
+    /// When it is time to ask for them again.
+    priv next: u64
+}
+
+pub fn Rates.none() -> Rates { Rates { file: "rates.txt", list: [], day: "", next: 0 } }
+
+pub fn Rates.open(folder: str) -> Rates needs { std.sys.Fs } {
+    let r = Rates.none()
+    r.file = std.path.join(folder, "rates.txt")
+    // Without the file they are asked for when they are needed.
+    let _ = r.read(open_text(mut r.file))
+    r
+}
+
+/// Takes in the bank's list, which has `time='2026-12-23'` once and `currency='USD' rate='1.1781'` for each.
+/// Returns whether there was anything in it.
+pub fn Rates.read(mut r: Rates, text: str) -> bool {
+    let list: Vec<Rate> = [Rate { code: "EUR", per_euro: 1.0 }]
+    let plain = text.replace("\"", "'")
+    for part in plain.split("currency='") {
+        if part.len() < 3 { continue }
+        let .Ok(from) = try part.find("rate='") else { continue }
+        let rest = part[from + 6..part.len()]
+        let n = std.num.parse_f64(rest[0..rest.find("'") ?? 0]) ?? 0.0
+        if n > 0.0 && std.f64.is_finite(n) { list.push(Rate { code: part[0..part.floor_char_boundary(3)].clone(), per_euro: n }) }
+    }
+    if list.len() == 1 { return false }
+    r.list = move list
+    if (try plain.find("time='")) is .Ok(at) {
+        let day = plain[plain.floor_char_boundary(at + 6)..plain.floor_char_boundary(std.num.min(at + 16, plain.len()))].clone()
+        if (try std.time.parse_date(day)).is_ok() { r.day = move day }
+    }
+    true
+}
+
+pub fn Rates.are_old(r: Rates, now: u64) -> bool { r.next <= now }
+
+/// Whether they were `read` or only asked for decides how long they are left alone.
+pub fn Rates.wait(mut r: Rates, now: u64, is_read: bool) { r.next = now + if is_read { FRESH_RATES } else { NO_ANSWER } }
+
+/// What the bank has a rate for. `word` is in lower case.
+priv fn currency_of(word: str) -> Option<(str, str)> {
+    let (code, name) = match word {
+        "eur" | "€" | "euro" | "euros" => ("EUR", "Euro")
+        "usd" | "dollar" | "dollars" => ("USD", "US Dollar")
+        "gbp" | "£" | "pfund" => ("GBP", "British Pound")
+        "chf" | "franken" | "francs" => ("CHF", "Swiss Franc")
+        "jpy" | "¥" | "yen" => ("JPY", "Japanese Yen")
+        "cny" | "yuan" => ("CNY", "Chinese Yuan")
+        "aud" => ("AUD", "Australian Dollar")
+        "cad" => ("CAD", "Canadian Dollar")
+        "nzd" => ("NZD", "New Zealand Dollar")
+        "czk" | "kronen" => ("CZK", "Czech Koruna")
+        "dkk" => ("DKK", "Danish Krone")
+        "sek" => ("SEK", "Swedish Krona")
+        "nok" => ("NOK", "Norwegian Krone")
+        "isk" => ("ISK", "Icelandic Krona")
+        "pln" | "zloty" => ("PLN", "Polish Zloty")
+        "huf" | "forint" => ("HUF", "Hungarian Forint")
+        "ron" | "lei" => ("RON", "Romanian Leu")
+        "bgn" => ("BGN", "Bulgarian Lev")
+        "try" | "lira" => ("TRY", "Turkish Lira")
+        "brl" | "real" => ("BRL", "Brazilian Real")
+        "mxn" => ("MXN", "Mexican Peso")
+        "zar" | "rand" => ("ZAR", "South African Rand")
+        "inr" | "₹" | "rupees" => ("INR", "Indian Rupee")
+        "idr" => ("IDR", "Indonesian Rupiah")
+        "krw" | "₩" | "won" => ("KRW", "South Korean Won")
+        "thb" | "baht" => ("THB", "Thai Baht")
+        "php" => ("PHP", "Philippine Peso")
+        "myr" => ("MYR", "Malaysian Ringgit")
+        "sgd" => ("SGD", "Singapore Dollar")
+        "hkd" => ("HKD", "Hong Kong Dollar")
+        "ils" | "₪" | "shekel" => ("ILS", "Israeli Shekel")
+        _ => return .None
+    }
+    .Some((code, name))
+}
+
+/// Whether people mostly mean something else with this word: PHP 8, try 2, CAD 2024. Then only `8 php` is money.
+pub fn is_other_word(word: str) -> bool {
+    match word { "php" | "try" | "cad" | "real" | "won" | "rand" | "ron" | "lei" => true, _ => false }
+}
+
+/// A currency as a unit whose size is in euros. The size is 0 as long as there is no rate.
+pub fn Rates.unit(r: Rates, word: str) -> Option<Unit> {
+    let .Some((code, name)) = currency_of(word) else { return .None }
+    let size = 0.0
+    for rate in r.list { if rate.code == code { size = 1.0 / rate.per_euro } }
+    .Some(Unit { measure: .Money, size, offset: 0.0, sign: code, label: name })
+}
+
+/// Whether an amount in some currency may stand there, so that the rates are worth getting.
+pub fn mentions_money(text: str) -> bool {
+    if !has_digit(text) { return false }
+    if text.contains("$$") { return true }
+    let word = std.bytes.Bytes.new()
+    let is_after_digit = false
+    let t = std.text.lower(text)
+    for i in 0..t.len() + 1 {
+        let b: u8 = if i < t.len() { t.byte(i) } else { ' ' }
+        if b >= 'a' && b <= 'z' || b > 127 { word.push_byte(b); continue }
+        let name = std.text.from_utf8_lossy(word)
+        if currency_of(name).is_some() && (is_after_digit || !is_other_word(name)) { return true }
+        if b != ' ' || !name.is_empty() { is_after_digit = b >= '0' && b <= '9' }
+        word = std.bytes.Bytes.new()
+    }
+    false
+}

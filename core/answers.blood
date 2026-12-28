@@ -1,0 +1,60 @@
+/// Questions that bbar answers itself: sums, units, currencies, dates, time zones and colours.
+namespace bbar
+
+pub struct Answer {
+    /// What was asked, in a clean form. The byte 1 stands around what is drawn weaker.
+    pub question: str
+    /// The answer with everything that makes it easy to read.
+    pub shown: str
+    /// The answer to paste somewhere.
+    pub plain: str
+    pub left: str
+    pub right: str
+    /// The colour that it is about.
+    pub swatch: str = ""
+}
+
+pub fn answers() -> Plugin {
+    Plugin { name: "answers", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
+}
+
+priv fn answer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.view.is_empty() || a.typed.is_empty() { return [] }
+    // A short name is what the user chose for these words.
+    for n in b.usage.names { if n.is_alias() && n.word == a.typed { return [] } }
+    if b.rates.are_old(a.now) && mentions_money(a.typed) {
+        b.rates.wait(a.now, false)
+        b.effects.push(get("rates", RATES))
+    }
+    // Web pages and tables keep amounts together with spaces of their own.
+    let text = a.text.replace("\u{a0}", " ").replace("\u{202f}", " ")
+    let found = color_answer(text)
+    // 2026-12-24 is a day before it is a subtraction.
+    if found.is_none() { found = date_answer(text, a.now, b.place.zone) }
+    if found.is_none() { found = calculate(text, b.place.has_comma, b.rates, b.place.money) }
+    let .Some(f) = found else { return [] }
+    let id = f.plain.clone()
+    [Row { section: "Answer", kind: "answer", icon: f.swatch, id: move id, title: f.question.replace("\t", " ").replace("\n", " "), detail: f.shown, left: f.left, right: f.right }]
+}
+
+priv fn on_rates(mut b: Bar, event: str, text: str, now: u64) {
+    if event != "rates" { return }
+    let is_read = b.rates.read(text)
+    b.rates.wait(now, is_read)
+    if is_read { b.unsaved.push((b.rates.file.clone(), text.clone())) }
+}
+
+priv fn answer_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind != "answer" { return [] }
+    [
+        Action { id: "copy", title: "Copy Answer", icon: "copy", keys: "enter" },
+        Action { id: "paste", title: "Paste Answer", icon: "clipboard", keys: "ctrl+enter" },
+        Action { id: "copy-both", title: "Copy Question and Answer", icon: "copy", keys: "ctrl+shift+c" },
+    ]
+}
+
+priv fn act_on_answer(mut _b: Bar, row: Row, action: str) -> str {
+    if action == "paste" { return put("paste", "text", "", row.id) }
+    copy(if action == "copy-both" { "${row.title.replace("\x01", "")} = ${row.detail}" } else { row.id.clone() })
+}

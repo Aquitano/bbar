@@ -1,0 +1,91 @@
+/// The units the calculator knows.
+namespace bbar
+
+@derive(Copy, Eq)
+pub enum Measure { Length, Mass, Temperature, Data, Time, Speed, Area, Volume, Base, Money }
+
+pub struct Unit {
+    pub measure: Measure
+    /// How many of the measure's own unit one of these is.
+    pub size: f64
+    /// What to add after that. Only temperatures start somewhere else.
+    pub offset: f64
+    pub sign: str
+    pub label: str
+}
+
+priv fn unit(measure: Measure, size: f64, sign: str, label: str) -> Option<Unit> {
+    .Some(Unit { measure, size, offset: 0.0, sign: sign.clone(), label: label.clone() })
+}
+
+/// `word` is in lower case.
+pub fn unit_of(word: str) -> Option<Unit> {
+    match word {
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => unit(.Length, 0.001, "mm", "Millimeters")
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" | "zentimeter" => unit(.Length, 0.01, "cm", "Centimeters")
+        "m" | "meter" | "meters" | "metre" | "metres" | "metern" => unit(.Length, 1.0, "m", "Meters")
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => unit(.Length, 1000.0, "km", "Kilometers")
+        "in" | "inch" | "inches" | "zoll" => unit(.Length, 0.0254, "in", "Inches")
+        "ft" | "foot" | "feet" | "fuß" | "fuss" => unit(.Length, 0.3048, "ft", "Feet")
+        "yd" | "yard" | "yards" => unit(.Length, 0.9144, "yd", "Yards")
+        "mi" | "mile" | "miles" | "meile" | "meilen" => unit(.Length, 1609.344, "mi", "Miles")
+        "nmi" => unit(.Length, 1852.0, "nmi", "Nautical Miles")
+
+        "mg" | "milligram" | "milligrams" => unit(.Mass, 0.000001, "mg", "Milligrams")
+        "g" | "gram" | "grams" | "gramm" => unit(.Mass, 0.001, "g", "Grams")
+        "kg" | "kilo" | "kilos" | "kilogram" | "kilograms" => unit(.Mass, 1.0, "kg", "Kilograms")
+        "t" | "ton" | "tons" | "tonne" | "tonnes" | "tonnen" => unit(.Mass, 1000.0, "t", "Tonnes")
+        "oz" | "ounce" | "ounces" | "unze" | "unzen" => unit(.Mass, 0.028349523125, "oz", "Ounces")
+        "lb" | "lbs" | "pound" | "pounds" => unit(.Mass, 0.45359237, "lb", "Pounds")
+        "st" | "stone" => unit(.Mass, 6.35029318, "st", "Stone")
+
+        "c" | "°c" | "celsius" => unit(.Temperature, 1.0, "°C", "Celsius")
+        "f" | "°f" | "fahrenheit" => .Some(Unit { measure: .Temperature, size: 5.0 / 9.0, offset: -160.0 / 9.0, sign: "°F", label: "Fahrenheit" })
+        "k" | "kelvin" => .Some(Unit { measure: .Temperature, size: 1.0, offset: -273.15, sign: "K", label: "Kelvin" })
+
+        "bit" | "bits" => unit(.Data, 0.125, "bit", "Bits")
+        "b" | "byte" | "bytes" => unit(.Data, 1.0, "B", "Bytes")
+        "kbit" => unit(.Data, 125.0, "kbit", "Kilobits")
+        "mbit" => unit(.Data, 125e3, "Mbit", "Megabits")
+        "gbit" => unit(.Data, 125e6, "Gbit", "Gigabits")
+        "tbit" => unit(.Data, 125e9, "Tbit", "Terabits")
+        "kb" => unit(.Data, 1e3, "KB", "Kilobytes")
+        "mb" => unit(.Data, 1e6, "MB", "Megabytes")
+        "gb" => unit(.Data, 1e9, "GB", "Gigabytes")
+        "tb" => unit(.Data, 1e12, "TB", "Terabytes")
+        "kib" => unit(.Data, 1024.0, "KiB", "Kibibytes")
+        "mib" => unit(.Data, 1048576.0, "MiB", "Mebibytes")
+        "gib" => unit(.Data, 1073741824.0, "GiB", "Gibibytes")
+        "tib" => unit(.Data, 1099511627776.0, "TiB", "Tebibytes")
+
+        "ms" | "millisecond" | "milliseconds" => unit(.Time, 0.001, "ms", "Milliseconds")
+        "s" | "sec" | "secs" | "second" | "seconds" | "sekunde" | "sekunden" => unit(.Time, 1.0, "s", "Seconds")
+        "min" | "mins" | "minute" | "minutes" | "minuten" => unit(.Time, 60.0, "min", "Minutes")
+        "h" | "hr" | "hrs" | "hour" | "hours" | "stunde" | "stunden" => unit(.Time, 3600.0, "h", "Hours")
+        "d" | "day" | "days" | "tag" | "tage" | "tagen" => unit(.Time, 86400.0, "days", "Days")
+        "week" | "weeks" | "woche" | "wochen" => unit(.Time, 604800.0, "weeks", "Weeks")
+        "year" | "years" | "jahr" | "jahre" | "jahren" => unit(.Time, 31557600.0, "years", "Years")
+
+        "kmh" | "kph" | "km/h" => unit(.Speed, 1000.0 / 3600.0, "km/h", "Kilometers per Hour")
+        "mph" => unit(.Speed, 0.44704, "mph", "Miles per Hour")
+        "m/s" => unit(.Speed, 1.0, "m/s", "Meters per Second")
+        "kn" | "knot" | "knots" => unit(.Speed, 1852.0 / 3600.0, "kn", "Knots")
+
+        "m2" | "m²" | "sqm" | "qm" => unit(.Area, 1.0, "m²", "Square Meters")
+        "km2" | "km²" => unit(.Area, 1e6, "km²", "Square Kilometers")
+        "ha" | "hectare" | "hectares" | "hektar" => unit(.Area, 1e4, "ha", "Hectares")
+        "acre" | "acres" => unit(.Area, 4046.8564224, "acres", "Acres")
+        "sqft" | "ft2" | "ft²" => unit(.Area, 0.09290304, "ft²", "Square Feet")
+
+        "ml" | "milliliter" | "milliliters" => unit(.Volume, 0.001, "ml", "Milliliters")
+        "l" | "liter" | "liters" | "litre" | "litres" => unit(.Volume, 1.0, "l", "Liters")
+        "gal" | "gallon" | "gallons" => unit(.Volume, 3.785411784, "gal", "Gallons")
+        "cup" | "cups" => unit(.Volume, 0.2365882365, "cups", "Cups")
+        "floz" => unit(.Volume, 0.0295735295625, "fl oz", "Fluid Ounces")
+
+        "hex" | "hexadecimal" => unit(.Base, 16.0, "", "Hexadecimal")
+        "bin" | "binary" => unit(.Base, 2.0, "", "Binary")
+        "dec" | "decimal" => unit(.Base, 10.0, "", "Decimal")
+        _ => .None
+    }
+}
