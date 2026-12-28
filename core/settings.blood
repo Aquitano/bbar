@@ -90,7 +90,11 @@ priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         rows.push(Row { section: "Hotkeys and Short Names", kind: "name", icon: if n.is_key { "keyboard" } else { "text" }, id: n.word.clone(), title: n.title.clone(), detail: if n.is_key { "Hotkey" } else { "Short Name" }, left: if n.is_key { "keys" } else { "alias" }, right: if n.is_key { label(n.word) } else { n.word.clone() } })
     }
     rows.push(setting("Hotkeys and Short Names", "add", "open", if b.usage.names.is_empty() { "Add One" } else { "Add Another" }, "with Ctrl+K on any app, file or command", ""))
-    for h in b.usage.hidden { rows.push(Row { section: "Hidden from Results", kind: "hidden", icon: "close", id: h.id.clone(), title: h.title.clone(), detail: "", left: h.kind.clone() }) }
+    for h in b.usage.hidden {
+        // Many files have the same name.
+        let place = match h.kind { "file" | "folder" => short(b.place.home, split_path(h.id).1), "bookmark" => h.id.clone(), _ => "" }
+        rows.push(Row { section: "Hidden from Results", kind: "hidden", icon: "close", id: h.id.clone(), title: h.title.clone(), detail: move place, left: h.kind.clone() })
+    }
     for word in std.text.split_whitespace(a.typed) { rows.retain { r => std.text.lower("${r.section} ${r.title} ${r.detail} ${if r.kind == "name" { r.right.clone() } else { "" }}").contains(word) } }
     rows
 }

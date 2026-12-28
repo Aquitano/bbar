@@ -17,7 +17,7 @@ priv fn file_commands() -> Vec<Item> {
 
 priv fn file_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     if !a.view.is_empty() || a.typed.is_empty() || a.is_answered { return [] }
-    if a.files == IS_OFF && b.usage.is_hidden("command", START) { return [] }
+    if a.files == IS_OFF && b.usage.is_hidden("command", START) && !b.usage.is_alias(a.typed, "command", START) { return [] }
     if a.files == IS_OFF { return [Row { section: "Files", kind: "command", icon: "search", id: START, title: "Turn On File Search", detail: "blood-tree" }] }
     // blood-tree has a syntax of its own, such as `kind:video larger:1g`, and knows better what fits it.
     let is_syntax = a.typed.contains(":") || a.typed.contains("*")
