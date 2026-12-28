@@ -6,7 +6,7 @@ use std::sync::{LazyLock, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
@@ -95,20 +95,25 @@ fn program(window: HWND) -> Option<String> {
 }
 
 fn file_of(process: u32) -> Option<String> {
-    let mut path = [0; 1024];
-    let mut len = path.len() as u32;
-    // SAFETY: the handle is closed again, and `len` says how much `path` holds.
+    // SAFETY: the handle is closed again.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
-        let done = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &raw mut len);
+        let file = file_behind(handle);
         _ = CloseHandle(handle);
-        done.ok()?;
+        file
     }
+}
+
+pub fn file_behind(process: HANDLE) -> Option<String> {
+    let mut path = [0; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: `len` says how much `path` holds, and a handle that is no good only makes the call fail.
+    unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &raw mut len) }.ok()?;
     Some(String::from_utf16_lossy(&path[..len as usize]))
 }
 
 /// What a program calls itself, such as Visual Studio Code for `Code.exe`.
-fn name(file: &str) -> String {
+pub fn name(file: &str) -> String {
     static NAMES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
     let mut names = NAMES.lock().unwrap_or_else(|error| error.into_inner());
     names

@@ -7,6 +7,8 @@ pub struct Bar {
     pub windows: Vec<Item>
     pub clips: Clips
     pub snippets: Snippets
+    pub bookmarks: Bookmarks
+    pub processes: Processes
     pub rates: Rates
     pub usage: Usage
     pub settings: Settings
@@ -83,7 +85,7 @@ pub fn Bar.open(folder: str, move place: Place) -> Bar needs { std.sys.Fs } {
 
 pub fn Bar.with(move usage: Usage, move place: Place) -> Bar {
     let b = Bar {
-        commands: [], apps: [], windows: [], clips: Clips.new(), snippets: Snippets.none(), rates: Rates.none(),
+        commands: [], apps: [], windows: [], clips: Clips.new(), snippets: Snippets.none(), bookmarks: Bookmarks.none(), processes: Processes.none(), rates: Rates.none(),
         usage: move usage, settings: Settings.new(), place: move place, matcher: fuzzy.Matcher.new(.Insensitive), effects: "", unsaved: [],
     }
     b.use_settings(Settings.new())
@@ -167,14 +169,15 @@ pub fn Bar.fit(mut b: Bar, words: Vec<str>, name: str, others: str) -> Option<f6
 }
 
 /// Whether one of the words in `text` starts with `start`.
-priv fn has_word(text: str, start: str) -> bool { text.starts_with(start) || text.contains(" $start") }
+pub fn has_word(text: str, start: str) -> bool { text.starts_with(start) || text.contains(" $start") }
 
 /// Whether a word of `name` starts with `word` once a letter is changed, missing, too much, or swapped with the next.
 priv fn has_typo(name: str, word: str) -> bool {
     // With fewer letters nearly everything is one letter away.
     if word.len() < 4 { return false }
-    let typed = std.bytes.of_str(word)
-    for part in std.text.split_whitespace(name) {
+    let typed_text = plain(word)
+    let typed = std.bytes.of_str(typed_text)
+    for part in std.text.split_whitespace(plain(name)) {
         let whole = std.bytes.of_str(part)
         for length in typed.len() - 1..typed.len() + 2 {
             if length <= whole.len() && is_one_off(typed, whole[0..length]) { return true }
@@ -182,6 +185,9 @@ priv fn has_typo(name: str, word: str) -> bool {
     }
     false
 }
+
+/// Whoever leaves out the dots of an umlaut means the same.
+priv fn plain(text: str) -> str { text.replace("ä", "a").replace("ö", "o").replace("ü", "u") }
 
 priv fn is_one_off(a: [u8], b: [u8]) -> bool {
     let at: u64 = 0

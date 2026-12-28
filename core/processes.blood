@@ -1,0 +1,138 @@
+/// The programs that run and the ports they listen on, to see them and to stop them.
+///
+/// Windows is only asked while someone looks, and everything is forgotten when the window hides.
+namespace bbar
+
+/// Among everything else.
+priv const MOST_PORTS: u64 = 3
+
+pub struct Program {
+    /// Programs with the same file are one.
+    pub file: str
+    pub name: str
+    pub count: u64
+    pub bytes: u64
+}
+
+pub struct Port {
+    pub number: u64
+    /// Empty when Windows does not let this user stop the program.
+    pub file: str
+    pub name: str
+}
+
+pub struct Processes { pub programs: Vec<Program>, pub ports: Vec<Port>, priv is_asked: bool }
+
+pub fn Processes.none() -> Processes { Processes { programs: [], ports: [], is_asked: false } }
+
+pub fn processes() -> Plugin {
+    Plugin { name: "processes", title: "Programs and Ports", about: "see what runs, and stop it", icon: "pulse", hint: "Search running programs and ports…", commands: process_commands, rows: process_rows, actions: process_actions, act: act_on_process, on: on_processes, ..idle() }
+}
+
+priv fn process_commands() -> Vec<Item> { [command("show:processes", "Running Programs and Ports", "System", "pulse", "process kill stop end task port memory prozesse beenden")] }
+
+priv fn on_processes(mut b: Bar, event: str, text: str, _: u64) {
+    if event == "hidden" { b.processes = Processes.none() }
+    if event == "processes" && b.processes.is_asked { b.processes.read(text) }
+}
+
+/// Each line has `program`, a file, a name and its memory, once for each process, or `port`, a number, a file and a name.
+pub fn Processes.read(mut p: Processes, text: str) {
+    p.programs.clear()
+    p.ports.clear()
+    let places: std.Map<str, u64> = std.Map.new()
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 4 { continue }
+        if parts[0] == "port" {
+            p.ports.push(Port { number: std.num.parse_u64(parts[1]) ?? 0, file: parts[2].clone(), name: parts[3].clone() })
+            continue
+        }
+        let bytes = std.num.parse_u64(parts[3]) ?? 0
+        let known = try places.get(parts[1])
+        if known is .Ok(at) {
+            p.programs[at].count += 1
+            p.programs[at].bytes += bytes
+        } else {
+            let _ = places.insert(parts[1].clone(), p.programs.len())
+            p.programs.push(Program { file: parts[1].clone(), name: parts[2].clone(), count: 1, bytes })
+        }
+    }
+    p.programs.sort_by { x, y => y.bytes.cmp(x.bytes) }
+    p.ports.sort_by { x, y => x.number.cmp(y.number) }
+}
+
+/// Everything in the view. Elsewhere only `port 3000` or `:3000` is about this.
+priv fn process_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    let is_view = a.view == "processes"
+    let port = port_in(a.typed)
+    if !is_view && (!a.view.is_empty() || port.is_none()) { return [] }
+    if !b.processes.is_asked {
+        b.processes.is_asked = true
+        b.effects.push("processes\n")
+    }
+    let out: Vec<Row> = []
+    let words = std.text.split_whitespace(a.typed)
+    if is_view && port.is_none() {
+        for i in 0..b.processes.programs.len() {
+            let p = b.processes.programs[i].clone()
+            let file = file_name(p.file)
+            if !words.is_empty() && b.fit(words, p.name, std.text.lower(file)).is_none() { continue }
+            let many = if p.count > 1 { "${p.count} processes" } else { "" }
+            let detail = file.clone()
+            if !many.is_empty() { detail.push(" · $many") }
+            detail.push(" · ${memory(p.bytes, b.place.has_comma)}")
+            out.push(Row { section: "Programs", kind: "program", icon: "pulse", id: p.file.clone(), title: p.name.clone(), detail, left: p.file.clone(), right: if many.is_empty() { p.name.clone() } else { many } })
+        }
+    }
+    let found: u64 = 0
+    for p in b.processes.ports {
+        let file = file_name(p.file)
+        let is_it = match port {
+            .Some(number) => "${p.number}".starts_with(number)
+            .None => {
+                let text = std.text.lower("port ${p.number} ${p.name} $file")
+                let fits = true
+                for word in words { if !text.contains(word) { fits = false } }
+                fits
+            }
+        }
+        if !is_it || !is_view && found >= MOST_PORTS { continue }
+        found += 1
+        out.push(Row { section: "Ports", kind: "port", icon: "network", id: "${p.number}", title: "Port ${p.number}", detail: if file.is_empty() || file == p.name { p.name.clone() } else { "${p.name} · $file" }, left: p.file.clone(), right: p.name.clone() })
+    }
+    out
+}
+
+/// The digits in `port 3000` or `:3000`.
+priv fn port_in(typed: str) -> Option<str> {
+    let digits = if typed.starts_with("port ") { typed[5..typed.len()].trim().clone() } else if typed.starts_with(":") { typed[1..typed.len()].clone() } else { "" }
+    if digits.is_empty() || digits.len() > 5 { return .None }
+    for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { return .None } }
+    .Some(move digits)
+}
+
+priv fn file_name(path: str) -> str {
+    let parts = path.split("\\")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn memory(bytes: u64, has_comma: bool) -> str {
+    let mb = bytes / 1_048_576
+    if mb < 1024 { return "$mb MB" }
+    let tenths = mb * 10 / 1024
+    "${tenths / 10}${if has_comma { "," } else { "." }}${tenths % 10} GB"
+}
+
+priv fn process_actions(row: Row) -> Vec<Action> {
+    if row.kind != "program" && row.kind != "port" || row.left.is_empty() { return [] }
+    [
+        Action { id: "stop", title: "Stop Program", icon: "close", keys: "enter" },
+        Action { id: "reveal", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" },
+    ]
+}
+
+/// Windows is asked again after `end`, so the row goes once the program is really gone.
+priv fn act_on_process(mut _b: Bar, row: Row, action: str) -> str {
+    if action == "stop" { "end\t${row.left}\t${if row.kind == "port" { row.id.clone() } else { "" }}\t${row.title}\n" } else { run(action, row.left, row.title) }
+}

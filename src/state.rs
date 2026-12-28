@@ -11,7 +11,7 @@ use crate::core::{Core, Model};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
-use crate::{desktop, files, others, theme};
+use crate::{desktop, files, others, processes, theme};
 
 /// The keys of the search field, the list, and the field and list of the action panel.
 pub const FIELD: &str = "query";
@@ -43,6 +43,8 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
+    /// Whether the core wants to know what is copied.
+    follows: bool,
     hotkey: Option<ShortcutId>,
     /// The hotkeys of single rows.
     shortcuts: HashMap<String, ShortcutId>,
@@ -88,6 +90,7 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
+            follows: true,
             hotkey: None,
             shortcuts: HashMap::new(),
             windows: Latest::default(),
@@ -122,7 +125,6 @@ impl State {
             });
         }
         self.on("start", "", tx);
-        self.tell_autostart(tx);
     }
 
     fn read_apps(&mut self) {
@@ -190,6 +192,9 @@ impl State {
                         let _ = app.unregister_shortcut(id);
                     }
                 }
+                "follow" => self.follows = field(1) == "on",
+                "processes" => self.list_processes(None),
+                "end" => self.list_processes(Some([field(1).to_owned(), field(2).to_owned(), field(3).to_owned()])),
                 "learn" => {
                     if let Some(typist) = &self.typist {
                         typist.learn(field(1).to_owned());
@@ -223,6 +228,7 @@ impl State {
         self.read_apps();
         tx.focus_when_shown(FIELD, false);
         // Not through `on`, which would come back here for as long as this fails.
+        self.core.on("autostart", starts_itself());
         self.core.on("failed", "bbar tripped over this and started again");
         self.model = self.core.model().unwrap_or_default();
         self.read_picture();
@@ -252,6 +258,24 @@ impl State {
             });
         };
         if is_window { work(app) } else { std::thread::spawn(move || work(app)); }
+    }
+
+    /// Lists what runs, after stopping a program: its file, a port or nothing, and its name.
+    fn list_processes(&self, stopped: Option<[String; 3]>) {
+        let Some(app) = self.app.clone() else { return };
+        std::thread::spawn(move || {
+            let result = stopped.map(|[file, port, title]| match processes::end(&file, &port) {
+                Ok(()) => ("say", format!("{title} was stopped")),
+                Err(error) => ("failed", format!("{title} still runs. {error}")),
+            });
+            let list = processes::list();
+            app.update(move |s, tx| {
+                s.on("processes", &list, tx);
+                if let Some((event, text)) = result {
+                    s.on(event, &text, tx);
+                }
+            });
+        });
     }
 
     fn get(&self, event: String, address: String) {
@@ -313,7 +337,7 @@ impl State {
 
     /// Another program, or bbar itself, copied something.
     pub fn on_clipboard(&mut self, tx: &mut Tx) {
-        if others::is_private() {
+        if !self.follows || others::is_private() {
             return;
         }
         let from = others::copied_from();
@@ -365,7 +389,7 @@ impl State {
     }
 
     fn tell_autostart(&mut self, tx: &mut Tx) {
-        self.on("autostart", if rune::login_item::status().is_enabled() { "1" } else { "0" }, tx);
+        self.on("autostart", starts_itself(), tx);
     }
 
     fn toggle_autostart(&mut self, tx: &mut Tx) {
@@ -403,6 +427,8 @@ impl State {
         let Some(app) = self.app.clone() else { return };
         self.is_shown = true;
         self.windows.request((), |()| others::list());
+        // The user can change it in Task Manager.
+        self.tell_autostart(tx);
         if let Some(typist) = &self.typist {
             typist.hook_again();
         }
@@ -434,6 +460,10 @@ impl State {
             self.hide(tx);
         }
     }
+}
+
+fn starts_itself() -> &'static str {
+    if rune::login_item::status().is_enabled() { "1" } else { "0" }
 }
 
 /// Does what a `run` effect says.

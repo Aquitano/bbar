@@ -35,7 +35,8 @@ pub fn Settings.read(mut s: Settings, text: str) {
             "matching" => s.matching = match parts[1] { "exact" => .Exact, "typos" => .Typos, _ => .Fuzzy }
             "vim" => s.is_vim = parts[1] == "on"
             "learn" => s.learns = parts[1] != "off"
-            "off" => s.off.push(parts[1].clone())
+            // Nobody could turn on again what has no switch.
+            "off" => { for p in plugins() { if p.name == parts[1] && !p.title.is_empty() { s.off.push(p.name.clone()) } } }
             _ => ()
         }
     }
@@ -89,7 +90,7 @@ priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         rows.push(Row { section: "Hotkeys and Short Names", kind: "name", icon: if n.is_key { "keyboard" } else { "text" }, id: n.word.clone(), title: n.title.clone(), detail: if n.is_key { "Hotkey" } else { "Short Name" }, left: if n.is_key { "keys" } else { "alias" }, right: if n.is_key { label(n.word) } else { n.word.clone() } })
     }
     rows.push(setting("Hotkeys and Short Names", "add", "open", if b.usage.names.is_empty() { "Add One" } else { "Add Another" }, "with Ctrl+K on any app, file or command", ""))
-    for word in std.text.split_whitespace(a.typed) { rows.retain { r => std.text.lower("${r.section} ${r.title} ${r.detail} ${r.right}").contains(word) } }
+    for word in std.text.split_whitespace(a.typed) { rows.retain { r => std.text.lower("${r.section} ${r.title} ${r.detail} ${if r.kind == "name" { r.right.clone() } else { "" }}").contains(word) } }
     rows
 }
 

@@ -114,3 +114,68 @@ test "in Vim mode letters move, and i types again" {
     assert play(mut s, [("key", "escape"), ("key", "escape")]) == "used\nclear\nstop\nscroll\n"
     assert play(mut s, [("key", "h")]) == "used\nhide\n"
 }
+
+priv fn offers(mut s: Session, keys: str, name: str) {
+    let _ = play(mut s, [("hidden", "")])
+    let effects = play(mut s, [("fired", keys.clone())])
+    assert effects.starts_with("show\n") && !effects.contains("run") && !effects.contains("keep")
+    assert s.view_name == name && s.rows.len() == 1 && s.rows[0].id == "plugin:$name"
+}
+
+/// Presses keys in Vim mode that must not reach the field.
+priv fn swallows(mut s: Session, keys: str) { assert play(mut s, [("key", keys.clone())]) == "used\n" }
+
+test "a hotkey of a plugin that is off offers to turn it on" {
+    let s = session()
+    give(mut s, "create snippet", "hotkey", "ctrl+alt+n")
+    give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
+    give(mut s, "disk", "hotkey", "ctrl+alt+d")
+    let all = s.bar.settings.clone()
+    all.off = ["snippets", "clips", "files"]
+    s.bar.use_settings(all)
+    offers(mut s, "ctrl+alt+n", "snippets")
+    offers(mut s, "ctrl+alt+x", "clips")
+    offers(mut s, "ctrl+alt+d", "files")
+}
+
+test "nothing that is copied is read while the history is off" {
+    let s = at_setting("plugin:clips")
+    assert play(mut s, [("key", "enter")]).contains("follow\toff\n") && play(mut s, [("start", "")]).contains("follow\toff\n")
+    assert play(mut s, [("key", "enter")]).contains("follow\ton\n")
+}
+
+test "moving in Vim mode takes back the first Enter" {
+    let s = session()
+    s.bar.settings.is_vim = true
+    let _ = play(mut s, [("typed", "shut down"), ("key", "escape"), ("key", "l")])
+    assert s.notice.contains("again")
+    let _ = play(mut s, [("key", "shift+g"), ("key", "g"), ("key", "g")])
+    assert s.notice.is_empty() && !play(mut s, [("key", "l")]).contains("run")
+}
+
+test "in Vim mode no key changes the text, and the sign for it is there only then" {
+    let s = session()
+    let _ = play(mut s, [("key", "ctrl+,")])
+    s.bar.settings.is_vim = true
+    let _ = play(mut s, [("key", "escape")])
+    for keys in ["ctrl+alt+q", "shift+space", "shift+backspace", "ctrl+backspace", "7", "shift+7", "a"] { swallows(mut s, keys) }
+    assert s.model().contains("NORMAL")
+    go_to(mut s, "vim")
+    let _ = play(mut s, [("key", "l")])
+    assert !s.model().contains("NORMAL") && play(mut s, [("key", "a")]).is_empty()
+}
+
+test "a new hotkey shows at once, and what has no switch cannot be turned off" {
+    let s = at_setting("hotkey")
+    let _ = play(mut s, [("hotkey-set", "alt+shift+b")])
+    assert s.rows[s.at].right == "Alt+Shift+B"
+    let again = Settings.new()
+    again.read("off\tsettings\noff\tapps\noff\tweb\n")
+    assert again.off == ["web"]
+}
+
+test "an umlaut without its dots is no second mistake" {
+    let b = Bar.with(Usage.parse("unused", ""), Place {})
+    b.set_apps("m\tMüllkalender\tC:\\m.exe\n")
+    assert finds(mut b, .Typos, "mullkalendr", "m")
+}

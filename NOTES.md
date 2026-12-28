@@ -42,5 +42,10 @@ as it has for blood-tree.
   `9am in tokyo`, can be an hour off shortly after midnight. In the week after, so can
   the copy times in the history.
 - **Hotkeys on Restart, Shut Down and the like** act at once. Only Enter asks twice.
-- **Linux and macOS:** `desktop`, `others`, `typist`, `files` and the encryption in `vault`
+- **Bookmarks:** only from Brave's first profile. LibreWolf locks its database, so bbar
+  reads the copy that it writes about once a day. Other browsers are a line in
+  `core/bookmarks.blood`. All open in the default browser.
+- **Running programs:** all processes with the same file are one row, so `node.exe` stops
+  every Node program. To stop a single server, stop its port.
+- **Linux and macOS:** `desktop`, `others`, `typist`, `processes`, `files` and the encryption in `vault`
   are Windows only. Each system gets its own module with the same functions once we start.
