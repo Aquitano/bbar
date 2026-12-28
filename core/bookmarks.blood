@@ -156,6 +156,7 @@ priv fn bookmark_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     if typed.is_empty() && a.view.is_empty() { return [] }
     let hits: Vec<Hit> = []
     for i in 0..b.bookmarks.list.len() {
+        if b.usage.is_hidden("bookmark", b.bookmarks.list[i].id) { continue }
         let words = b.bookmarks.list[i].words.clone()
         if a.view.is_empty() {
             let is_whole = true

@@ -497,6 +497,7 @@ priv fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
         list.push(Action { id: "ask:alias", title: "Set Short Name…", icon: "keyboard", keys: "" })
         list.push(Action { id: "ask:keys", title: "Set Hotkey…", icon: "keyboard", keys: "" })
         list.push(Action { id: "forget", title: "Reset Ranking", icon: "restart", keys: "" })
+        list.push(Action { id: "hide", title: "Hide from Results", icon: "close", keys: "" })
     }
     list
 }
@@ -556,6 +557,12 @@ priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now:
         s.bar.usage.forget(row.id)
         s.bar.save_usage()
         s.say("${row.title} starts from zero again", false)
+        return s.refresh(mut out, now)
+    }
+    if action == "hide" {
+        s.bar.usage.hide(row)
+        s.bar.save_usage()
+        s.say("${row.title} is hidden. The settings can show it again", false)
         return s.refresh(mut out, now)
     }
     if action.starts_with("ask:") {

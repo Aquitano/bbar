@@ -181,3 +181,29 @@ test "an umlaut without its dots is no second mistake" {
     b.set_apps("t\tTour Planner\tC:\\t.exe\n")
     assert !finds(mut b, .Typos, "tür", "t")
 }
+
+test "a hidden app keeps its hotkey and short name, and the settings show it again" {
+    let s = session()
+    give(mut s, "notepad", "short", "np")
+    give(mut s, "notepad", "hotkey", "ctrl+alt+n")
+    let _ = play(mut s, [("typed", "notepad"), ("key", "ctrl+k"), ("typed-action", "hide"), ("key", "enter")])
+    assert s.notice.starts_with("Notepad is hidden") && s.rows[0].id != "pad"
+    assert play(mut s, [("fired", "ctrl+alt+n")]).contains("run\topen\tshell:AppsFolder\\pad")
+    let _ = play(mut s, [("hidden", ""), ("typed", "np")])
+    assert s.rows[0].id == "pad"
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "hidden")])
+    assert s.rows.len() == 1 && s.rows[0].title == "Notepad"
+    let _ = play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "notepad")])
+    assert s.bar.usage.hidden.is_empty() && s.rows[0].id == "pad"
+}
+
+test "file search that was hidden can be shown again" {
+    let s = session()
+    let _ = play(mut s, [("typed", "report"), ("files", "?")])
+    go_to(mut s, "bbar:files")
+    let _ = play(mut s, [("key", "ctrl+k"), ("typed-action", "hide"), ("key", "enter")])
+    for r in s.rows { assert r.id != "bbar:files" }
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "hidden")])
+    assert s.rows.len() == 1 && !play(mut s, [("key", "enter")]).contains("blood-tree")
+    assert s.bar.usage.hidden.is_empty()
+}
