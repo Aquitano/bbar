@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, SIZE};
-use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL};
+use windows::Win32::Globalization::{CP_OEMCP, GetLocaleInfoEx, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL};
 use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HBITMAP};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_FileDescription, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx};
@@ -23,7 +23,7 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 const APPS: &str = r"shell:AppsFolder";
 
 /// For programs that would open a console.
-const NO_WINDOW: u32 = 0x0800_0000;
+pub const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs `work` with COM, which every thread has to start for itself.
 fn with_com<T>(work: impl FnOnce() -> T) -> T {
@@ -313,6 +313,19 @@ pub fn currency() -> String {
     // SAFETY: as above.
     let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SINTLSYMBOL, Some(&mut code)) };
     String::from_utf16_lossy(&code[..(len.max(1) - 1) as usize]).trim().to_owned()
+}
+
+/// What a program wrote. Old ones still use the letters of the console and not UTF-8.
+pub fn written(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.trim_start_matches('\u{feff}').to_owned();
+    }
+    // SAFETY: the calls get the sizes of the slices.
+    unsafe {
+        let mut wide = vec![0; MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None).max(0) as usize];
+        MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide));
+        String::from_utf16_lossy(&wide)
+    }
 }
 
 /// What is at an address, or nothing. The request says nothing about the user.

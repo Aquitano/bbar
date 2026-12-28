@@ -65,6 +65,8 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `drop` and a file: an image that nobody needs anymore
 /// - `get`, a name and an address: get that in the background, and answer with an event of that name
 /// - `run`, an action, a target and its title: do that in the background, and answer with `failed`
+/// - `script`, a file, the program that runs it or nothing, `copy`, `paste`, `show` or nothing, and its title: run that in
+///   the background, and answer with `failed`, or with `wrote` when what it writes is for something
 ///
 /// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
@@ -72,6 +74,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
     // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
     if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
+    // A hotkey can run a script that changed since the window was open.
+    if (event == "windows" || event == "start" || event == "fired") && s.bar.scripts.read() {
+        let same = s.bar.settings.clone()
+        s.bar.use_settings(same)
+    }
     for p in plugins() {
         let on = p.on
         on(mut s.bar, event, text, now)
@@ -117,6 +124,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             }
             s.say("Another program already uses ${label(text)}. Pick other keys", true)
         }
+        "wrote" => s.take_output(mut out, text, now)
         "failed" => s.say(text, true)
         "say" => s.say(text, false)
         // A plugin has heard of it, and its rows can be others now.
@@ -485,7 +493,7 @@ priv fn Session.panel_key(mut s: Session, mut out: str, keys: str, now: u64) {
 
 /// Whether bbar remembers how often this is opened, and lets the user name it.
 priv fn is_lasting(kind: str) -> bool {
-    match kind { "app" | "store" | "command" | "file" | "folder" | "bookmark" => true, _ => false }
+    match kind { "app" | "store" | "command" | "script" | "file" | "folder" | "bookmark" => true, _ => false }
 }
 
 /// What the plugin can do with a row, and what bbar can do with every row of that kind. There is always a first one.
@@ -549,9 +557,34 @@ priv fn Session.act(mut s: Session, mut out: str, action: str, now: u64) {
     s.act_on(mut out, row, action, now)
 }
 
+/// A script has ended. On the first line are what its output is for and its title, and then comes the output.
+priv fn Session.take_output(mut s: Session, mut out: str, text: str, now: u64) {
+    let .Ok(end) = try text.find("\n") else { return }
+    let head = text[0..end].clone().split("\t")
+    if head.len() != 2 { return }
+    let output = text[end + 1..text.len()].clone()
+    if s.panel.is_some() { s.close_panel(mut out) }
+    if output.trim().is_empty() {
+        out.push("show\n")
+        s.say("${head[1]} wrote nothing", true)
+    } else if head[0] == "show" {
+        s.bar.scripts.shown = .Some((head[1].clone(), move output))
+        out.push("show\n")
+        s.show_view(mut out, "scripts", now)
+    } else {
+        // Whoever types something else by now wants to keep the window.
+        let is_awaited = s.notice == running(head[1])
+        if is_awaited { s.say("", false) }
+        let effects = put(head[0], "text", "", output)
+        out.push(if is_awaited { effects } else { effects["hide\n".len()..effects.len()].clone() })
+    }
+}
+
 /// What changes the window happens here, and the plugin of the row does the rest.
 priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now: u64) {
     if action == "answer" { return s.answer(mut out, now) }
+    // Pressing Enter again does not run it twice.
+    if row.kind == "script" && action == "open" && s.notice == running(row.title) { return }
     if s.bar.off_for(row) is .Some(name) { return s.show_view(mut out, name, now) }
     if action == "forget" {
         s.bar.usage.forget(row.id)

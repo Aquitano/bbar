@@ -106,7 +106,7 @@ fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
 fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
     let kind = match item.kind.as_str() {
         "app" | "store" => "Application",
-        "command" | "web" => "Command",
+        "command" | "script" | "web" => "Command",
         "file" => "File",
         "folder" => "Folder",
         "snippet" => "Snippet",
