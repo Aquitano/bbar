@@ -4,7 +4,7 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use rune::ClipboardImage;
@@ -15,19 +15,37 @@ use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI
 const LONGEST_KEPT: Duration = Duration::from_secs(8 * 86400);
 /// The file with all texts. The images have names of 16 digits beside it.
 const HISTORY: &str = "history";
+/// A history that is broken for good. It goes when it is as old as the images may get.
+const BROKEN: &str = "history.broken";
+
+/// What Windows says about a file that another program keeps for itself.
+const SHARING_VIOLATION: i32 = 32;
+const LOCK_VIOLATION: i32 = 33;
 
 pub enum Job {
     /// The whole history as the core writes it.
     Keep(String),
+    /// The user wants nothing of it to stay, whatever is on the disk.
+    Forget,
     /// What to do once the file is there comes last.
     Image(String, ClipboardImage, Box<dyn FnOnce() + Send>),
     /// An image that nobody needs anymore.
     Drop(String),
 }
 
+/// Why a file that is there cannot be read.
+enum Unread {
+    /// Only for now, because another program is using it.
+    Blocked,
+    /// Damaged, or closed to this user.
+    Broken,
+}
+
 pub struct Vault {
     folder: PathBuf,
     jobs: Sender<Job>,
+    /// The history on the disk is one that nobody has read yet, so nothing may replace it.
+    is_unread: bool,
 }
 
 impl Vault {
@@ -39,12 +57,19 @@ impl Vault {
         let (jobs, work) = mpsc::channel();
         let place = folder.clone();
         std::thread::spawn(move || {
-            while let Ok(job) = work.recv() {
-                // Only the newest of several histories matters.
-                let mut history = None;
-                for job in std::iter::once(job).chain(work.try_iter()) {
+            // Only the newest of several histories matters.
+            let mut history = None;
+            let mut is_forgotten = false;
+            loop {
+                // What the user wanted gone has to go, even if another program is using the file now.
+                let next = if is_forgotten { work.recv_timeout(Duration::from_secs(1)) } else { work.recv().map_err(RecvTimeoutError::from) };
+                if matches!(next, Err(RecvTimeoutError::Disconnected)) {
+                    return;
+                }
+                for job in next.into_iter().chain(work.try_iter()) {
                     match job {
                         Job::Keep(text) => history = Some(text),
+                        Job::Forget => (history, is_forgotten) = (Some(String::new()), true),
                         Job::Image(name, image, is_there) => {
                             // Even if it is there, because its age counts from the last copy.
                             if write(&place.join(name), image.png()) {
@@ -54,12 +79,18 @@ impl Vault {
                         Job::Drop(name) => _ = std::fs::remove_file(place.join(name)),
                     }
                 }
-                if let Some(text) = history {
-                    _ = write(&place.join(HISTORY), text.as_bytes());
+                let Some(text) = &history else { continue };
+                let is_written = write(&place.join(HISTORY), text.as_bytes());
+                if is_forgotten && (is_written || !place.join(HISTORY).exists()) {
+                    _ = std::fs::remove_file(place.join(BROKEN));
+                    is_forgotten = false;
+                }
+                if !is_forgotten {
+                    history = None;
                 }
             }
         });
-        Vault { folder, jobs }
+        Vault { folder, jobs, is_unread: false }
     }
 
     /// Writes in the background, one after the other.
@@ -68,8 +99,41 @@ impl Vault {
         let _ = self.jobs.send(job);
     }
 
-    pub fn history(&self) -> String {
-        read(&self.folder.join(HISTORY)).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+    /// The history on the disk. It is also empty when it cannot be read, and then `keep` tries again.
+    pub fn history(&mut self) -> String {
+        let history = self.read_history();
+        self.is_unread = history.is_err();
+        history.unwrap_or_default()
+    }
+
+    fn read_history(&self) -> Result<String, Unread> {
+        let bytes = read(&self.folder.join(HISTORY))?.unwrap_or_default();
+        String::from_utf8(bytes).map_err(|_| Unread::Broken)
+    }
+
+    /// Writes the history in the background. If the one on the disk can only be read now, it returns that instead,
+    /// and has to be called again with both together.
+    pub fn keep(&mut self, text: String) -> Option<String> {
+        if self.is_unread {
+            match self.read_history() {
+                Ok(old) => {
+                    self.is_unread = false;
+                    return Some(old);
+                }
+                // The next copy tries again. Until then the new ones are only in the memory.
+                Err(Unread::Blocked) => return None,
+                Err(Unread::Broken) => std::fs::rename(self.folder.join(HISTORY), self.folder.join(BROKEN)).ok()?,
+            }
+        }
+        self.is_unread = false;
+        self.send(Job::Keep(text));
+        None
+    }
+
+    /// Empties the history, also one that nobody could read.
+    pub fn forget(&mut self) {
+        self.is_unread = false;
+        self.send(Job::Forget);
     }
 
     pub fn file(&self, name: &str) -> PathBuf {
@@ -89,7 +153,7 @@ fn forget_old(folder: &Path) {
 
 /// The image in a file of the vault.
 pub fn image(file: &Path) -> Option<ClipboardImage> {
-    ClipboardImage::from_png(read(file)?)
+    ClipboardImage::from_png(read(file).ok()??)
 }
 
 /// The same image gets the same name, so that it is there once.
@@ -144,8 +208,14 @@ fn write(file: &Path, bytes: &[u8]) -> bool {
     done
 }
 
-fn read(file: &Path) -> Option<Vec<u8>> {
-    crypt(&std::fs::read(file).ok()?, false)
+/// What is in a file, or nothing when there is none.
+fn read(file: &Path) -> Result<Option<Vec<u8>>, Unread> {
+    match std::fs::read(file) {
+        Ok(bytes) => crypt(&bytes, false).map(Some).ok_or(Unread::Broken),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION)) => Err(Unread::Blocked),
+        Err(_) => Err(Unread::Broken),
+    }
 }
 
 /// Encrypts or decrypts with the key that Windows keeps for this user.
@@ -169,15 +239,19 @@ fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn content(file: &Path) -> Vec<u8> {
+        read(file).ok().flatten().unwrap()
+    }
+
     #[test]
     fn what_is_written_is_secret_and_comes_back() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("a");
         assert!(write(&file, b"my text"));
         assert!(!std::fs::read(&file).unwrap().windows(7).any(|part| part == b"my text"));
-        assert_eq!(read(&file).unwrap(), b"my text");
+        assert_eq!(content(&file), b"my text");
         std::fs::write(&file, b"broken").unwrap();
-        assert!(read(&file).is_none());
+        assert!(matches!(read(&file), Err(Unread::Broken)));
     }
 
     /// The same numbers in every run, so that a failure comes back.
@@ -198,7 +272,7 @@ mod tests {
         // An empty history has to replace the old one, or what was cleared is back after a restart.
         for (seed, len) in [1, 0, 2, 15, 16, 17, 4095, 4096, 100_000, 4_000_000].into_iter().enumerate() {
             let plain = bytes(seed as u64, len);
-            assert!(write(&file, &plain) && read(&file).unwrap() == plain, "{len} bytes");
+            assert!(write(&file, &plain) && content(&file) == plain, "{len} bytes");
         }
         assert!(write(&file, &bytes(1, 100)));
         let secret = std::fs::read(&file).unwrap();
