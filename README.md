@@ -55,7 +55,7 @@ import datetime
 print(datetime.date.today())
 ```
 
-`output` can be `copy`, `paste` or `show`. Without it, bbar only runs the script. `run` is the program that runs it, and `.ps1`, `.cmd` and `.bat` files need none. PowerShell scripts with letters such as `ü` need `bbar.run: pwsh -File`.
+`output` can be `copy`, `paste` or `show`. Without it, bbar only runs the script. `run` is the program that runs it, in quotes if its path has spaces, and `.ps1`, `.cmd` and `.bat` files need none. PowerShell scripts with letters such as `ü` need `bbar.run: pwsh -File`.
 
 Scripts run with your rights, so only add ones you trust. One that writes something for bbar has 30 seconds.
 

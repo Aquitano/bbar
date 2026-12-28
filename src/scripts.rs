@@ -12,7 +12,7 @@ use crate::desktop::{self, NO_WINDOW};
 /// How long the user waits for what a script writes. One that writes nothing for bbar may take as long as it likes.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// More than anyone copies, and little enough for the memory.
-const MOST_WRITTEN: u64 = 4 << 20;
+const MOST_WRITTEN: usize = 4 << 20;
 
 /// Runs a file with the program in `runner` and what it needs before the file, or as it is. Returns what it wrote.
 pub fn run(file: &Path, runner: &str, is_awaited: bool) -> Result<String, String> {
@@ -20,7 +20,7 @@ pub fn run(file: &Path, runner: &str, is_awaited: bool) -> Result<String, String
 }
 
 fn run_within(patience: Duration, file: &Path, runner: &str, is_awaited: bool) -> Result<String, String> {
-    let mut words = runner.split_whitespace();
+    let mut words = words_of(runner).into_iter();
     let mut command = match words.next() {
         Some(program) => {
             let mut command = Command::new(program);
@@ -37,10 +37,24 @@ fn run_within(patience: Duration, file: &Path, runner: &str, is_awaited: bool) -
     let (written, complaint) = (child.stdout.take().map(collect), child.stderr.take().map(collect));
     let status = if is_awaited { wait(&mut child, patience)? } else { child.wait().map_err(|error| error.to_string())? };
     if status.success() {
-        return Ok(written.map(all_of).unwrap_or_default().trim_end().to_owned());
+        let written = written.map(all_of).unwrap_or_default();
+        if written.len() > MOST_WRITTEN {
+            return Err(format!("It wrote more than {} MB", MOST_WRITTEN >> 20));
+        }
+        return Ok(desktop::written(&written).trim_end().to_owned());
     }
-    let complaint = complaint.map(all_of).unwrap_or_default();
+    let complaint = desktop::written(&complaint.map(all_of).unwrap_or_default());
     Err(complaint.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| status.to_string(), str::to_owned))
+}
+
+/// The program and what comes after it. Quotes hold a path with spaces together.
+fn words_of(runner: &str) -> Vec<String> {
+    let mut is_quoted = false;
+    let words = runner.split(|letter: char| {
+        is_quoted ^= letter == '"';
+        letter == ' ' && !is_quoted
+    });
+    words.map(|word| word.replace('"', "")).filter(|word| !word.is_empty()).collect()
 }
 
 fn wait(child: &mut Child, patience: Duration) -> Result<std::process::ExitStatus, String> {
@@ -59,14 +73,16 @@ fn wait(child: &mut Child, patience: Duration) -> Result<std::process::ExitStatu
     }
 }
 
-/// Reads along, because a script stops when nobody takes what it writes.
+/// Reads along until the end, because a script stops when nobody takes what it writes. Only a little more than
+/// `MOST_WRITTEN` is kept.
 fn collect(from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     let (send, parts) = mpsc::channel();
     std::thread::spawn(move || {
-        let (mut from, mut part) = (from.take(MOST_WRITTEN), [0; 8192]);
+        let (mut from, mut part, mut kept) = (from, [0; 8192], 0);
         while let Ok(count @ 1..) = from.read(&mut part) {
-            if send.send(part[..count].to_vec()).is_err() {
-                return;
+            if kept <= MOST_WRITTEN {
+                kept += count;
+                let _ = send.send(part[..count].to_vec());
             }
         }
     });
@@ -74,12 +90,12 @@ fn collect(from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
 }
 
 /// Everything that was written once the script has ended. A program that it left open may hold on to the end of it.
-fn all_of(parts: Receiver<Vec<u8>>) -> String {
+fn all_of(parts: Receiver<Vec<u8>>) -> Vec<u8> {
     let mut all = Vec::new();
     while let Ok(part) = parts.recv_timeout(Duration::from_millis(500)) {
         all.extend(part);
     }
-    desktop::written(&all)
+    all
 }
 
 #[cfg(test)]
@@ -103,6 +119,14 @@ mod tests {
         assert!(try_script("a.py", "", "bbar-has-no-such-program", 20).is_err());
         // More than a pipe holds.
         assert!(try_script("a.ps1", "'x' * 200000", POWERSHELL, 20).unwrap().len() == 200_000);
+        // It runs to its end even when that is more than bbar keeps.
+        assert!(try_script("a.ps1", "'x' * 5MB; exit 0", POWERSHELL, 20).unwrap_err().contains("more than 4 MB"));
+    }
+
+    #[test]
+    fn a_path_with_spaces_can_run_a_script() {
+        assert_eq!(words_of(r#""C:\Program Files\node.exe"  --flag="a b" -x"#), [r"C:\Program Files\node.exe", "--flag=a b", "-x"]);
+        assert!(words_of("").is_empty());
     }
 
     #[test]
