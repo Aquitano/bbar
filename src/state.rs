@@ -210,6 +210,7 @@ impl State {
                         self.on("clips", &old, tx);
                     }
                 }
+                "forget" => self.vault.forget(),
                 "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
                 "get" => self.get(field(1).to_owned(), field(2).to_owned()),
                 "quit" => tx.quit(),
@@ -637,9 +638,38 @@ mod tests {
         let blocked = block(&file);
         let (mut second, _) = bbar(folder.path());
         send(&mut second, &[("typed", "clear clipboard"), ("key", "enter"), ("key", "enter")]);
+        std::thread::sleep(Duration::from_millis(100));
         drop(blocked);
+        assert!(is_kept(folder.path(), str::is_empty));
         send(&mut second, &[("clip", "text\tB\nnew")]);
         assert!(is_kept(folder.path(), |history| history.contains("new") && !history.contains("old")));
+    }
+
+    #[test]
+    fn deleting_the_only_copy_does_not_touch_a_history_that_nobody_read() {
+        let delete = [("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+shift+x")];
+        let folder = tempfile::tempdir().unwrap();
+        let (file, broken) = (folder.path().join("clips").join("history"), folder.path().join("clips").join("history.broken"));
+        let (mut first, _) = bbar(folder.path());
+        send(&mut first, &[("clip", "text\tA\nold")]);
+        assert!(is_kept(folder.path(), |history| history.contains("old")));
+        let before = std::fs::read(&file).unwrap();
+        let blocked = block(&file);
+        let (mut second, _) = bbar(folder.path());
+        send(&mut second, &[("clip", "text\tB\nx")]);
+        send(&mut second, &delete);
+        drop(blocked);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        send(&mut second, &[("clip", "text\tB\nnew")]);
+        assert!(is_kept(folder.path(), |history| history.contains("new") && history.contains("old")));
+
+        std::fs::write(&file, b"broken").unwrap();
+        let (mut third, _) = bbar(folder.path());
+        send(&mut third, &[("clip", "text\tB\nx")]);
+        assert!(is_kept(folder.path(), |history| history.contains("x")));
+        send(&mut third, &delete);
+        assert!(is_kept(folder.path(), str::is_empty) && broken.exists());
     }
 
     #[test]

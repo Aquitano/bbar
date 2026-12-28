@@ -4,7 +4,7 @@ use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use rune::ClipboardImage;
@@ -25,6 +25,8 @@ const LOCK_VIOLATION: i32 = 33;
 pub enum Job {
     /// The whole history as the core writes it.
     Keep(String),
+    /// The user wants nothing of it to stay, whatever is on the disk.
+    Forget,
     /// What to do once the file is there comes last.
     Image(String, ClipboardImage, Box<dyn FnOnce() + Send>),
     /// An image that nobody needs anymore.
@@ -55,12 +57,19 @@ impl Vault {
         let (jobs, work) = mpsc::channel();
         let place = folder.clone();
         std::thread::spawn(move || {
-            while let Ok(job) = work.recv() {
-                // Only the newest of several histories matters.
-                let mut history = None;
-                for job in std::iter::once(job).chain(work.try_iter()) {
+            // Only the newest of several histories matters.
+            let mut history = None;
+            let mut is_forgotten = false;
+            loop {
+                // What the user wanted gone has to go, even if another program is using the file now.
+                let next = if is_forgotten { work.recv_timeout(Duration::from_secs(1)) } else { work.recv().map_err(RecvTimeoutError::from) };
+                if matches!(next, Err(RecvTimeoutError::Disconnected)) {
+                    return;
+                }
+                for job in next.into_iter().chain(work.try_iter()) {
                     match job {
                         Job::Keep(text) => history = Some(text),
+                        Job::Forget => (history, is_forgotten) = (Some(String::new()), true),
                         Job::Image(name, image, is_there) => {
                             // Even if it is there, because its age counts from the last copy.
                             if write(&place.join(name), image.png()) {
@@ -70,11 +79,14 @@ impl Vault {
                         Job::Drop(name) => _ = std::fs::remove_file(place.join(name)),
                     }
                 }
-                if let Some(text) = history
-                    && write(&place.join(HISTORY), text.as_bytes())
-                    && text.is_empty()
-                {
+                let Some(text) = &history else { continue };
+                let is_written = write(&place.join(HISTORY), text.as_bytes());
+                if is_forgotten && (is_written || !place.join(HISTORY).exists()) {
                     _ = std::fs::remove_file(place.join(BROKEN));
+                    is_forgotten = false;
+                }
+                if !is_forgotten {
+                    history = None;
                 }
             }
         });
@@ -102,8 +114,7 @@ impl Vault {
     /// Writes the history in the background. If the one on the disk can only be read now, it returns that instead,
     /// and has to be called again with both together.
     pub fn keep(&mut self, text: String) -> Option<String> {
-        // Whoever empties the history wants to be rid of the old one, too.
-        if self.is_unread && !text.is_empty() {
+        if self.is_unread {
             match self.read_history() {
                 Ok(old) => {
                     self.is_unread = false;
@@ -117,6 +128,12 @@ impl Vault {
         self.is_unread = false;
         self.send(Job::Keep(text));
         None
+    }
+
+    /// Empties the history, also one that nobody could read.
+    pub fn forget(&mut self) {
+        self.is_unread = false;
+        self.send(Job::Forget);
     }
 
     pub fn file(&self, name: &str) -> PathBuf {

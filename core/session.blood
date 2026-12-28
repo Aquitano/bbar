@@ -61,6 +61,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `listen` or `unlisten` and keys: the same for the hotkey of a row, where `fired` tells that it was pressed
 /// - `follow`, `on` or `off`: whether to tell what is copied
 /// - `learn` and the snippets to expand, `keep` and the clipboard history to encrypt
+/// - `forget`: empty the clipboard history on the disk, too, even if it could not be read
 /// - `drop` and a file: an image that nobody needs anymore
 /// - `get`, a name and an address: get that in the background, and answer with an event of that name
 /// - `run`, an action, a target and its title: do that in the background, and answer with `failed`

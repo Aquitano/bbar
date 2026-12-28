@@ -187,7 +187,7 @@ priv fn act_on_clip(mut b: Bar, row: Row, action: str) -> str {
     if row.id == CLEAR {
         for c in b.clips.list { if c.kind == "image" { b.effects.push("drop\t${c.file()}\n") } }
         b.clips.list.clear()
-        b.keep_clips()
+        b.effects.push("forget\n")
         return "say\tThe clipboard history is empty now\nrefresh\n"
     }
     let .Some(clip) = b.clips.find(row.id) else { return "" }
