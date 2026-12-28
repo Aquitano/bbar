@@ -19,7 +19,7 @@ priv fn odd_text(mut t: std.Tape, most: u64) -> str {
 // 1. Any order of events
 
 priv fn event_of(mut t: std.Tape) -> (str, str) {
-    match t.pick(20) {
+    match t.pick(21) {
         0 | 1 | 2 | 3 | 4 | 5 => ("key", one_of(mut t, ["down", "up", "pagedown", "pageup", "enter", "enter", "escape", "backspace", "ctrl+k", "ctrl+k", "ctrl+enter", "ctrl+shift+x", "ctrl+s", "ctrl+w", "ctrl+alt+1", ""]))
         6 | 7 | 8 | 9 => ("typed", one_of(mut t, ["", "note", "c", "clipboard history", "clear clipboard", "switch windows", "create snippet", "change hotkey", "2*21", "$$5", "unix -5", "C:\\a.txt", "kind:image", odd_text(mut t, 6).replace("\n", "")]))
         10 | 11 => ("clip", "text\tEditor\n${odd_text(mut t, 4)}")
@@ -30,6 +30,7 @@ priv fn event_of(mut t: std.Tape) -> (str, str) {
         16 => (one_of(mut t, ["press", "press-action"]), one_of(mut t, ["0", "1", "99", "18446744073709551615", "-1", "x"]))
         17 => (one_of(mut t, ["panel", "hidden", "start", "nonsense"]), "")
         18 => ("rates", one_of(mut t, ["", "<html>", "time='2026-12-23' currency='USD' rate='1.2'", "time='1\t2\n3' currency='USD' rate='2'", "currency='USD' rate='1e999'", "currency='ää' rate='1"]))
+        19 => ("wrote", one_of(mut t, ["show\tList\na\tb\nc", "copy\tList\na", "show\tList\n \n", "show", "x\ty\tz\na"]))
         _ => (one_of(mut t, ["apps", "windows"]), one_of(mut t, ["", "bad", "note\tOneNote\t\npad\tNotepad\tC:\\n.exe", "1\tNote\tEditor\tC:\\e.exe\n2\tCode\tEditor\tC:\\e.exe"]))
     }
 }
