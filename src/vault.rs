@@ -1,0 +1,224 @@
+//! What the user copied, encrypted so that only their own Windows account can read it.
+
+use std::fs::File;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::time::Duration;
+
+use rune::ClipboardImage;
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+
+/// A day more than the core keeps anything.
+const LONGEST_KEPT: Duration = Duration::from_secs(8 * 86400);
+/// The file with all texts. The images have names of 16 digits beside it.
+const HISTORY: &str = "history";
+
+pub enum Job {
+    /// The whole history as the core writes it.
+    Keep(String),
+    /// What to do once the file is there comes last.
+    Image(String, ClipboardImage, Box<dyn FnOnce() + Send>),
+    /// An image that nobody needs anymore.
+    Drop(String),
+}
+
+pub struct Vault {
+    folder: PathBuf,
+    jobs: Sender<Job>,
+}
+
+impl Vault {
+    pub fn open(folder: &Path) -> Vault {
+        let folder = folder.join("clips");
+        // Without the folder the history ends with this program.
+        let _ = std::fs::create_dir_all(&folder);
+        forget_old(&folder);
+        let (jobs, work) = mpsc::channel();
+        let place = folder.clone();
+        std::thread::spawn(move || {
+            while let Ok(job) = work.recv() {
+                // Only the newest of several histories matters.
+                let mut history = None;
+                for job in std::iter::once(job).chain(work.try_iter()) {
+                    match job {
+                        Job::Keep(text) => history = Some(text),
+                        Job::Image(name, image, is_there) => {
+                            // Even if it is there, because its age counts from the last copy.
+                            if write(&place.join(name), image.png()) {
+                                is_there();
+                            }
+                        }
+                        Job::Drop(name) => _ = std::fs::remove_file(place.join(name)),
+                    }
+                }
+                if let Some(text) = history {
+                    _ = write(&place.join(HISTORY), text.as_bytes());
+                }
+            }
+        });
+        Vault { folder, jobs }
+    }
+
+    /// Writes in the background, one after the other.
+    pub fn send(&self, job: Job) {
+        // The thread only ends with this program.
+        let _ = self.jobs.send(job);
+    }
+
+    pub fn history(&self) -> String {
+        read(&self.folder.join(HISTORY)).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.folder.join(name)
+    }
+}
+
+/// Deletes what no history knows anymore, for example after a crash.
+fn forget_old(folder: &Path) {
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let age = file.metadata().and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age > LONGEST_KEPT) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// The image in a file of the vault.
+pub fn image(file: &Path) -> Option<ClipboardImage> {
+    ClipboardImage::from_png(read(file)?)
+}
+
+/// The same image gets the same name, so that it is there once.
+pub fn name(image: &ClipboardImage) -> String {
+    let mut hash = DefaultHasher::new();
+    image.png().hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+/// The image of a file, small enough for the space beside the list: width, height and RGBA.
+pub fn preview(file: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    /// Twice the space, for displays that draw with 200 %.
+    const MOST: u32 = 900;
+    let image = image(file)?.to_rgba()?;
+    let (width, height) = image.dimensions();
+    let by = width.max(height).div_ceil(MOST);
+    if by <= 1 {
+        return Some((width, height, image.into_raw()));
+    }
+    // Each new pixel is the average of a square.
+    let (small_width, small_height) = (width / by, height / by);
+    let pixels = image.as_raw();
+    let mut small = Vec::with_capacity((small_width * small_height * 4) as usize);
+    for y in 0..small_height {
+        for x in 0..small_width {
+            let mut sum = [0u32; 4];
+            for row in y * by..(y + 1) * by {
+                let start = ((row * width + x * by) * 4) as usize;
+                for pixel in pixels[start..start + (by * 4) as usize].as_chunks::<4>().0 {
+                    for (sum, part) in sum.iter_mut().zip(pixel) {
+                        *sum += u32::from(*part);
+                    }
+                }
+            }
+            small.extend(sum.map(|sum| (sum / (by * by)) as u8));
+        }
+    }
+    Some((small_width.max(1), small_height.max(1), small)).filter(|(width, height, pixels)| pixels.len() == (width * height * 4) as usize)
+}
+
+/// The old file stays whole until the new one is, even if the power goes. Returns whether that worked.
+fn write(file: &Path, bytes: &[u8]) -> bool {
+    let next = file.with_extension("new");
+    let done = crypt(bytes, true).is_some_and(|secret| {
+        let written = File::create(&next).and_then(|mut new| new.write_all(&secret).and_then(|()| new.sync_all()));
+        written.and_then(|()| std::fs::rename(&next, file)).is_ok()
+    });
+    if !done {
+        // Then this part of the history ends with this program, which is no reason to bother anyone.
+        let _ = std::fs::remove_file(&next);
+    }
+    done
+}
+
+fn read(file: &Path) -> Option<Vec<u8>> {
+    crypt(&std::fs::read(file).ok()?, false)
+}
+
+/// Encrypts or decrypts with the key that Windows keeps for this user.
+fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
+    let from = CRYPT_INTEGER_BLOB { cbData: bytes.len().try_into().ok()?, pbData: bytes.as_ptr().cast_mut() };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: `from` describes `bytes`, which neither call changes, and `to` takes memory that is freed below.
+    unsafe {
+        if is_new {
+            CryptProtectData(&raw const from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &raw mut to).ok()?;
+        } else {
+            CryptUnprotectData(&raw const from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &raw mut to).ok()?;
+        }
+        let result = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(to.pbData.cast())));
+        Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_written_is_secret_and_comes_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a");
+        assert!(write(&file, b"my text"));
+        assert!(!std::fs::read(&file).unwrap().windows(7).any(|part| part == b"my text"));
+        assert_eq!(read(&file).unwrap(), b"my text");
+        std::fs::write(&file, b"broken").unwrap();
+        assert!(read(&file).is_none());
+    }
+
+    /// The same numbers in every run, so that a failure comes back.
+    fn bytes(seed: u64, len: usize) -> Vec<u8> {
+        let mut state = seed;
+        std::iter::repeat_with(|| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 56) as u8
+        })
+        .take(len)
+        .collect()
+    }
+
+    #[test]
+    fn any_bytes_come_back_and_a_damaged_file_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a");
+        // An empty history has to replace the old one, or what was cleared is back after a restart.
+        for (seed, len) in [1, 0, 2, 15, 16, 17, 4095, 4096, 100_000, 4_000_000].into_iter().enumerate() {
+            let plain = bytes(seed as u64, len);
+            assert!(write(&file, &plain) && read(&file).unwrap() == plain, "{len} bytes");
+        }
+        assert!(write(&file, &bytes(1, 100)));
+        let secret = std::fs::read(&file).unwrap();
+        for at in 0..secret.len() {
+            let mut damaged = secret.clone();
+            damaged[at] ^= 1 << (at % 8);
+            // Some bytes of the header mean nothing to Windows.
+            assert!(crypt(&damaged, false).is_none_or(|plain| plain == bytes(1, 100)), "byte {at}");
+            assert!(crypt(&secret[..at], false).is_none(), "cut at {at}");
+        }
+    }
+
+    #[test]
+    fn only_old_files_are_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let (old, new) = (folder.path().join("old"), folder.path().join("new"));
+        assert!(write(&old, b"a") && write(&new, b"b"));
+        let past = std::time::SystemTime::now() - LONGEST_KEPT - Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(past).unwrap();
+        forget_old(folder.path());
+        assert!(!old.exists() && new.exists());
+    }
+}

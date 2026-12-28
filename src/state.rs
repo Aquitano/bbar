@@ -1,0 +1,540 @@
+//! Connects the window to the core: passes on what the user does, and carries out what comes back.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use blood_tree_engine::actions;
+use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
+
+use crate::core::{Core, Model};
+use crate::icons::Shell;
+use crate::typist::Watcher;
+use crate::vault::{self, Job, Vault};
+use crate::{desktop, files, others, theme};
+
+/// The keys of the search field, the list, and the field and list of the action panel.
+pub const FIELD: &str = "query";
+pub const LIST: &str = "list";
+pub const PANEL_FIELD: &str = "action-query";
+pub const PANEL_LIST: &str = "actions";
+pub const PREVIEW: &str = "preview";
+
+/// Fast typing asks blood-tree once, and nobody feels this wait.
+const PAUSE: Duration = Duration::from_millis(40);
+/// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
+const FRESH: Duration = Duration::from_secs(60);
+/// From the top of the screen to the window, where the whole window fits below it.
+const MARGIN: f32 = 170.0;
+/// How long a program may take to paste a snippet before the clipboard gets back what was in it.
+const LENT: Duration = Duration::from_secs(1);
+/// Longer snippets are pasted, because some programs drop keys that come too fast.
+const LONGEST_TYPED: usize = 200;
+
+pub struct State {
+    folder: PathBuf,
+    core: Core,
+    pub model: Model,
+    pub app: Option<AppHandle<State>>,
+    pub shell: Option<Shell>,
+    pub query: TextEdit,
+    pub action_query: TextEdit,
+    search: Latest<String>,
+    apps: Latest<String>,
+    apps_read: Option<Instant>,
+    is_shown: bool,
+    hotkey: Option<ShortcutId>,
+    /// The hotkeys of single rows.
+    shortcuts: HashMap<String, ShortcutId>,
+    windows: Latest<String>,
+    vault: Vault,
+    typist: Option<Watcher>,
+    /// The image beside the list, under the name of its file.
+    picture: Option<(String, Option<Image>)>,
+    pictures: Latest<Option<(u32, u32, Vec<u8>)>>,
+    /// The number of the clipboard with a snippet on it, and what was there before.
+    lent: Option<(u32, ClipboardContent)>,
+    pub tray: Option<Tray>,
+}
+
+fn field() -> TextEdit {
+    let mut field = TextEdit::new("");
+    field.focused = true;
+    field
+}
+
+/// The core with everything that is on the disk. Whatever is copied before the history is there would replace it.
+fn open(folder: &Path, vault: &Vault) -> Core {
+    let new = || Core::open(folder, &desktop::currency(), desktop::has_decimal_comma());
+    let mut core = new();
+    core.on("clips", &vault.history());
+    // A history that stops the core would stop it at every start.
+    if core.model().is_some() { core } else { new() }
+}
+
+impl State {
+    pub fn new(folder: &Path) -> State {
+        let vault = Vault::open(folder);
+        let mut core = open(folder, &vault);
+        State {
+            folder: folder.to_owned(),
+            model: core.model().unwrap_or_default(),
+            core,
+            app: None,
+            shell: None,
+            query: field(),
+            action_query: field(),
+            search: Latest::default().debounce(PAUSE),
+            apps: Latest::default(),
+            apps_read: None,
+            is_shown: false,
+            hotkey: None,
+            shortcuts: HashMap::new(),
+            windows: Latest::default(),
+            vault,
+            typist: None,
+            picture: None,
+            pictures: Latest::default(),
+            lent: None,
+            tray: None,
+        }
+    }
+
+    pub fn start(&mut self, waker: Waker) {
+        self.search.set_waker(waker.clone());
+        self.apps.set_waker(waker.clone());
+        self.windows.set_waker(waker.clone());
+        self.pictures.set_waker(waker.clone());
+        self.shell = Some(Shell::new(waker));
+        self.read_apps();
+    }
+
+    /// Everything that has to work before the window opens for the first time.
+    pub fn listen_to_all(&mut self, tx: &mut Tx) {
+        if let Some(app) = self.app.clone() {
+            self.typist = Watcher::start(move |letters, text| {
+                others::erase(letters);
+                if text.len() <= LONGEST_TYPED && !text.contains(['\n', '\r']) {
+                    others::write(&text);
+                } else {
+                    app.update(move |s, tx| s.lend(text, tx));
+                }
+            });
+        }
+        self.on("start", "", tx);
+    }
+
+    fn read_apps(&mut self) {
+        self.apps_read = Some(Instant::now());
+        self.apps.request((), |()| desktop::apps());
+    }
+
+    /// Takes in what other threads have finished. Returns whether something looks different now.
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut is_new = self.shell.as_mut().is_some_and(Shell::poll);
+        let mut apps = self.apps.take();
+        if apps.as_ref().is_some_and(String::is_empty) {
+            // Windows could not tell. The last list stays, and the next time the window opens asks again.
+            (apps, self.apps_read) = (None, None);
+        }
+        for (event, answer) in [("apps", apps), ("files", self.search.take()), ("windows", self.windows.take())] {
+            if let Some(answer) = answer {
+                self.on(event, &answer, tx);
+                is_new = true;
+            }
+        }
+        if let Some(picture) = self.pictures.take()
+            && let (Some((_, image)), Some(shell)) = (&mut self.picture, &self.shell)
+        {
+            *image = picture.map(|(width, height, pixels)| shell.image(width, height, pixels));
+            is_new = true;
+        }
+        is_new
+    }
+
+    /// Tells the core about an event and does what it says. Returns whether a key is used up.
+    pub fn on(&mut self, event: &str, text: &str, tx: &mut Tx) -> bool {
+        let effects = self.core.on(event, text);
+        let Some(model) = self.core.model() else { return self.start_again(tx) };
+        self.model = model;
+        self.read_picture();
+        // A launcher that glides is a launcher that waits.
+        tx.instant();
+        let mut is_used = false;
+        for effect in &effects {
+            let field = |at: usize| effect.get(at).map_or("", String::as_str);
+            match field(0) {
+                "used" => is_used = true,
+                "find" => self.search.request(field(1).to_owned(), |query| files::find(&query)),
+                "stop" => self.search.cancel(),
+                "clear" => self.query = self::field(),
+                "focus" => {
+                    self.action_query = self::field();
+                    tx.focus_when_shown(if field(1) == "actions" { PANEL_FIELD } else { FIELD }, false);
+                }
+                "scroll" => {
+                    if let Some(key) = self.row_key(self.model.selected) {
+                        tx.scroll_into_view_in(LIST, key);
+                    }
+                }
+                "copy" => tx.copy(field(1)),
+                "show" => self.show(tx),
+                "hide" => self.hide(tx),
+                "put" => self.put(field(1) == "paste", field(2), field(3), field(4), tx),
+                "window" if field(1) == "close" => others::close(field(2)),
+                "window" => others::switch(field(2)),
+                "listen" => self.listen_for(field(1), tx),
+                "unlisten" => {
+                    if let (Some(id), Some(app)) = (self.shortcuts.remove(field(1)), &self.app) {
+                        let _ = app.unregister_shortcut(id);
+                    }
+                }
+                "learn" => {
+                    if let Some(typist) = &self.typist {
+                        typist.learn(field(1).to_owned());
+                    }
+                }
+                "keep" => self.vault.send(Job::Keep(field(1).to_owned())),
+                "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
+                "get" => self.get(field(1).to_owned(), field(2).to_owned()),
+                "quit" => tx.quit(),
+                "autostart" => self.toggle_autostart(tx),
+                "blood-tree" => {
+                    if let Err(error) = files::start() {
+                        self.on("failed", &format!("blood-tree did not start. {error}"), tx);
+                    }
+                }
+                "hotkey" => self.change_hotkey(field(1), tx),
+                "run" => self.run(field(1).to_owned(), field(2).to_owned(), field(3).to_owned()),
+                other => debug_assert!(false, "{other} is no effect"),
+            }
+        }
+        is_used
+    }
+
+    /// Opens another core after a mistake stopped the last one, or the window would stay empty. All it needs is on the
+    /// disk or can be read again. What was typed goes, because it may be what the mistake is about.
+    fn start_again(&mut self, tx: &mut Tx) -> bool {
+        self.core = open(&self.folder, &self.vault);
+        self.query = field();
+        self.search.cancel();
+        self.windows.request((), |()| others::list());
+        self.read_apps();
+        tx.focus_when_shown(FIELD, false);
+        // Not through `on`, which would come back here for as long as this fails.
+        self.core.on("failed", "bbar tripped over this and started again");
+        self.model = self.core.model().unwrap_or_default();
+        self.read_picture();
+        true
+    }
+
+    pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        keys(event, tx).is_some_and(|keys| self.on("key", &keys, tx))
+    }
+
+    /// Unique even if the same path comes twice.
+    pub fn row_key(&self, index: usize) -> Option<String> {
+        self.model.rows.get(index).map(|row| format!("{index}:{}", row.id))
+    }
+
+    /// Works on another thread, because Windows can take seconds. The window only comes back when it fails.
+    fn run(&mut self, action: String, target: String, title: String) {
+        // The window with the properties closes with the thread that opened it.
+        let is_window = action == "properties";
+        desktop::let_others_in_front();
+        let Some(app) = self.app.clone() else { return };
+        let work = move |app: AppHandle<State>| {
+            let Err(error) = perform(&action, &target) else { return };
+            app.update(move |s, tx| {
+                s.show(tx);
+                s.on("failed", &format!("{title} did not open. {error}"), tx);
+            });
+        };
+        if is_window { work(app) } else { std::thread::spawn(move || work(app)); }
+    }
+
+    fn get(&self, event: String, address: String) {
+        let Some(app) = self.app.clone() else { return };
+        std::thread::spawn(move || {
+            let answer = desktop::get(&address);
+            app.update(move |s, tx| _ = s.on(&event, &answer, tx));
+        });
+    }
+
+    /// Puts something on the clipboard, and pastes it into the program that is in front then.
+    fn put(&mut self, is_paste: bool, kind: &str, file: &str, text: &str, tx: &mut Tx) {
+        let content = match kind {
+            "files" => ClipboardContent::default().with_files(text.lines().map(PathBuf::from)),
+            "image" => match vault::image(&self.vault.file(file)) {
+                Some(image) => ClipboardContent::default().with_image(image),
+                None => return,
+            },
+            _ => ClipboardContent::new(text),
+        };
+        tx.copy_rich_then(content, move |_: &mut State, result, _| {
+            if is_paste && result.is_ok() {
+                std::thread::spawn(others::paste);
+            }
+        });
+    }
+
+    /// Pastes a text without leaving it on the clipboard or in the history.
+    fn lend(&mut self, text: String, tx: &mut Tx) {
+        tx.read_clipboard(move |s: &mut State, now, tx| {
+            // A second snippet right after the first one finds that one on the clipboard.
+            let before = s.lent.take().filter(|(number, _)| *number == others::clipboard_number()).map_or_else(|| now.clone(), |(_, before)| before);
+            tx.copy_rich_then(others::private(ClipboardContent::new(text)), move |s: &mut State, result, _| {
+                let (Ok(()), Some(app)) = (result, s.app.clone()) else { return };
+                let number = others::clipboard_number();
+                s.lent = Some((number, before));
+                std::thread::spawn(move || {
+                    others::paste();
+                    std::thread::sleep(LENT);
+                    app.update(move |s, tx| s.give_back(number, tx));
+                });
+            });
+        });
+    }
+
+    /// Puts back what was on the clipboard, unless something newer is there.
+    fn give_back(&mut self, number: u32, tx: &mut Tx) {
+        let Some((_, before)) = self.lent.take_if(|(lent, _)| *lent == number) else { return };
+        if others::clipboard_number() != number {
+            return;
+        }
+        if before.is_empty() {
+            others::empty_clipboard();
+        } else {
+            // Whoever keeps a history has seen it before, or was not meant to.
+            tx.copy_rich(others::private(before));
+        }
+    }
+
+    /// Another program, or bbar itself, copied something.
+    pub fn on_clipboard(&mut self, tx: &mut Tx) {
+        if others::is_private() {
+            return;
+        }
+        let from = others::copied_from();
+        tx.read_clipboard(move |s: &mut State, content, tx| {
+            // Something private may have come in between.
+            if others::is_private() {
+                return;
+            }
+            if !content.files().is_empty() {
+                let files: Vec<_> = content.files().iter().map(|file| file.to_string_lossy()).collect();
+                s.on("clip", &format!("files\t{from}\n{}", files.join("\n")), tx);
+            } else if !content.text().trim().is_empty() {
+                s.on("clip", &format!("text\t{from}\n{}", content.text()), tx);
+            } else if let (Some(image), Some(app)) = (content.image(), s.app.clone()) {
+                let name = vault::name(image);
+                let (width, height) = image.size();
+                let clip = format!("image\t{from}\n{name} {width} × {height}");
+                // Only then can it be shown and pasted.
+                let is_there = move || app.update(move |s: &mut State, tx| _ = s.on("clip", &clip, tx));
+                s.vault.send(Job::Image(name, image.clone(), Box::new(is_there)));
+            }
+        });
+    }
+
+    /// Reads the image that the model shows beside the list, and lets go of the last one.
+    fn read_picture(&mut self) {
+        let name = self.model.preview.as_ref().filter(|preview| preview.kind == "image").map(|preview| preview.body.clone());
+        if name.as_ref() == self.picture.as_ref().map(|(name, _)| name) {
+            return;
+        }
+        self.picture = name.map(|name| {
+            self.pictures.request(self.vault.file(&name), |file| vault::preview(&file));
+            (name, None)
+        });
+    }
+
+    pub fn picture(&self) -> Option<&Image> {
+        self.picture.as_ref()?.1.as_ref()
+    }
+
+    fn listen_for(&mut self, keys: &str, tx: &mut Tx) {
+        let Some(app) = self.app.clone() else { return };
+        let fired = keys.to_owned();
+        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| _ = s.on("fired", &fired, tx)).ok());
+        match id {
+            Some(id) => _ = self.shortcuts.insert(keys.to_owned(), id),
+            None => _ = self.on("hotkey-taken", keys, tx),
+        }
+    }
+
+    fn toggle_autostart(&mut self, tx: &mut Tx) {
+        let is_on = rune::login_item::status().is_enabled();
+        let done = if is_on { rune::login_item::disable() } else { rune::login_item::enable_with(&crate::login()) };
+        match done {
+            Ok(_) => self.on("say", if is_on { "bbar no longer starts with Windows" } else { "bbar now starts with Windows" }, tx),
+            Err(error) => self.on("failed", &format!("Windows did not change this. {error}"), tx),
+        };
+    }
+
+    fn change_hotkey(&mut self, keys: &str, tx: &mut Tx) {
+        let old = self.model.hotkey.clone();
+        let is_free = self.listen(keys);
+        if !is_free {
+            // The old one worked before.
+            self.listen(&old);
+        }
+        self.on(if is_free { "hotkey-set" } else { "hotkey-taken" }, keys, tx);
+    }
+
+    /// Opens the window with these keys instead of the last ones. Returns whether nobody else has them.
+    pub fn listen(&mut self, keys: &str) -> bool {
+        let Some(app) = &self.app else { return false };
+        if let Some(old) = self.hotkey.take() {
+            let _ = app.unregister_shortcut(old);
+        }
+        let Ok(shortcut) = keys.to_lowercase().replace("win+", "super+").parse() else { return false };
+        self.hotkey = app.register_shortcut(shortcut, |s: &mut State, tx| if s.is_shown { s.hide(tx) } else { s.show(tx) }).ok();
+        self.hotkey.is_some()
+    }
+
+    pub fn show(&mut self, tx: &mut Tx) {
+        let Some(app) = self.app.clone() else { return };
+        self.is_shown = true;
+        self.windows.request((), |()| others::list());
+        if let Some(typist) = &self.typist {
+            typist.hook_again();
+        }
+        if self.apps_read.is_none_or(|read| read.elapsed() > FRESH) {
+            self.read_apps();
+        }
+        tx.instant();
+        tx.focus_when_shown(FIELD, false);
+        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::height_under_pointer() - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
+        app.open();
+    }
+
+    /// Hides the window and forgets what was typed, so that the next time starts clean.
+    fn hide(&mut self, tx: &mut Tx) {
+        self.is_shown = false;
+        self.query = field();
+        self.search.cancel();
+        self.on("hidden", "", tx);
+        if let Some(shell) = &mut self.shell {
+            shell.forget_files();
+        }
+        if let Some(app) = &self.app {
+            app.hide();
+        }
+    }
+
+    pub fn on_focus(&mut self, is_focused: bool, tx: &mut Tx) {
+        if !is_focused && self.is_shown {
+            self.hide(tx);
+        }
+    }
+}
+
+/// Does what a `run` effect says.
+fn perform(action: &str, target: &str) -> Result<(), String> {
+    let path = Path::new(target);
+    let done = match action {
+        "admin" => return desktop::open_as_admin(target),
+        "usage" => return files::show((!target.is_empty()).then_some(path)),
+        "reveal-app" => actions::reveal(&desktop::target_of(target).ok_or("Store apps have no file to show")?),
+        "reveal" => actions::reveal(path),
+        "terminal" => actions::terminal_here(path),
+        "properties" => actions::properties(path),
+        "trash" => actions::trash(&[path.to_owned()]),
+        _ => match target.strip_prefix("os:") {
+            Some(command) => return desktop::system(command),
+            None => actions::open(path),
+        },
+    };
+    done.map_err(|error| error.to_string())
+}
+
+/// What is held and then the key, as the core and the hotkey have it: `ctrl+shift+c`.
+fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
+    let key = match &event.key {
+        Key::Command(' ') => "space".to_owned(),
+        Key::Command(c) => c.to_string(),
+        Key::Text(text) if text == " " => "space".to_owned(),
+        Key::Text(text) => tx.key_base().map_or_else(|| text.to_lowercase(), |c| c.to_string()),
+        Key::Function(n) => format!("f{n}"),
+        Key::Enter => "enter".to_owned(),
+        Key::Backspace => "backspace".to_owned(),
+        Key::Escape => "escape".to_owned(),
+        Key::Up => "up".to_owned(),
+        Key::Down => "down".to_owned(),
+        Key::PageUp => "pageup".to_owned(),
+        Key::PageDown => "pagedown".to_owned(),
+        _ => return None,
+    };
+    let mods = event.mods;
+    let held = [("ctrl+", mods.ctrl || mods.cmd), ("alt+", mods.alt), ("super+", mods.logo), ("shift+", mods.shift)];
+    Some(held.iter().filter(|(_, is_held)| *is_held).map(|(name, _)| *name).chain([key.as_str()]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::clipboard::{MemoryClipboard, memory};
+    use rune::{Env, Runtime};
+
+    use super::*;
+
+    const DAY: u64 = 86400;
+
+    /// bbar without a window, a tray or keys, and with a clipboard of its own.
+    fn bbar(folder: &Path) -> (Runtime<State>, MemoryClipboard) {
+        let clipboard = memory();
+        let mut bbar = Runtime::new(State::new(folder), crate::view::view, (crate::theme::WIDTH, crate::theme::HEIGHT), Env::default());
+        bbar.use_clipboard(&clipboard);
+        (bbar, clipboard)
+    }
+
+    fn send(bbar: &mut Runtime<State>, events: &[(&str, &str)]) {
+        for &(event, text) in events {
+            bbar.update(|s, tx| _ = s.on(event, text, tx));
+        }
+    }
+
+    /// Waits until the history on the disk is what it should be.
+    fn is_kept(folder: &Path, is_right: impl Fn(&str) -> bool) -> bool {
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            is_right(&Vault::open(folder).history())
+        })
+    }
+
+    #[test]
+    fn what_is_copied_is_the_chosen_text_even_when_an_old_one_ends_then() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, clipboard) = bbar(folder.path());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        // bbar forgets the second text when it hides, which is before it copies the first one.
+        let history = format!("text\tA\t{now}\tchosen\ntext\tA\t{}\tsecret\n", now - 8 * DAY);
+        send(&mut bbar, &[("clips", &history), ("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+enter")]);
+        assert_eq!(clipboard.text().unwrap().as_str(), "chosen");
+    }
+
+    #[test]
+    fn something_copied_while_bbar_starts_joins_the_history() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut first, _) = bbar(folder.path());
+        send(&mut first, &[("clip", "text\tA\nold")]);
+        assert!(is_kept(folder.path(), |history| history.contains("old")));
+        let (mut second, _) = bbar(folder.path());
+        send(&mut second, &[("clip", "text\tA\nnew")]);
+        assert!(is_kept(folder.path(), |history| history.contains("new") && history.contains("old")));
+    }
+
+    #[test]
+    fn a_core_that_stopped_is_replaced_by_one_that_works() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        send(&mut bbar, &[("clip", "text\tA\nold")]);
+        assert!(is_kept(folder.path(), |history| history.contains("old")));
+        // To the window this is the same as a mistake in Blood.
+        bbar.update(|s, _| s.core.stop());
+        send(&mut bbar, &[("typed", "clipboard history")]);
+        assert!(bbar.state.model.is_error && !bbar.state.model.rows.is_empty());
+        send(&mut bbar, &[("typed", "clipboard history"), ("key", "enter")]);
+        assert_eq!(bbar.state.model.rows[0].title, "old");
+    }
+}

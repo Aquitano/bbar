@@ -1,0 +1,37 @@
+[tools]
+"github:anomalyco/blood" = "0.0.25"
+
+[tasks.app]
+description = "Open bbar"
+run = "cargo run --release"
+
+[tasks.test]
+description = "Test the Blood core and the window"
+depends = ["test:core", "test:window"]
+
+[tasks."test:core"]
+dir = "core"
+run = "blood test"
+
+[tasks."test:window"]
+run = "cargo test --locked"
+
+[tasks.lint]
+description = "Look for mistakes"
+depends = ["lint:core", "lint:window"]
+
+[tasks."lint:core"]
+dir = "core"
+run = ["blood check", "blood lint"]
+
+[tasks."lint:window"]
+run = "cargo clippy --locked --all-targets -- -D warnings"
+
+[tasks.dist]
+description = "Build bbar and blood-tree together into dist/"
+# Both hold blood-tree's engine, and only one version of it understands the other's pipe.
+run = [
+  "cargo build --release --locked",
+  "cargo build --release --locked --manifest-path ../blood-tree/Cargo.toml -p blood-tree --target-dir target",
+  "pwsh -NoProfile -Command \"New-Item -ItemType Directory -Force dist | Out-Null; Copy-Item target/release/bbar.exe, target/release/bbar_core.dll, target/release/blood-tree.exe, target/release/bloodtree.dll dist\"",
+]

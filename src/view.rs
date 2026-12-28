@@ -1,0 +1,300 @@
+//! Draws the window: the search field, the list, and what the keys do.
+
+use rune::{Chord, Color, Cx, El, GrowthSpec, ScrollFade, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text, text_input};
+
+use crate::core::Row;
+use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
+use crate::state::{FIELD, LIST, PANEL_FIELD, PANEL_LIST, State};
+use crate::preview::preview;
+use crate::theme::*;
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let is_dark = cx.system_dark();
+    let t = theme(is_dark);
+    let scale = cx.env().scale;
+    let line = || el().w_full().h(1.0).fill(t.line);
+    col()
+        .w_full()
+        .h_full()
+        .fill(t.background)
+        .child(search(s, &t))
+        .child(line())
+        .child(match &s.model.preview {
+            Some(shown) => row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(col().w(NARROW).min_w(NARROW).h_full().child(list(s, is_dark, scale)))
+                .child(el().w(1.0).h_full().fill(t.line))
+                .child(preview(s, shown, &t)),
+            None => list(s, is_dark, scale),
+        })
+        .child(line())
+        .child(footer(s, &t))
+        .children(s.model.is_panel_open.then(|| panel(s, &t)))
+}
+
+fn search(s: &State, t: &Theme) -> El {
+    row()
+        .h(SEARCH_HEIGHT)
+        .px(PAD * 2.0)
+        .gap(GAP)
+        .center_y()
+        .window_drag()
+        .child(el().w(ICON).center().child(icon(&SEARCH, 22.0).color(t.weak)))
+        .child(
+            text_input(&s.query, QUERY)
+                .key(FIELD)
+                .label("Search")
+                .single_line()
+                .grow(1.0)
+                .color(t.text)
+                .caret_color(t.text)
+                .placeholder(s.model.hint.clone(), t.weak)
+                .active_descendant(s.row_key(s.model.selected).unwrap_or_default())
+                .on_edit(|s: &mut State| &mut s.query)
+                .on_input_change(|s: &mut State, tx| {
+                    let query = s.query.text.clone();
+                    s.on("typed", &query, tx);
+                })
+                .on_input_key(State::on_key),
+        )
+}
+
+/// Only the rows in sight are there, and so are only their icons.
+fn list(s: &State, is_dark: bool, scale: f32) -> El {
+    let rows = col()
+        .key("rows")
+        .px(PAD)
+        .pb(PAD)
+        .growth(GrowthSpec::default())
+        .virtual_rows(s.model.rows.len(), ROW_HEIGHT, |s: &State, index| s.row_key(index).unwrap_or_default().into(), move |s: &State, index| item(s, index, scale, &theme(is_dark)))
+        .virtual_row_heights(|s: &State, index| height(s, index));
+    col().key(LIST).role("listbox").label("Results").grow(1.0).min_h(0.0).mb(REST - FADE).w_full().scroll(ScrollSpec::default()).scroll_fade(ScrollFade::strength(FADE).full_at(1.0)).scroll_margin(FADE).child(rows)
+}
+
+/// Whether a heading stands above this row.
+fn starts_section(s: &State, index: usize) -> bool {
+    let rows = &s.model.rows;
+    index == 0 || rows[index - 1].section != rows[index].section
+}
+
+fn height(s: &State, index: usize) -> f32 {
+    let row = if s.model.rows[index].kind == "answer" { ANSWER_HEIGHT } else { ROW_HEIGHT };
+    row + if starts_section(s, index) { SECTION_HEIGHT } else { 0.0 }
+}
+
+fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
+    let Some(item) = s.model.rows.get(index) else { return el() };
+    let is_selected = index == s.model.selected;
+    // An answer is a card, selected or not. As large as it is, it needs less light than a row.
+    let (rest, selected) = if item.kind == "answer" { (t.hover, t.cap) } else { (Color::TRANSPARENT, t.selected) };
+    let body = if item.kind == "answer" { answer(item, t) } else { line(s, item, scale, is_selected, t) }
+        .role("option")
+        .label(item.title.replace('\u{1}', ""))
+        .a11y_selected(is_selected)
+        .radius(PAD)
+        .fill(if is_selected { selected } else { rest })
+        .hover_fill(if is_selected { selected } else { t.hover })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.on("press", &index.to_string(), tx);
+        });
+    let heading = starts_section(s, index).then(|| row().h(SECTION_HEIGHT).px(PAD).pb(4.0).items_end().child(text(item.section.clone()).font(SMALL).color(t.weak).truncate()));
+    col().w_full().children(heading).child(body)
+}
+
+fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
+    let kind = match item.kind.as_str() {
+        "app" | "store" => "Application",
+        "command" | "web" => "Command",
+        "file" => "File",
+        "folder" => "Folder",
+        "snippet" => "Snippet",
+        "window" => "Window",
+        _ => "",
+    };
+    // Beside a preview there is only room for the name.
+    let is_narrow = s.model.preview.is_some();
+    let kind = if is_narrow { "" } else { kind };
+    let (weak, faint) = if is_selected { (t.weak_selected, t.weak_selected) } else { (t.weak, t.faint) };
+    let is_file = matches!(item.kind.as_str(), "file" | "folder");
+    let detail = text(item.detail.clone()).font(ASIDE).color(weak).grow(1.0).min_w(0.0);
+    row()
+        .h(ROW_HEIGHT)
+        .px(PAD)
+        .gap(GAP)
+        .center_y()
+        .child(picture(s, item, scale, t))
+        // The name comes first, and the path takes what is left.
+        .child(text(item.title.clone()).font(if is_file { DETAIL } else { TITLE }).color(t.text).truncate().shrink_by(0.0).max_w(if is_narrow { NARROW_NAME } else { NAME_WIDTH }))
+        .children((!item.tag.is_empty()).then(|| cap(text(item.tag.clone()).font(KEYCAP).color(weak), t)))
+        // The end of a path says more than its middle.
+        .child(if is_file { detail.truncate_middle() } else { detail.truncate() })
+        .child(text(kind).font(KIND).color(faint))
+}
+
+/// Windows' icon, or a glyph on a tile.
+fn picture(s: &State, item: &Row, scale: f32, t: &Theme) -> El {
+    let square = || el().size(ICON, ICON).center();
+    let tile = |colour: Color| square().radius(6.0).fill(colour);
+    // A colour is its own picture.
+    if let Some(colour) = icons::colour(&item.left).filter(|_| item.icon == "clip-color") {
+        return tile(colour);
+    }
+    let drawn = icons::text_file(item);
+    if drawn.is_none() && let Some(image) = s.shell.as_ref().and_then(|shell| shell.of(item, (ICON * scale).round() as u32)) {
+        return square().pixels(image.pixels());
+    }
+    match drawn.or_else(|| icons::glyph(&item.icon)) {
+        Some((glyph, colour)) => tile(colour).gradient(Color::WHITE.alpha(0.16), Color::TRANSPARENT).child(icon(glyph, 16.0).color(Color::WHITE)),
+        None => tile(t.cap).child(text(icons::initial(item)).font(SMALL).color(t.weak)),
+    }
+}
+
+/// The question on the left and its answer on the right.
+fn answer(item: &Row, t: &Theme) -> El {
+    let half = |content: El, below: &str| {
+        col().w(0.0).grow(1.0).h_full().center().gap(14.0).px(PAD * 2.0).child(content).child(
+            row().h(22.0).px(PAD).radius(5.0).fill(t.cap).center_y().child(text(below.to_owned()).font(SMALL).color(t.text)),
+        )
+    };
+    let line = || el().w(1.0).fill(t.line);
+    // The unit and its gap move the number up by half their height, and the arrow points from number to number.
+    let above = ANSWER_HEIGHT / 2.0 - 18.0 - 9.0 - PAD;
+    row()
+        .h(ANSWER_HEIGHT)
+        .child(half(question(&item.title, t), &item.left))
+        .child(col().h_full().items_center().gap(PAD).child(line().h(above)).child(icon(&ARROW, 18.0).color(t.weak_selected)).child(line().grow(1.0)))
+        .child(half(row().gap(GAP).center_y().min_w(0.0).children(icons::colour(&item.icon).map(|colour| el().size(ICON, ICON).radius(6.0).fill(colour))).child(text(item.detail.clone()).font(ANSWER).color(t.text).truncate()), &item.right))
+}
+
+/// The core puts the byte 1 around what is only there to connect the numbers.
+fn question(marked: &str, t: &Theme) -> El {
+    let mut plain = String::new();
+    let mut spans = Vec::new();
+    for (index, part) in marked.split('\u{1}').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if index % 2 == 1 {
+            spans.push(Span::new(start, plain.len()).color(t.weak_selected));
+        }
+    }
+    rich(plain, spans).font(ANSWER).color(t.text).truncate()
+}
+
+fn footer(s: &State, t: &Theme) -> El {
+    let notice = text(s.model.notice.clone()).font(SMALL).color(if s.model.is_error { t.error } else { t.text });
+    let button = |key: &'static str, label: &str| row().key(key).role("button").label(label.to_owned()).h(28.0).px(PAD).gap(PAD).radius(6.0).center_y().hover_fill(t.hover);
+    let first = &s.model.main_action;
+    let main = (!first.is_empty()).then(|| {
+        button("first-action", first)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.on("press", &s.model.selected.to_string(), tx);
+            })
+            .child(text(first.clone()).font(SMALL).color(t.text))
+            .child(cap(icon(&RETURN, 13.0).color(t.weak), t))
+    });
+    let more = button("open-actions", "Actions")
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.on("panel", "", tx);
+        })
+        .child(text("Actions").font(SMALL).color(t.weak))
+        .child(keys("ctrl+k", t.weak, t));
+    row()
+        .h(FOOTER_HEIGHT)
+        .fill(t.footer)
+        .pl(PAD * 2.0)
+        .pr(PAD)
+        .gap(4.0)
+        .center_y()
+        .child(el().w(ICON).center().child(icon(&MARK, 20.0).color(t.weak)))
+        .child(notice.ml(PAD - 4.0).grow(1.0).truncate())
+        .children(main)
+        .child(el().w(1.0).h(14.0).fill(t.line))
+        .child(more)
+}
+
+fn cap(content: El, t: &Theme) -> El {
+    row().h(20.0).min_w(20.0).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
+}
+
+/// `ctrl+k` as keys to press.
+fn keys(chord: &str, colour: Color, t: &Theme) -> El {
+    let caps = chord.split('+').filter(|key| !key.is_empty()).map(|key| match key {
+        "enter" => cap(icon(&RETURN, 13.0).color(colour), t),
+        _ => cap(text(Chord::parse(key).map_or_else(|_| capital(key), |chord| chord.label())).font(KEYCAP).color(colour), t),
+    });
+    row().gap(3.0).children(caps)
+}
+
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+fn panel(s: &State, t: &Theme) -> El {
+    let title = s.model.rows.get(s.model.selected).map(|row| row.title.replace('\u{1}', "")).unwrap_or_default();
+    let mut list = col().key(PANEL_LIST).role("listbox").label("Actions").padding(6.0);
+    for (index, action) in s.model.actions.iter().enumerate() {
+        let is_selected = index == s.model.selected_action;
+        list = list.child(
+            row()
+                .key(format!("action-{}", action.title))
+                .role("option")
+                .label(action.title.clone())
+                .a11y_selected(is_selected)
+                .h(36.0)
+                .px(PAD)
+                .gap(10.0)
+                .radius(6.0)
+                .center_y()
+                .fill(if is_selected { t.selected } else { Color::TRANSPARENT })
+                .hover_fill(if is_selected { t.selected } else { t.hover })
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.on("press-action", &index.to_string(), tx);
+                })
+                .children(icons::glyph(&action.icon).map(|(glyph, _)| icon(glyph, 18.0).color(t.text)))
+                .child(text(action.title.clone()).font(TITLE.lh(18.0)).color(t.text))
+                .child(spacer())
+                .child(keys(&action.keys, if is_selected { t.weak_selected } else { t.weak }, t)),
+        );
+    }
+    if s.model.actions.is_empty() {
+        list = list.child(row().h(36.0).px(PAD).center_y().child(text("No action has this name").font(DETAIL).color(t.weak)));
+    }
+    let field = text_input(&s.action_query, DETAIL)
+        .key(PANEL_FIELD)
+        .label("Search for actions")
+        .single_line()
+        .grow(1.0)
+        .color(t.text)
+        .caret_color(t.text)
+        .placeholder("Search for actions…", t.weak)
+        .on_edit(|s: &mut State| &mut s.action_query)
+        .on_input_change(|s: &mut State, tx| {
+            let query = s.action_query.text.clone();
+            s.on("typed-action", &query, tx);
+        })
+        .on_input_key(State::on_key);
+    let card = col()
+        .key("panel")
+        .pin(None, None, Some(PAD), Some(FOOTER_HEIGHT + PAD))
+        .w(340.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.edge)
+        .shadow(10.0, 30.0, Color::BLACK.alpha(0.6))
+        // Else a press on the card would be one beside it.
+        .on_press(|_: &mut State| {})
+        .child(row().h(36.0).px(14.0).pt(6.0).center_y().child(text(title).font(SMALL).color(t.weak).truncate()))
+        .child(list)
+        .child(el().w_full().h(1.0).fill(t.line))
+        .child(row().h(40.0).px(14.0).center_y().child(field));
+    el().key("beside-panel")
+        .fill(t.shade)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.on("panel", "", tx);
+        })
+        .child(card)
+}
