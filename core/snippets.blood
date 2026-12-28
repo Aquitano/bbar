@@ -102,13 +102,13 @@ pub fn Typist.key(mut t: Typist, key: str) -> Option<Expansion> {
 }
 
 pub fn snippets() -> Plugin {
-    Plugin { name: "snippets", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
+    Plugin { name: "snippets", title: "Snippets", about: "write a text with $TRIGGER and a keyword anywhere", icon: "snippet", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
 }
 
-priv fn on_start(mut b: Bar, event: str, _: str, _: u64) { if event == "start" { b.teach() } }
+priv fn on_start(mut b: Bar, event: str, _: str, _: u64) { if event == "start" || event == "settings" { b.teach() } }
 
 /// Tells the part that follows the keyboard which keywords there are.
-priv fn Bar.teach(mut b: Bar) { b.effects.push("learn\t${escape(b.snippets.text())}\n") }
+priv fn Bar.teach(mut b: Bar) { b.effects.push("learn\t${if b.settings.is_on("snippets") { escape(b.snippets.text()) } else { "" }}\n") }
 
 pub fn Bar.save_snippets(mut b: Bar) {
     b.unsaved.push((b.snippets.file.clone(), b.snippets.text()))

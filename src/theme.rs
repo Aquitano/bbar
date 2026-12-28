@@ -57,6 +57,8 @@ pub struct Theme {
     pub selected: Color,
     pub hover: Color,
     pub cap: Color,
+    /// A switch that is on.
+    pub on: Color,
     pub error: Color,
 }
 
@@ -76,6 +78,7 @@ pub fn theme(is_dark: bool) -> Theme {
             selected: Color::WHITE.alpha(0.16),
             hover: Color::WHITE.alpha(0.05),
             cap: Color::WHITE.alpha(0.08),
+            on: Color::srgb(0x2E9E62),
             error: Color::srgb(0xFF7B72),
         }
     } else {
@@ -93,6 +96,7 @@ pub fn theme(is_dark: bool) -> Theme {
             selected: Color::BLACK.alpha(0.08),
             hover: Color::BLACK.alpha(0.035),
             cap: Color::BLACK.alpha(0.06),
+            on: Color::srgb(0x2E9E62),
             error: Color::srgb(0xB3261E),
         }
     }

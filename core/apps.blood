@@ -30,7 +30,7 @@ priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         let name = b.item(i).name.clone()
         let others = b.item(i).words.clone()
         let is_named = b.usage.is_alias(a.typed, b.item(i).kind, b.item(i).id)
-        let fit = fit_of(mut b.matcher, words, name, others)
+        let fit = b.fit(words, name, others)
         if fit.is_none() && !is_named { continue }
         let score = (fit ?? 0.0) + habit(b.usage.weight(b.item(i).id, a.now))
         name = std.text.lower(name)

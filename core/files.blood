@@ -8,7 +8,7 @@ priv const START: str = "bbar:files"
 priv const DISK: str = "bbar:disk"
 
 pub fn files() -> Plugin {
-    Plugin { name: "files", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, ..idle() }
+    Plugin { name: "files", title: "Files", about: "through blood-tree", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, ..idle() }
 }
 
 priv fn file_commands() -> Vec<Item> {
@@ -30,7 +30,7 @@ priv fn file_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         // The newest comes first, so among equals the order stays.
         let score = 0.0
         if !is_syntax {
-            let .Some(fit) = fit_of(mut b.matcher, words, name, "") else { continue }
+            let .Some(fit) = b.fit(words, name, "") else { continue }
             score = fit + habit(b.usage.weight(lines[i], a.now))
             if is_deep(folder) { score -= 40.0 }
             let whole = std.text.lower(name)

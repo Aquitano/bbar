@@ -62,6 +62,8 @@ pub struct Model {
     /// What Enter does.
     pub main_action: String,
     pub hotkey: String,
+    /// Shown at the bottom while letters are not typed.
+    pub mode: String,
     pub rows: Vec<Row>,
     pub actions: Vec<Action>,
     pub preview: Option<Preview>,
@@ -147,6 +149,7 @@ fn parse(text: &str) -> Model {
         hint: next(),
         main_action: next(),
         hotkey: next(),
+        mode: next(),
         ..Model::default()
     };
     for line in lines {
