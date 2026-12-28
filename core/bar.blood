@@ -174,8 +174,8 @@ pub fn has_word(text: str, start: str) -> bool { text.starts_with(start) || text
 /// Whether a word of `name` starts with `word` once a letter is changed, missing, too much, or swapped with the next.
 priv fn has_typo(name: str, word: str) -> bool {
     // With fewer letters nearly everything is one letter away.
-    if word.len() < 4 { return false }
     let typed_text = plain(word)
+    if letters(typed_text) < 4 { return false }
     let typed = std.bytes.of_str(typed_text)
     for part in std.text.split_whitespace(plain(name)) {
         let whole = std.bytes.of_str(part)

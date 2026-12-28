@@ -56,7 +56,11 @@ impl Process {
     /// Returns whether it is gone.
     fn stop(&self) -> bool {
         // SAFETY: the handle is open and has both rights.
-        unsafe { TerminateProcess(self.0, 1).is_ok() && WaitForSingleObject(self.0, 1000).0 == 0 }
+        unsafe {
+            // This also fails for one that has just ended by itself.
+            _ = TerminateProcess(self.0, 1);
+            WaitForSingleObject(self.0, 1000).0 == 0
+        }
     }
 }
 
@@ -133,14 +137,16 @@ pub fn list() -> String {
 }
 
 /// Stops all processes of a program, or only those that listen on a port. What they did not save is lost.
-pub fn end(file: &str, port: &str) -> Result<(), String> {
+/// Returns whether there was still something to stop.
+pub fn end(file: &str, port: &str) -> Result<bool, String> {
     let numbers: Vec<u32> = match port.parse::<u16>() {
         Ok(port) => ports().into_iter().filter(|(number, _)| *number == port).map(|(_, process)| process).collect(),
         Err(_) => all().into_keys().collect(),
     };
     // The list may be old, so only the file says that it is still the same program.
-    let left = numbers.into_iter().filter_map(Process::open).filter(|process| process.file().is_some_and(|its| its == file)).filter(|process| !process.stop()).count();
-    if left == 0 { Ok(()) } else { Err("Windows did not let bbar stop it".to_owned()) }
+    let found: Vec<_> = numbers.into_iter().filter_map(Process::open).filter(|process| process.file().is_some_and(|its| its == file)).collect();
+    let left = found.iter().filter(|process| !process.stop()).count();
+    if left == 0 { Ok(!found.is_empty()) } else { Err("Windows did not let bbar stop it".to_owned()) }
 }
 
 #[cfg(test)]
@@ -172,11 +178,11 @@ mod tests {
         let ((one, mut first), (two, mut second)) = (start("bbar-one.exe"), start("bbar-two.exe"));
         let is_listed = |file: &str| list().lines().any(|line| line.split('\t').nth(1) == Some(file) && line.split('\t').count() == 4);
         assert!(is_listed(&one) && is_listed(&two));
-        end(&one, "").unwrap();
+        assert!(end(&one, "").unwrap());
         assert!(first.try_wait().unwrap().is_some() && !is_listed(&one));
         assert!(second.try_wait().unwrap().is_none());
         // It listens on no port.
-        end(&two, "1").unwrap();
+        assert!(!end(&two, "1").unwrap());
         assert!(second.try_wait().unwrap().is_none());
         second.kill().unwrap();
         second.wait().unwrap();
