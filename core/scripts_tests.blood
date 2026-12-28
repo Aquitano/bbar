@@ -1,0 +1,72 @@
+namespace bbar
+
+/// A session with these files in its folder of commands. It has to be made and used in the same `MemFs`.
+priv fn with_scripts(files: [(str, str)]) -> Session needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("commands")
+    for f in files { let _ = try std.sys.Fs.write(std.path.join("commands", f.0), std.bytes.of_str(f.1)) }
+    let s = session()
+    s.bar.scripts.folder = "commands"
+    let _ = s.on("start", "", NOW)
+    s
+}
+
+priv fn after(mut s: Session, events: [(str, str)]) -> str needs { std.sys.Fs } {
+    let last = ""
+    for e in events { last = s.on(e.0, e.1, NOW) }
+    last
+}
+
+test "the lines at the top say what a script is, whatever starts a comment there" {
+    let .Some(slug) = script_of("slug.py", "#!/usr/bin/env python\n# bbar.name: Copy Slug\n# bbar.output: Copy\n# bbar.run: python -X utf8\nprint(1)\n") else { assert false; return }
+    assert slug.title == "Copy Slug" && slug.output == "copy" && slug.runner == .Some("python -X utf8")
+    let .Some(js) = script_of("a.b.js", "// bbar.run: node\r\n") else { assert false; return }
+    assert js.title == "a.b" && js.output == "" && js.runner == .Some("node")
+    let .Some(old) = script_of("Old.CMD", "@rem bbar.name: \tTwo\tWords \r\n") else { assert false; return }
+    assert old.title == "Two Words" && old.runner == .Some("")
+    assert script_of("notes.txt", "about bbar. Nothing: here").is_none() && script_of("lib.py", "x = 1").is_none()
+}
+
+test "a script is a command that runs with Enter, a hotkey or a short name" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("slug.py", "# bbar.name: Copy Slug\n# bbar.output: copy\n# bbar.run: python"), ("tidy.cmd", "")])
+        let file = std.path.join("commands", "slug.py")
+        assert after(mut s, [("typed", "slug"), ("key", "enter")]) == "used\nscript\t$file\tpython\tcopy\tCopy Slug\n"
+        assert s.notice == "Running Copy Slug…"
+        assert after(mut s, [("wrote", "copy\tCopy Slug\na\n\tb")]) == "hide\nput\tcopy\ttext\t\ta\\n\\tb\n"
+        assert after(mut s, [("hidden", ""), ("typed", "tidy"), ("key", "enter")]).starts_with("used\nhide\nscript\t")
+        s.bar.usage.name("ctrl+alt+s", true, s.rows[0])
+        assert after(mut s, [("hidden", ""), ("fired", "ctrl+alt+s")]).starts_with("hide\nscript\t")
+        std.sys.Fs.remove(std.path.join("commands", "tidy.cmd"))?
+        let _ = after(mut s, [("windows", ""), ("typed", "tidy")])
+        for r in s.rows { assert r.kind != "script" }
+        let _ = after(mut s, [("fired", "ctrl+alt+s")])
+        assert s.notice.contains("no longer")
+    }
+}
+
+test "what a script shows has a view, and nothing is left of it when the window closes" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("ip.ps1", "# bbar.output: show")])
+        assert after(mut s, [("typed", "ip"), ("key", "enter"), ("wrote", "show\tip\n10.0.0.1\n10.0.0.2")]).starts_with("show\n")
+        assert s.view_name == "scripts" && s.model().contains("\npreview\ttext\t10.0.0.1\\n10.0.0.2\n")
+        assert after(mut s, [("key", "enter")]) == "used\nhide\nput\tcopy\ttext\t\t10.0.0.1\\n10.0.0.2\n"
+        let _ = after(mut s, [("hidden", "")])
+        assert s.bar.scripts.shown.is_none()
+        let _ = after(mut s, [("wrote", "copy\tip\n \n")])
+        assert s.is_error && s.notice == "ip wrote nothing"
+    }
+}
+
+test "scripts are neither found nor run while they are off" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("tidy.cmd", "")])
+        let _ = after(mut s, [("typed", "tidy")])
+        s.bar.usage.name("ctrl+alt+s", true, s.rows[0])
+        let all = s.bar.settings.clone()
+        all.off = ["scripts"]
+        s.bar.use_settings(all)
+        let _ = after(mut s, [("typed", "tidy")])
+        for r in s.rows { assert r.kind != "script" }
+        assert !after(mut s, [("fired", "ctrl+alt+s")]).contains("script\t") && s.view_name == "scripts"
+    }
+}

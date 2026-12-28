@@ -11,6 +11,7 @@ mod icons;
 mod others;
 mod preview;
 mod processes;
+mod scripts;
 mod state;
 mod theme;
 mod typist;

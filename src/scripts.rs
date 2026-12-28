@@ -1,0 +1,114 @@
+//! Runs the user's own commands.
+
+use std::io::Read;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use crate::desktop::{self, NO_WINDOW};
+
+/// How long the user waits for what a script writes. One that writes nothing for bbar may take as long as it likes.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// More than anyone copies, and little enough for the memory.
+const MOST_WRITTEN: u64 = 4 << 20;
+
+/// Runs a file with the program in `runner` and what it needs before the file, or as it is. Returns what it wrote.
+pub fn run(file: &Path, runner: &str, is_awaited: bool) -> Result<String, String> {
+    run_within(PATIENCE, file, runner, is_awaited)
+}
+
+fn run_within(patience: Duration, file: &Path, runner: &str, is_awaited: bool) -> Result<String, String> {
+    let mut words = runner.split_whitespace();
+    let mut command = match words.next() {
+        Some(program) => {
+            let mut command = Command::new(program);
+            command.args(words).arg(file);
+            command
+        }
+        None => Command::new(file),
+    };
+    if let Some(folder) = file.parent() {
+        command.current_dir(folder);
+    }
+    command.creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(if is_awaited { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let (written, complaint) = (child.stdout.take().map(collect), child.stderr.take().map(collect));
+    let status = if is_awaited { wait(&mut child, patience)? } else { child.wait().map_err(|error| error.to_string())? };
+    if status.success() {
+        return Ok(written.map(all_of).unwrap_or_default().trim_end().to_owned());
+    }
+    let complaint = complaint.map(all_of).unwrap_or_default();
+    Err(complaint.lines().map(str::trim).find(|line| !line.is_empty()).map_or_else(|| status.to_string(), str::to_owned))
+}
+
+fn wait(child: &mut Child, patience: Duration) -> Result<std::process::ExitStatus, String> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            return Ok(status);
+        }
+        if start.elapsed() > patience {
+            // With everything that it started, or that would go on without anyone knowing.
+            let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(NO_WINDOW).output();
+            let _ = child.kill();
+            return Err(format!("It took longer than {} seconds", patience.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Reads along, because a script stops when nobody takes what it writes.
+fn collect(from: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (send, parts) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut from, mut part) = (from.take(MOST_WRITTEN), [0; 8192]);
+        while let Ok(count @ 1..) = from.read(&mut part) {
+            if send.send(part[..count].to_vec()).is_err() {
+                return;
+            }
+        }
+    });
+    parts
+}
+
+/// Everything that was written once the script has ended. A program that it left open may hold on to the end of it.
+fn all_of(parts: Receiver<Vec<u8>>) -> String {
+    let mut all = Vec::new();
+    while let Ok(part) = parts.recv_timeout(Duration::from_millis(500)) {
+        all.extend(part);
+    }
+    desktop::written(&all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POWERSHELL: &str = "powershell -NoProfile -ExecutionPolicy Bypass -File";
+
+    fn try_script(name: &str, text: &str, runner: &str, patience: u64) -> Result<String, String> {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(name);
+        std::fs::write(&file, text).unwrap();
+        run_within(Duration::from_secs(patience), &file, runner, true)
+    }
+
+    #[test]
+    fn a_script_gives_what_it_wrote_or_says_why_not() {
+        assert_eq!(try_script("a b.cmd", "@echo one\r\n@echo two\r\n", "", 20).unwrap(), "one\r\ntwo");
+        assert_eq!(try_script("a.ps1", "Write-Output ([char]0xFC)", POWERSHELL, 20).unwrap(), "ü");
+        assert_eq!(try_script("a.cmd", "@echo not today 1>&2\r\n@exit /b 3\r\n", "", 20).unwrap_err(), "not today");
+        assert!(try_script("a.py", "", "bbar-has-no-such-program", 20).is_err());
+        // More than a pipe holds.
+        assert!(try_script("a.ps1", "'x' * 200000", POWERSHELL, 20).unwrap().len() == 200_000);
+    }
+
+    #[test]
+    fn a_script_that_takes_too_long_ends_with_all_it_started() {
+        let start = Instant::now();
+        assert!(try_script("a.cmd", "@ping -n 60 127.0.0.1 >nul\r\n", "", 1).unwrap_err().contains("longer than 1 second"));
+        assert!(start.elapsed() < Duration::from_secs(15));
+    }
+}

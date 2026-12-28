@@ -1,0 +1,146 @@
+/// The user's own commands: script files in the folder `commands`.
+///
+/// Lines such as these near the top, after whatever starts a comment there, say what a file is:
+///
+/// ```
+/// # bbar.name: Copy Slug
+/// # bbar.output: copy
+/// # bbar.run: python
+/// ```
+namespace bbar
+
+/// Whoever wants to be found says so early, and in a file of a sensible size.
+priv const HEAD_LINES: u64 = 20
+priv const MOST_BYTES_OF_A_SCRIPT: u64 = 1_000_000
+priv const FOLDER: str = "bbar:commands"
+
+pub struct Script {
+    /// The name of its file, which is also the id of its row.
+    pub file: str
+    pub title: str
+    /// What happens to what it writes: `copy`, `paste`, `show`, or nothing.
+    pub output: str
+    /// The program that runs it and what comes before the file, or nothing when Windows can start it as it is.
+    pub runner: Option<str>
+}
+
+pub struct Scripts {
+    pub folder: str
+    pub list: Vec<Script>
+    /// The files, when they were written, and their sizes.
+    priv stamp: str
+    /// The title and the text of the last one that shows what it wrote.
+    pub shown: Option<(str, str)>
+}
+
+pub fn Scripts.none() -> Scripts { Scripts { folder: "", list: [], stamp: "", shown: .None } }
+
+/// Looks for files that came, went or changed. Returns whether there were any.
+pub fn Scripts.read(mut m: Scripts) -> bool needs { std.sys.Fs } {
+    if m.folder.is_empty() { return false }
+    let files: Vec<str> = []
+    let stamp = ""
+    let listed = try std.sys.Fs.list(m.folder)
+    if listed is .Ok(found) {
+        for file in found {
+            let .Ok(about) = try std.sys.Fs.stat(std.path.join(m.folder, file.name)) else { continue }
+            if about.len > MOST_BYTES_OF_A_SCRIPT { continue }
+            files.push(file.name.clone())
+            stamp.push("${file.name} ${about.modified.ns} ${about.len}\n")
+        }
+    }
+    if stamp == m.stamp { return false }
+    m.stamp = move stamp
+    m.list.clear()
+    for file in files {
+        let .Ok(bytes) = try std.sys.Fs.read(std.path.join(m.folder, file)) else {
+            // Folders stay unreadable, but a file that is being written is there the next time.
+            m.stamp = ""
+            continue
+        }
+        if script_of(file, std.text.from_utf8_lossy(bytes)) is .Some(script) { m.list.push(script.clone()) }
+    }
+    true
+}
+
+/// `None` for files that are something else, such as notes or a library that the scripts share.
+pub fn script_of(file: str, text: str) -> Option<Script> {
+    let end = std.text.lower(file)
+    let runner: Option<str> = if end.ends_with(".cmd") || end.ends_with(".bat") { .Some("") } else if end.ends_with(".ps1") { .Some("powershell -NoProfile -ExecutionPolicy Bypass -File") } else { .None }
+    let script = Script { file: file.clone(), title: without_type(file), output: "", runner: runner.clone() }
+    let is_ours = runner.is_some()
+    let count: u64 = 0
+    for line in text.lines() {
+        count += 1
+        if count > HEAD_LINES { break }
+        let .Ok(at) = try line.find("bbar.") else { continue }
+        let rest = line[at + 5..line.len()].clone()
+        let .Ok(colon) = try rest.find(":") else { continue }
+        let value = first_line(rest[colon + 1..rest.len()])
+        if value.is_empty() { continue }
+        match rest[0..colon] {
+            "name" => script.title = move value
+            "output" => script.output = match std.text.lower(value) { "copy" => "copy", "paste" => "paste", "show" => "show", _ => "" }
+            "run" => script.runner = .Some(move value)
+            _ => continue
+        }
+        is_ours = true
+    }
+    if is_ours { .Some(script) } else { .None }
+}
+
+priv fn without_type(file: str) -> str {
+    let parts = file.split(".")
+    if parts.len() < 2 { return file.clone() }
+    file[0..file.len() - parts[parts.len() - 1].len() - 1].clone()
+}
+
+pub fn Scripts.find(m: Scripts, file: str) -> Option<Script> {
+    for s in m.list { if s.file == file { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn Script.item(s: Script) -> Item { Item { kind: "script", id: s.file.clone(), name: s.title.clone(), detail: s.file.clone(), words: std.text.lower(s.file), icon: "terminal" } }
+
+pub fn scripts() -> Plugin {
+    Plugin { name: "scripts", title: "Your Own Commands", about: "scripts in the commands folder", icon: "terminal", hint: "What the command wrote", commands: script_commands, rows: script_rows, actions: script_actions, act: act_on_script, preview: script_preview, on: on_script, ..idle() }
+}
+
+priv fn script_commands() -> Vec<Item> { [command(FOLDER, "Open Commands Folder", "bbar", "folder", "scripts own add")] }
+
+priv fn on_script(mut b: Bar, event: str, _: str, _: u64) { if event == "hidden" { b.scripts.shown = .None } }
+
+/// The scripts are among the commands. Only what one wrote has a view of its own.
+priv fn script_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if a.view != "scripts" { return [] }
+    let .Some(shown) = b.scripts.shown.clone() else { return [] }
+    [Row { section: "Output", kind: "output", icon: "terminal", id: "output", title: shown.0.clone(), detail: "" }]
+}
+
+priv fn script_actions(row: Row) -> Vec<Action> {
+    match row.kind {
+        "script" => [Action { id: "open", title: "Run Command", icon: "open", keys: "enter" }, Action { id: "reveal", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" }]
+        "output" => [Action { id: "copy", title: "Copy", icon: "copy", keys: "enter" }, Action { id: "paste", title: "Paste", icon: "clipboard", keys: "ctrl+enter" }]
+        _ => []
+    }
+}
+
+priv fn act_on_script(mut b: Bar, row: Row, action: str) -> str {
+    if row.id == FOLDER { return run("open", b.scripts.folder, "The folder") }
+    if row.kind == "output" {
+        let .Some(shown) = b.scripts.shown.clone() else { return "" }
+        return put(action, "text", "", shown.1)
+    }
+    let .Some(script) = b.scripts.find(row.id) else { return "say\t${row.id} is no longer in the commands folder\n" }
+    let file = std.path.join(b.scripts.folder, script.file)
+    if action == "reveal" { return run("reveal", file, script.title) }
+    let .Some(runner) = script.runner.clone() else { return "say\t${script.file} needs a line that says what runs it, such as bbar.run: python\n" }
+    // The window waits for what it asked for, so that the user sees that something happens.
+    "${if script.output.is_empty() { "hide" } else { "say\tRunning ${script.title}…" }}\nscript\t$file\t$runner\t${script.output}\t${script.title}\n"
+}
+
+priv fn script_preview(b: Bar, row: Row) -> Option<Preview> {
+    if row.kind != "output" { return .None }
+    let .Some(shown) = b.scripts.shown.clone() else { return .None }
+    .Some(Preview { kind: "text", body: shown.1.clone(), facts: [("Lines", "${shown.1.lines().len()}")] })
+}

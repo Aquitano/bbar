@@ -11,7 +11,7 @@ use crate::core::{Core, Model};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
-use crate::{desktop, files, others, processes, theme};
+use crate::{desktop, files, others, processes, scripts, theme};
 
 /// The keys of the search field, the list, and the field and list of the action panel.
 pub const FIELD: &str = "query";
@@ -80,6 +80,8 @@ fn open(folder: &Path, vault: &Vault) -> Core {
 
 impl State {
     pub fn new(folder: &Path) -> State {
+        // It is there for the user to find. bbar puts nothing in it.
+        let _ = std::fs::create_dir_all(folder.join("commands"));
         let vault = Vault::open(folder);
         let mut core = open(folder, &vault);
         State {
@@ -216,6 +218,7 @@ impl State {
                     }
                 }
                 "hotkey" => self.change_hotkey(field(1), tx),
+                "script" => self.run_script([1, 2, 3, 4].map(|at| field(at).to_owned())),
                 "run" => self.run(field(1).to_owned(), field(2).to_owned(), field(3).to_owned()),
                 other => debug_assert!(false, "{other} is no effect"),
             }
@@ -271,6 +274,23 @@ impl State {
             });
         };
         if is_window { work(app) } else { std::thread::spawn(move || work(app)); }
+    }
+
+    /// Runs a file with a program, and tells the core what it wrote if that is for something.
+    fn run_script(&self, [file, runner, output, title]: [String; 4]) {
+        desktop::let_others_in_front();
+        let Some(app) = self.app.clone() else { return };
+        std::thread::spawn(move || {
+            let result = scripts::run(Path::new(&file), &runner, !output.is_empty());
+            app.update(move |s, tx| match result {
+                Ok(_) if output.is_empty() => {}
+                Ok(text) => _ = s.on("wrote", &format!("{output}\t{title}\n{text}"), tx),
+                Err(error) => {
+                    s.show(tx);
+                    s.on("failed", &format!("{title} did not work. {error}"), tx);
+                }
+            });
+        });
     }
 
     /// Lists what runs, after stopping a program: its file, a port or nothing, and its name.

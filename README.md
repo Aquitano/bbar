@@ -43,6 +43,22 @@ Vim mode is off until you turn it on in Settings. Press `Esc` to stop typing.
 
 </details>
 
+## Your own commands
+
+Pick `Open Commands Folder` in bbar and put a script there. A few comment lines at the top say what it is:
+
+```python
+# bbar.name: Copy Date
+# bbar.output: copy
+# bbar.run: python
+import datetime
+print(datetime.date.today())
+```
+
+`output` is `copy`, `paste` or `show`. Without it, bbar only runs the script. `run` is the program that runs it, and `.ps1`, `.cmd` and `.bat` files need none. PowerShell scripts with letters such as `ü` need `bbar.run: pwsh -File`.
+
+Scripts run with your rights, so only add ones you trust. One that writes something for bbar has 30 seconds.
+
 ## Privacy
 
 bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for your Windows account, lasts 7 days, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.

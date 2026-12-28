@@ -6,7 +6,7 @@ its tests need no window.
 ## Add a plugin
 
 Every feature is a plugin: `apps`, `files`, `windows`, `clips`, `snippets`,
-`bookmarks`, `processes`, `answers`, `web`, `system` and `settings`. A new one is a
+`bookmarks`, `processes`, `answers`, `web`, `scripts`, `system` and `settings`. A new one is a
 file in this folder with those of the functions in `plugin.blood` that it needs, and
 its name in `plugins()` there. What it remembers is one field of `Bar`. With a
 `title` it gets a switch in the settings. `web.blood` is a short one to start from.
