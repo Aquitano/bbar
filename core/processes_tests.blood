@@ -1,0 +1,54 @@
+namespace bbar
+
+priv const RUNNING: str = "program\tC:\\node.exe\tNode.js\t104857600\nprogram\tC:\\code.exe\tCode\t52428800\nprogram\tC:\\node.exe\tNode.js\t1610612736\nport\t3000\tC:\\node.exe\tNode.js\nport\t445\t\tSystem\nport\t30001\tC:\\code.exe\tCode\n"
+
+priv fn looking() -> Session {
+    let s = session()
+    let _ = play(mut s, [("typed", "running programs"), ("key", "enter"), ("processes", RUNNING)])
+    s
+}
+
+priv fn titles(s: Session) -> Vec<str> { [r.title.clone() for r in s.rows] }
+
+test "Windows is only asked while someone looks" {
+    let s = session()
+    assert !play(mut s, [("windows", "")]).contains("processes") && !play(mut s, [("typed", "node")]).contains("processes")
+    assert play(mut s, [("typed", "port 3000")]).contains("processes\n") && !play(mut s, [("typed", "port 300")]).contains("processes")
+    let _ = play(mut s, [("processes", RUNNING), ("hidden", ""), ("processes", RUNNING)])
+    assert s.bar.processes.programs.is_empty()
+    assert play(mut s, [("typed", ":3000")]).contains("processes\n")
+}
+
+test "a program is one row with all its processes, the largest first" {
+    let s = looking()
+    assert titles(s) == ["Node.js", "Code", "Port 445", "Port 3000", "Port 30001"]
+    assert s.rows[0].detail == "node.exe · 2 processes · 1.5 GB" && s.rows[1].detail == "code.exe · 50 MB"
+    let _ = play(mut s, [("typed", "node")])
+    assert titles(s) == ["Node.js", "Port 3000"]
+    let _ = play(mut s, [("typed", "port")])
+    assert titles(s).len() == 3
+    let _ = play(mut s, [("typed", "3000")])
+    assert titles(s) == ["Port 3000", "Port 30001"]
+}
+
+test "only the second Enter stops a program, and moving away takes the first one back" {
+    let s = looking()
+    assert play(mut s, [("key", "enter")]) == "used\n" && s.notice.contains("2 processes")
+    let _ = play(mut s, [("key", "down"), ("key", "up")])
+    assert play(mut s, [("key", "enter")]) == "used\n"
+    assert play(mut s, [("key", "enter")]) == "used\nend\tC:\\node.exe\t\tNode.js\n"
+    let _ = play(mut s, [("typed", "port 3000"), ("key", "enter")])
+    assert play(mut s, [("key", "enter")]) == "used\nend\tC:\\node.exe\t3000\tPort 3000\n"
+}
+
+test "what Windows does not let go has no action" {
+    let s = looking()
+    let _ = play(mut s, [("typed", "port 445"), ("key", "enter")])
+    assert !play(mut s, [("key", "enter")]).contains("end")
+}
+
+test "a port is found among everything else" {
+    let s = session()
+    let _ = play(mut s, [("typed", "port 3000"), ("processes", RUNNING)])
+    assert s.rows[0].title == "Port 3000" || s.rows[1].title == "Port 3000"
+}

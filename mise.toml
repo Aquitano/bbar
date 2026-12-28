@@ -30,8 +30,9 @@ run = "cargo clippy --locked --all-targets -- -D warnings"
 [tasks.dist]
 description = "Build bbar and blood-tree together into dist/"
 # Both hold blood-tree's engine, and only one version of it understands the other's pipe.
+# Only what changed is copied, because blood-tree may be running from there.
 run = [
   "cargo build --release --locked",
   "cargo build --release --locked --manifest-path ../blood-tree/Cargo.toml -p blood-tree --target-dir target",
-  "pwsh -NoProfile -Command \"New-Item -ItemType Directory -Force dist | Out-Null; Copy-Item target/release/bbar.exe, target/release/bbar_core.dll, target/release/blood-tree.exe, target/release/bloodtree.dll dist\"",
+  "pwsh -NoProfile -Command \"New-Item -ItemType Directory -Force dist | Out-Null; foreach ($f in 'bbar.exe', 'bbar_core.dll', 'blood-tree.exe', 'bloodtree.dll') { if (-not (Test-Path dist/$f) -or (Get-FileHash dist/$f).Hash -ne (Get-FileHash target/release/$f).Hash) { Copy-Item target/release/$f dist } }\"",
 ]

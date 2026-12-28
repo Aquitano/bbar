@@ -56,6 +56,7 @@ glyphs! {
     "copy" SLATE, r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>"#
     "shield" SLATE, r#"<path d="M12 4l7 2.500v5c0 4.2-2.9 7-7 8.5-4.1-1.5-7-4.3-7-8.500v-5Z"/>"#
     "video" RED, r#"<rect x="3.500" y="6" width="17" height="12" rx="3"/><path d="M10.500 9.500v5l4-2.500Z"/>"#
+    "bookmark" RED, r#"<path d="M7 5.500A1.500 1.500 0 0 1 8.500 4h7A1.500 1.500 0 0 1 17 5.500V20l-5-3.800L7 20Z"/>"#
     "clipboard" AMBER, r#"<rect x="6" y="5.500" width="12" height="14.500" rx="2"/><path d="M9.500 5.500V4h5v1.500M9.500 11h5M9.500 14.500h3"/>"#
     "clip-text" SLATE, r#"<path d="M6 7h12M6 11h12M6 15h7"/>"#
     "clip-link" BLUE, r#"<path d="M10 14a3.500 3.500 0 0 0 5 0l3-3a3.500 3.500 0 0 0-5-5l-1 1M14 10a3.500 3.500 0 0 0-5 0l-3 3a3.500 3.500 0 0 0 5 5l1-1"/>"#
@@ -187,7 +188,7 @@ fn source(row: &Row) -> Option<(String, String)> {
     let same = |name: String| (name.clone(), name);
     match row.kind.as_str() {
         "app" | "store" => Some(same(format!(r"shell:AppsFolder\{}", row.id))),
-        "window" => Some(same(row.left.clone())),
+        "window" | "program" | "port" => Some(&row.left).filter(|file| !file.is_empty()).cloned().map(same),
         "folder" => std::env::var("SystemRoot").ok().map(|folder| ("folder".to_owned(), folder)),
         "file" => {
             let extension = extension(row);

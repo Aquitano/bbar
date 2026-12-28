@@ -42,10 +42,10 @@ priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     hits.sort_by { x, y => order(x, y) }
     hits.truncate(MOST_RESULTS)
     let out: Vec<Row> = []
-    // A file with a short name is not in this list.
+    // A file or a bookmark with a short name is not in this list.
     for n in b.usage.names {
-        if n.is_alias() && n.word == a.typed && (n.kind == "file" || n.kind == "folder") {
-            out.push(Row { section: "Results", kind: n.kind.clone(), icon: "", id: n.id.clone(), title: n.title.clone(), detail: "" })
+        if n.is_alias() && n.word == a.typed && (n.kind == "file" || n.kind == "folder" || n.kind == "bookmark") {
+            out.push(Row { section: "Results", kind: n.kind.clone(), icon: if n.kind == "bookmark" { "bookmark" } else { "" }, id: n.id.clone(), title: n.title.clone(), detail: "" })
         }
     }
     for h in hits { out.push(row_of("Results", b.item(h.at))) }

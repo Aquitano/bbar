@@ -11,6 +11,8 @@ shows what else you can do with it. bbar learns what you open and puts that firs
 - **Files** through [blood-tree](https://github.com/Aquitano/blood-tree), with its
   search syntax, such as `kind:image larger:5m`
 - **Open windows**, to switch to or close
+- **Bookmarks** of Brave and LibreWolf
+- **Running programs and ports**, to see and to stop: `port 3000` shows who has it
 - **Clipboard history** of the last 7 days: text, links, colours, images and files
 - **Snippets**: `"email` and a space write your address in any program
 - **Answers** to `12*7+3`, `72 f to c`, `50 usd in chf`, `days until 24 dec`,
@@ -29,7 +31,7 @@ It is off until you turn it on in the settings. `Esc` then stops typing:
 |---|---|
 | `j` `k` `gg` `G` `Ctrl+D` `Ctrl+U` | move |
 | `l` or `o`, `h` | open, go back |
-| `y` `p` `x` | copy, paste, remove or close |
+| `y` `p` `x` | copy, paste, and close, stop or remove, but never a snippet |
 | `Space` | show the actions |
 | `i`, `s` | type again, `s` with an empty field |
 
@@ -61,6 +63,8 @@ password managers mark as private.
 To expand snippets, bbar follows the keyboard while you have any. It remembers the
 last word only, and never writes it down.
 
+bbar reads the bookmarks from the browsers' own files and changes nothing there.
+
 The one thing it downloads is the European Central Bank's list of currency rates,
 and only when you ask about money.
 
@@ -76,9 +80,10 @@ its tests need no window.
 ### Add a plugin
 
 Every feature is a plugin: `apps`, `files`, `windows`, `clips`, `snippets`,
-`answers`, `web`, `system` and `settings`. A new one is a file in `core/` with those of the
-functions in `core/plugin.blood` that it needs, and its name in `plugins()` there.
-What it remembers is one field of `Bar`. With a `title` it gets a switch in the settings. `web.blood` is a short one to start from.
+`bookmarks`, `processes`, `answers`, `web`, `system` and `settings`. A new one is a
+file in `core/` with those of the functions in `core/plugin.blood` that it needs, and
+its name in `plugins()` there. What it remembers is one field of `Bar`. With a
+`title` it gets a switch in the settings. `web.blood` is a short one to start from.
 
 For every letter the list starts empty, and each plugin adds its rows in order. A
 plugin cannot see or change what another one did. It returns what should happen,

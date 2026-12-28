@@ -1,0 +1,164 @@
+/// The bookmarks of the browsers, read from their own files.
+namespace bbar
+
+/// Among everything else, more would push the files away.
+priv const MOST_BOOKMARKS: u64 = 3
+/// Nobody scrolls further than this, and every letter makes the list again.
+priv const MOST_IN_VIEW: u64 = 200
+/// No backup is larger, unless it is broken.
+priv const LARGEST_BACKUP: u64 = 67_108_864
+
+/// Under the user's folder. Chrome, Edge and Vivaldi keep them like Brave, and Firefox like LibreWolf.
+priv const BRAVE: str = "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Bookmarks"
+priv const LIBREWOLF: str = "AppData\\Roaming\\librewolf\\Profiles"
+
+/// A folder or a bookmark. Brave calls them `name` and `url`, and LibreWolf `title` and `uri`.
+@derive(std.Json)
+priv struct Mark {
+    @std.Json(default) name: str
+    @std.Json(default) title: str
+    @std.Json(default) url: str
+    @std.Json(default) uri: str
+    @std.Json(default) children: Vec<Mark>
+}
+
+@derive(std.Json)
+priv struct Roots { bookmark_bar: Mark, other: Mark, synced: Mark }
+
+@derive(std.Json)
+priv struct BraveFile { roots: Roots }
+
+pub struct Bookmarks {
+    pub list: Vec<Item>
+    /// The files that the list is from, and when they were written.
+    priv source: str
+}
+
+pub fn Bookmarks.none() -> Bookmarks { Bookmarks { list: [], source: "" } }
+
+/// Reads the files again if one of them changed.
+pub fn Bookmarks.read(mut m: Bookmarks, home: str) needs { std.sys.Fs } {
+    let brave = std.path.join(home, BRAVE)
+    let files: Vec<str> = [brave.clone()]
+    for file in backups(std.path.join(home, LIBREWOLF)) { files.push(file.clone()) }
+    let source = ""
+    for file in files {
+        let looked = try std.sys.Fs.stat(file)
+        if looked is .Ok(about) { source.push("$file ${about.modified.ns}\n") }
+    }
+    if source == m.source { return }
+    let marks: Vec<Mark> = []
+    for file in files {
+        let read = try std.sys.Fs.read(file)
+        let .Ok(bytes) = read else { continue }
+        if file == brave {
+            // Whatever cannot be read may be half written. The last list stays, and the next time tries again.
+            let .Ok(all) = try std.json.decode_bytes<BraveFile>(bytes) else { return }
+            marks.push(all.roots.bookmark_bar.clone())
+            marks.push(all.roots.other.clone())
+            marks.push(all.roots.synced.clone())
+        } else {
+            let .Ok(all) = try std.json.decode_bytes<Mark>(unpack(bytes)) else { return }
+            marks.push(move all)
+        }
+    }
+    m.source = move source
+    m.list.clear()
+    let seen: std.Map<str, bool> = std.Map.new()
+    for mark in marks { m.add(mark, mut seen) }
+}
+
+/// LibreWolf locks its database, but it writes a copy of the bookmarks every day. This is the last one of each profile.
+priv fn backups(profiles: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let .Ok(folders) = try std.sys.Fs.list(profiles) else { return out }
+    for folder in folders {
+        let inside = std.path.join(std.path.join(profiles, folder.name), "bookmarkbackups")
+        let .Ok(files) = try std.sys.Fs.list(inside) else { continue }
+        let last = ""
+        // The name starts with the date.
+        for file in files { if file.name.ends_with(".jsonlz4") && file.name > last { last = file.name.clone() } }
+        if !last.is_empty() { out.push(std.path.join(inside, last)) }
+    }
+    out
+}
+
+/// Mozilla puts eight bytes of its own and the length before a block of LZ4.
+priv fn unpack(packed: [u8]) -> Vec<u8> {
+    if packed.len() < 12 { return [] }
+    let length: u64 = 0
+    for i in 0..4 { length = length * 256 + packed[11 - i].to_u64() }
+    match try lz4.decompress_block(packed[12..packed.len()], std.num.min(length, LARGEST_BACKUP)) { .Ok(text) => text, .Err(_) => [] }
+}
+
+priv fn Bookmarks.add(mut m: Bookmarks, mark: Mark, mut seen: std.Map<str, bool>) {
+    for child in mark.children { m.add(child, mut seen) }
+    let address = if mark.url.is_empty() { mark.uri.clone() } else { mark.url.clone() }
+    // The others are scripts and searches inside the browser.
+    if !address.starts_with("https://") && !address.starts_with("http://") { return }
+    if address.contains("\t") || address.contains("\n") || seen.contains(address) { return }
+    let _ = seen.insert(address.clone(), true)
+    let site = site_of(address)
+    let title = if mark.name.is_empty() { mark.title.clone() } else { mark.name.clone() }
+    title = std.text.join(std.text.split_whitespace(title), " ")
+    if title.is_empty() { title = site.clone() }
+    let words = std.text.join(words_of("$site $title"), " ")
+    m.list.push(Item { kind: "bookmark", id: move address, name: move title, detail: site.clone(), words, icon: "bookmark" })
+}
+
+/// The same for a title, an address and what is typed, so that `rust-lang.org` finds `doc.rust-lang.org`.
+priv fn words_of(text: str) -> Vec<str> {
+    let plain = std.text.lower(text)
+    for sign in [".", "-", "_", "/", ":", "|", "(", ")", "[", "]", "\"", "'"] { plain = plain.replace(sign, " ") }
+    [word.clone() for word in std.text.split_whitespace(plain)]
+}
+
+priv fn site_of(address: str) -> str {
+    let rest = address.split("://")[1].clone()
+    let site = rest.split("/")[0].clone()
+    if site.starts_with("www.") { site[4..site.len()].clone() } else { site }
+}
+
+pub fn bookmarks() -> Plugin {
+    Plugin { name: "bookmarks", title: "Bookmarks", about: "of Brave and LibreWolf", icon: "bookmark", hint: "Search your bookmarks…", commands: bookmark_commands, rows: bookmark_rows, actions: bookmark_actions, act: act_on_bookmark, ..idle() }
+}
+
+priv fn bookmark_commands() -> Vec<Item> { [command("show:bookmarks", "Search Bookmarks", "Bookmarks", "bookmark", "browser favorites lesezeichen brave librewolf")] }
+
+/// Among everything else each typed word has to start one in the title or the address. In the view it can be fuzzy.
+priv fn bookmark_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.is_for("bookmarks") || a.view.is_empty() && (a.is_answered || letters(a.typed) < 2) { return [] }
+    let typed = words_of(a.typed)
+    if typed.is_empty() && a.view.is_empty() { return [] }
+    let hits: Vec<Hit> = []
+    for i in 0..b.bookmarks.list.len() {
+        let words = b.bookmarks.list[i].words.clone()
+        if a.view.is_empty() {
+            let is_whole = true
+            for word in typed { if !has_word(words, word) { is_whole = false } }
+            if !is_whole { continue }
+        }
+        let name = b.bookmarks.list[i].name.clone()
+        let score = habit(b.usage.weight(b.bookmarks.list[i].id, a.now))
+        if !typed.is_empty() {
+            let .Some(fit) = b.fit(typed, name, words) else { continue }
+            score += fit
+        }
+        hits.push(Hit { at: i, score, length: if typed.is_empty() { 0 } else { name.len() } })
+    }
+    hits.sort_by { x, y => order(x, y) }
+    hits.truncate(if a.view.is_empty() { MOST_BOOKMARKS } else { MOST_IN_VIEW })
+    let out: Vec<Row> = []
+    for h in hits { out.push(row_of("Bookmarks", b.bookmarks.list[h.at])) }
+    out
+}
+
+priv fn bookmark_actions(row: Row) -> Vec<Action> {
+    if row.kind != "bookmark" { return [] }
+    [
+        Action { id: "open", title: "Open in Browser", icon: "globe", keys: "enter" },
+        Action { id: "copy", title: "Copy Address", icon: "copy", keys: "ctrl+shift+c" },
+    ]
+}
+
+priv fn act_on_bookmark(mut _b: Bar, row: Row, action: str) -> str { if action == "copy" { copy(row.id) } else { run(action, row.id, row.title) } }

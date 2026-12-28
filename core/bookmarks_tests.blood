@@ -1,0 +1,82 @@
+namespace bbar
+
+priv const HOME: str = "C:\\Users\\me"
+priv const OF_BRAVE: str = "{\"checksum\":\"x\",\"roots\":{\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"Rust\\n Book\",\"url\":\"https://doc.rust-lang.org/book/\"},{\"type\":\"folder\",\"name\":\"Inner\",\"children\":[{\"type\":\"url\",\"name\":\"\",\"url\":\"https://www.example.com/a\"},{\"type\":\"url\",\"name\":\"Script\",\"url\":\"javascript:alert(1)\"}]}],\"name\":\"Bar\"},\"other\":{\"children\":[]},\"synced\":{\"children\":[]}},\"version\":1}"
+priv const OF_LIBREWOLF: str = "{\"title\":\"\",\"root\":\"placesRoot\",\"children\":[{\"title\":\"menu\",\"children\":[{\"title\":\"Rust again\",\"uri\":\"https://doc.rust-lang.org/book/\"},{\"title\":\"Müllkalender (Passau)\",\"uri\":\"https://zaw.example/kalender\"},{\"title\":\"Recent\",\"uri\":\"place:sort=8\"}]}]}"
+
+priv fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..text.len() { out.push(text.byte(i)) }
+    out
+}
+
+/// The text as LibreWolf writes it. A block of LZ4 may also have nothing but letters.
+priv fn packed(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..8 { out.push("mozLz40\0".byte(i)) }
+    let left = text.len()
+    for _ in 0..4 { out.push((left % 256).to_u8()); left = left / 256 }
+    out.push(0xF0)
+    left = text.len() - 15
+    while left >= 255 { out.push(255); left -= 255 }
+    out.push(left.to_u8())
+    for i in 0..text.len() { out.push(text.byte(i)) }
+    out
+}
+
+test "the bookmarks of both browsers are there once, and a half written file loses none" {
+    provide { std.sys.MemFs } {
+        let brave = std.path.join(HOME, "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default")
+        let backups = std.path.join(HOME, "AppData\\Roaming\\librewolf\\Profiles\\x.default\\bookmarkbackups")
+        std.sys.Fs.make_dir_all(brave)?
+        std.sys.Fs.make_dir_all(backups)?
+        std.sys.Fs.write(std.path.join(brave, "Bookmarks"), bytes_of(OF_BRAVE))?
+        std.sys.Fs.write(std.path.join(backups, "bookmarks-2026-12-26_1_a==.jsonlz4"), packed("{\"title\":\"old one that is long enough\",\"uri\":\"https://old.example\"}"))?
+        std.sys.Fs.write(std.path.join(backups, "bookmarks-2026-12-27_1_a==.jsonlz4"), packed(OF_LIBREWOLF))?
+        let m = Bookmarks.none()
+        m.read(HOME)
+        let names = [i.name.clone() for i in m.list]
+        assert names == ["Rust Book", "example.com", "Müllkalender (Passau)"]
+        std.sys.Fs.write(std.path.join(brave, "Bookmarks"), bytes_of("{\"roots\":{\"bookm"))?
+        m.read(HOME)
+        assert m.list.len() == 3
+        std.sys.Fs.remove(std.path.join(brave, "Bookmarks"))?
+        m.read(HOME)
+        assert m.list.len() == 2
+    }
+}
+
+priv fn with_bookmarks() -> Session {
+    let s = session()
+    for (name, site) in [("Rust Book", "doc.rust-lang.org"), ("Passau Müllkalender", "zaw.example"), ("Trust Center", "a.example"), ("Notes on Trees", "b.example")] {
+        s.bar.bookmarks.list.push(Item { kind: "bookmark", id: "https://$site/", name: name.clone(), detail: site.clone(), words: std.text.join(words_of("$site $name"), " "), icon: "bookmark" })
+    }
+    s
+}
+
+priv fn found(s: Session) -> Vec<str> { [r.title.clone() for r in s.rows if r.kind == "bookmark"] }
+
+test "among everything a bookmark needs whole beginnings, and in its view it can be fuzzy" {
+    let s = with_bookmarks()
+    let _ = play(mut s, [("typed", "rust")])
+    assert found(s) == ["Rust Book"]
+    let _ = play(mut s, [("typed", "rust-lang.org boo")])
+    assert found(s) == ["Rust Book"]
+    let _ = play(mut s, [("typed", "rbk")])
+    assert found(s).is_empty()
+    let _ = play(mut s, [("typed", "search bookmarks"), ("key", "enter")])
+    assert s.view_name == "bookmarks" && found(s).len() == 4
+    let _ = play(mut s, [("typed", "müllk")])
+    assert found(s) == ["Passau Müllkalender"]
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nrun\topen\thttps://zaw.example/\tPassau Müllkalender\n"
+}
+
+test "a bookmark can have a short name" {
+    let s = with_bookmarks()
+    let _ = play(mut s, [("typed", "müllk")])
+    let row = s.rows[0].clone()
+    assert row.kind == "bookmark"
+    s.bar.usage.name("mk", false, row)
+    let _ = play(mut s, [("typed", "mk")])
+    assert s.rows[0].id == "https://zaw.example/"
+}

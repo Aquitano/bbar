@@ -111,6 +111,7 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
         "folder" => "Folder",
         "snippet" => "Snippet",
         "window" => "Window",
+        "bookmark" => "Bookmark",
         _ => "",
     };
     // Beside a preview there is only room for the name.

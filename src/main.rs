@@ -10,6 +10,7 @@ mod files;
 mod icons;
 mod others;
 mod preview;
+mod processes;
 mod state;
 mod theme;
 mod typist;

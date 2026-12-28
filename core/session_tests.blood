@@ -140,7 +140,7 @@ test "a hotkey opens its row from anywhere" {
     assert s.is_recording() && play(mut s, [("key", "o")]) == "used\n"
     assert play(mut s, [("key", "ctrl+alt+o")]) == "used\nlisten\tctrl+alt+o\n"
     assert play(mut s, [("fired", "ctrl+alt+o")]) == "hide\nrun\topen\tshell:AppsFolder\\note\tOneNote\n"
-    assert play(mut s, [("start", "")]) == "listen\tctrl+alt+o\nlearn\t\n"
+    assert play(mut s, [("start", "")]) == "listen\tctrl+alt+o\nlearn\t\nfollow\ton\n"
     assert play(mut s, [("fired", "ctrl+alt+x")]).is_empty()
 }
 
