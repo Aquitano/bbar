@@ -4,28 +4,34 @@
 
 <p align="center">Open apps, files and commands from the keyboard.</p>
 
-Press `Alt+Shift+Space` and type. `Enter` opens the first result, and `Ctrl+K`
-shows what else you can do with it. bbar learns what you open and puts that first.
+<p align="center"><a href="https://github.com/Aquitano/bbar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aquitano/bbar/ci.yml?style=flat-square&label=CI" alt="CI"></a> <a href="https://github.com/Aquitano/bbar/releases/latest"><img src="https://img.shields.io/github/v/release/Aquitano/bbar?style=flat-square" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/Aquitano/bbar?style=flat-square" alt="Apache-2.0 license"></a></p>
 
-- **Apps** from the Start menu
-- **Files** through [blood-tree](https://github.com/Aquitano/blood-tree), with its
-  search syntax, such as `kind:image larger:5m`
-- **Open windows**, to switch to or close
-- **Bookmarks** of Brave and LibreWolf
-- **Running programs and ports**, to see and to stop: `port 3000` shows who has it
-- **Clipboard history** of the last 7 days: text, links, colours, images and files
-- **Snippets**: `"email` and a space write your address in any program
-- **Answers** to `12*7+3`, `72 f to c`, `50 usd in chf`, `days until 24 dec`,
-  `15:00 berlin in tokyo` and `#ff8800`
-- **Commands** such as Lock Screen, Empty Recycle Bin and Change Hotkey
-- **Settings** with `Ctrl+,`: how names match, which plugins are on, and all hotkeys
-  and short names in one place
+Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to open the first result. Press `Ctrl+K` to see the other actions.
 
-`Ctrl+K` also gives any app, file or command a short name or a hotkey of its own.
+<p align="center"><img src="assets/readme-screenshot.png" alt="bbar showing search results" width="100%"></p>
 
-### Vim mode
+## What it finds and does
 
-It is off until you turn it on in the settings. `Esc` then stops typing:
+- Apps from the Start menu, open windows, and bookmarks of Brave and LibreWolf
+- Files on all your drives, with searches such as `kind:image larger:5m`
+- Running programs and ports: `port 3000` shows who has it and can stop it
+- Clipboard history of the last 7 days
+- Snippets: `"email` and a space write your address in any program
+- Answers to `12*7+3`, `50 usd in chf`, `days until 24 dec` and `15:00 berlin in tokyo`
+- Commands such as Lock Screen, and a hotkey or short name for anything in the list
+
+## Download
+
+Download the zip for 64-bit Windows 10 or 11 from the [latest release](https://github.com/Aquitano/bbar/releases/latest). Unpack it, keep the files together, and start `bbar.exe`. It waits in the tray.
+
+File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is in the zip. Start it by picking `Turn On File Search`. The programs are not signed, so Windows may warn the first time you start them. Windows is the only system supported so far.
+
+## Vim mode
+
+Vim mode is off until you turn it on in Settings. Press `Esc` to stop typing.
+
+<details>
+<summary>Keys</summary>
 
 | Keys | |
 |---|---|
@@ -35,57 +41,32 @@ It is off until you turn it on in the settings. `Esc` then stops typing:
 | `Space` | show the actions |
 | `i`, `s` | type again, `s` with an empty field |
 
-Windows is the only system so far.
+</details>
 
-## Build it
+## Privacy
 
-You need [mise](https://mise.jdx.dev), Rust, the MSVC toolchain and LLVM, and a
-checkout of blood-tree beside this folder.
+bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for your Windows account, lasts 7 days, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.
+
+## Build it yourself
+
+You need [mise](https://mise.jdx.dev), Rust, the MSVC toolchain and LLVM. Clone blood-tree beside bbar.
 
 ```sh
+git clone https://github.com/Aquitano/bbar.git
+git clone https://github.com/Aquitano/blood-tree.git
+cd bbar
 mise trust
 mise install
-mise run dist   # bbar and blood-tree in dist/
+mise run dist
 mise run test
-mise run lint
 ```
 
-Keep the four files in `dist/` together. bbar starts the `blood-tree.exe` beside it
-when you pick `Turn On File Search`.
-
-## What it keeps
-
-Everything is in `%LOCALAPPDATA%\bbar`: what you opened, short names and hotkeys in
-`bbar.txt`, the settings in `settings.txt`, snippets in `snippets.txt`, and the
-clipboard history in `clips/`, encrypted for your Windows account. bbar skips what
-password managers mark as private.
-
-To expand snippets, bbar follows the keyboard while you have any. It remembers the
-last word only, and never writes it down.
-
-bbar reads the bookmarks from the browsers' own files and changes nothing there.
-
-The one thing it downloads is the European Central Bank's list of currency rates,
-and only when you ask about money.
+The result is in `dist/`. Keep the files there together.
 
 ## How it works
 
-- `core/` is the launcher in [Blood](https://blood-lang.org): search, ranking,
-  answers, commands, actions and what each key does.
-- `src/` draws the window with Rune and calls Windows.
+`core/` is the launcher in [Blood](https://blood-lang.org). `src/` draws the window with Rune and calls Windows. Every feature is a plugin, and [core/README.md](core/README.md) explains how to add one.
 
-The core turns each event into a list of things to do and a new list to show, so
-its tests need no window.
+## License
 
-### Add a plugin
-
-Every feature is a plugin: `apps`, `files`, `windows`, `clips`, `snippets`,
-`bookmarks`, `processes`, `answers`, `web`, `system` and `settings`. A new one is a
-file in `core/` with those of the functions in `core/plugin.blood` that it needs, and
-its name in `plugins()` there. What it remembers is one field of `Bar`. With a
-`title` it gets a switch in the settings. `web.blood` is a short one to start from.
-
-For every letter the list starts empty, and each plugin adds its rows in order. A
-plugin cannot see or change what another one did. It returns what should happen,
-such as `run` or `copy`, and bbar does it. With `get` it asks a website, and the
-answer comes later as an event that the plugin named.
+Licensed under [Apache-2.0](LICENSE).
