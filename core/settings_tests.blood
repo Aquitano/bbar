@@ -196,3 +196,14 @@ test "a hidden app keeps its hotkey and short name, and the settings show it aga
     let _ = play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "notepad")])
     assert s.bar.usage.hidden.is_empty() && s.rows[0].id == "pad"
 }
+
+test "file search that was hidden can be shown again" {
+    let s = session()
+    let _ = play(mut s, [("typed", "report"), ("files", "?")])
+    go_to(mut s, "bbar:files")
+    let _ = play(mut s, [("key", "ctrl+k"), ("typed-action", "hide"), ("key", "enter")])
+    for r in s.rows { assert r.id != "bbar:files" }
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "hidden")])
+    assert s.rows.len() == 1 && !play(mut s, [("key", "enter")]).contains("blood-tree")
+    assert s.bar.usage.hidden.is_empty()
+}

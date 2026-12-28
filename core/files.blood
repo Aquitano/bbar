@@ -53,7 +53,7 @@ priv fn file_rows(mut b: Bar, a: Ask) -> Vec<Row> {
 }
 
 priv fn file_actions(row: Row) -> Vec<Action> {
-    if row.id == START { return run_command() }
+    if row.kind == "command" && row.id == START { return run_command() }
     let kind = row.kind.clone()
     if kind != "file" && kind != "folder" { return [] }
     let list = [
