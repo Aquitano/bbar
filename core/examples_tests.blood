@@ -1,0 +1,59 @@
+namespace bbar
+
+/// Monday, 28 December 2026, 14:00 UTC, which is 15:00 in Vienna.
+priv const MONDAY: u64 = 1_798_466_400
+
+/// What the first answer shows for a question, asked in Vienna with a decimal point.
+priv fn said(text: str) -> str {
+    if color_answer(text) is .Some(c) { return c.shown.clone() }
+    if date_answer(text, MONDAY, 3600) is .Some(d) { return d.shown.clone() }
+    let rates = Rates.none()
+    let _ = rates.read("<Cube time='2026-12-23'><Cube currency='USD' rate='1.25'/><Cube currency='CHF' rate='0.9'/><Cube currency='GBP' rate='0.8'/><Cube currency='JPY' rate='160'/></Cube>")
+    match calculate(text, false, rates, "EUR") { .Some(a) => a.shown.clone(), .None => "no" }
+}
+
+test "what people type is answered as they mean it" {
+    let cases = [
+        ("(2+3)*(4-1)^2", "45"), ("1234567*7654321", "9,449,772,114,007"), ("200 + 19%", "238"), ("80 + 15% of 200", "110"),
+        ("floor((0.1+0.7)*10)", "8"), ("12% of 3.5 km", "0.42 km"), ("4096 in hex", "0x1000"),
+        ("3 Meilen in km", "4.828 km"), ("5 Zoll in cm", "12.7 cm"), ("500 gramm in kg", "0.5 kg"), ("1 ha in qm", "10,000 m²"),
+        ("5 ft + 11 in in cm", "180.34 cm"), ("5kg+200g in lb", "11.464 lb"), ("1 TB in GiB", "931.3226 GiB"), ("100°f to °c", "37.7778 °C"),
+        ("50 usd in chf", "36 CHF"), ("€50 in $", "62.5 USD"), ("20 pfund", "25 EUR"), ("50 usd + 10 chf", "51.11 EUR"), ("1000 usd to jpy", "128,000 JPY"),
+        ("days until 24 dec", "361 days"), ("tage seit 1.1.2026", "361 days"), ("1 jan to 31 dec", "364 days"), ("1.3.2028 - 28.2.2028", "2 days"),
+        ("31 jan 2027 + 1 month", "Sunday, 28 February 2027"), ("29 feb 2028 + 1 year", "Wednesday, 28 February 2029"), ("29.2.", "Tuesday, 29 February 2028"),
+        ("freitag in 2 wochen", "Friday, 15 January 2027"), ("vor einer woche", "Monday, 21 December 2026"), ("2 days before christmas", "Wednesday, 22 December 2027"),
+        ("kalenderwoche", "Week 53"), ("time in tokyo", "23:00"), ("3:30pm london in sydney", "02:30"), ("1am tokyo in vienna", "17:00"), ("3 pm est to cet", "21:00"),
+        ("days until 29 feb 2028", "428 days"), ("weeks until 29 feb 2028", "61 weeks, 1 day"), ("24 h in days", "1 day"), ("this monday", "Monday, 28 December 2026"), ("übermorgen", "Wednesday, 30 December 2026"),
+        ("nächsten freitag", "Friday, 1 January 2027"), ("days since 3.5.98", "10466 days"), ("12:00 cest in utc", "10:00"), ("12:00 edt in utc", "16:00"),
+        ("100 Mb in MB", "12.5 MB"), ("8 Gb in GB", "1 GB"), ("8 gb in mb", "8,000 MB"), ("1 stunde in minuten", "60 min"), ("2 wochen in tagen", "14 days"), ("3 fuß in cm", "91.44 cm"), ("10\" in cm", "25.4 cm"), ("8 fl oz in ml", "236.5882 ml"),
+        ("20 pounds in euro", "25 EUR"), ("100 euros in pounds", "80 GBP"), ("20 pounds in kg", "9.0718 kg"),
+        ("floor(0.57*100)", "57"), ("ceil(0.07*100)", "7"), ("round(1.005*100)/100", "1.01"), ("sin(pi)", "0"), ("1/3000000", "3.333333333e-7"), ("2+2=", "4"), ("=2+2", "4"), ("12 x 4", "48"), ("09 + 1", "10"), ("100 Kb in KB", "12.5 KB"), ("sin(10*pi)", "0"),
+        ("#336699", "rgb(51, 102, 153)"), ("rgb( 0 0 0 )", "#000000"),
+    ]
+    for c in cases { assert "${c.0} = ${said(c.0)}" == "${c.0} = ${c.1}" }
+}
+
+test "names, versions and half a question stay a search" {
+    for text in [
+        "24/7", "0664-123-456", "1-800-555-0199", "1.2.3", "3.11.4", "2026-02-29", "php 8", "cad 2024", "try windows 11", "4x", "1920x1080", "16x9", "7-zip", "may", "3d paint", "windows 11", "covid-19", "c-3po", "rtx 4090", "192.168.0.1", "2.0.1", "+43 664 1234567", "may 2027",
+        "1 password", "2 m", "5 kg of flour", "cos i can", "report-2026.pdf", "#2026", "25:00 in tokyo", "29 february 2100",
+    ] { assert said(text) == "no" }
+}
+
+test "a time tomorrow morning counts with the clocks of tomorrow morning" {
+    // Half an hour after midnight in Vienna, before summer time starts and before it ends.
+    assert date_answer("9:00 vienna in tokyo", 1_806_190_200, 3600) is .Some(a) && a.plain == "16:00"
+    assert date_answer("9:00 vienna in tokyo", 1_824_935_400, 7200) is .Some(b) && b.plain == "17:00"
+}
+
+test "neighbours of what was fixed stay right" {
+    let cases = [
+        ("$20 in pounds", "12.8 GBP"), ("100 usd in pound", "64 GBP"), ("5 pounds in kg", "2.268 kg"), ("10 pounds in stone", "0.714286 st"), ("chf 5", "5.56 EUR"),
+        ("0.05*2", "0.1"), (".05*2", "0.1"), ("1,000,000+1", "1,000,001"), ("12 X 4", "48"), ("3 x 4 cm", "12 cm"), ("5 x 5 x 5", "125"), ("2\" + 3\"", "5 in"), ("12\" in cm", "30.48 cm"),
+        ("this friday", "Friday, 1 January 2027"), ("nächsten montag", "Monday, 4 January 2027"), ("letzten montag", "Monday, 21 December 2026"), ("diesen montag", "Monday, 28 December 2026"),
+        ("vorgestern", "Saturday, 26 December 2026"), ("ÜBERMORGEN", "Wednesday, 30 December 2026"), ("tage bis übermorgen", "2 days"),
+        ("1.1.69", "Tuesday, 1 January 2069"), ("1.1.70", "Thursday, 1 January 1970"), ("3.5.98 - 3.5.97", "365 days"), ("12:00 pst in utc", "20:00"), ("12:00 et in utc", "17:00"),
+        ("007+1", "8"), ("php8", "no"), ("x 5", "no"), ("iphone x 5", "no"), ("2x4 lumber", "no"), ("10x", "no"), ("try 100 usd", "no"), ("7\" pizza", "no"),
+    ]
+    for c in cases { assert "${c.0} = ${said(c.0)}" == "${c.0} = ${c.1}" }
+}

@@ -1,0 +1,64 @@
+namespace bbar
+
+/// Friday, 15 January 2027, 08:00 UTC, which is 09:00 in Berlin.
+priv const FRIDAY: u64 = 1_800_000_000
+
+priv fn told(text: str) -> str {
+    match date_answer(text, FRIDAY, 3600) { .Some(a) => a.plain.clone(), .None => "no" }
+}
+
+test "days are found the way people say them" {
+    let cases = [
+        ("today", "2027-01-15"), ("tomorrow", "2027-01-16"), ("in 3 weeks", "2027-02-05"), ("in a month", "2027-02-15"), ("10 days ago", "2027-01-05"), ("vor 2 Tagen", "2027-01-13"),
+        ("today + 45 days", "2027-03-01"), ("24 dec", "2027-12-24"), ("Dec 24, 2026", "2026-12-24"), ("24.12.2026", "2026-12-24"), ("24.12.", "2027-12-24"), ("29 feb", "2028-02-29"),
+        ("next friday", "2027-01-22"), ("last monday", "2027-01-11"), ("monday in 2 weeks", "2027-02-01"), ("3 days after 28 feb 2027", "2027-03-03"), ("2 weeks from now", "2027-01-29"),
+        ("days until 24 jan", "9"), ("weeks until 29 jan", "2"), ("days since 1 jan", "14"), ("1.1.2027 - 1.1.2026", "365"), ("2026-01-01 to 2026-03-01", "59"),
+        ("31 jan + 1 month", "2027-02-28"), ("week number", "2"), ("unix 0", "1970-01-01 00:00 UTC"),
+    ]
+    for c in cases { assert told(c.0) == c.1 }
+}
+
+test "clocks follow summer time" {
+    let cases = [
+        ("time in tokyo", "17:00"), ("New York time", "03:00"), ("time in india", "13:30"), ("time in sydney", "19:00"), ("3pm in tokyo", "23:00"), ("15:00 berlin in new york", "09:00"),
+        ("11 pm utc", "00:00"), ("9:30 am new york to berlin", "15:30"), ("now", "09:00"),
+    ]
+    for c in cases { assert told(c.0) == c.1 }
+    // 1 July 2027, 12:00 UTC, and 20 March, when only America has changed.
+    let .Some(summer) = date_answer("time in berlin", 1814443200, 7200) else { assert false; return }
+    let .Some(between) = date_answer("time in new york", 1805544000, 3600) else { assert false; return }
+    assert summer.plain == "14:00" && between.plain == "08:00"
+}
+
+test "names and sums are no dates" {
+    for text in ["", "friday", "march", "may", "note", "24", "in", "10 km", "7-zip", "31 feb", "in 3", "time", "to do", "time tracker", "3pm", "days", "last", "a - b", "unix x", "99999999 days ago", "in 999999 years", "32.1."] {
+        assert told(text) == "no" || text == "time"
+    }
+}
+
+test "no text makes the dates trap" {
+    let parts = ["1", "24", "999999", ".", "12.", "in", "to", "-", "+", "days", "weeks", "until", "since", "dec", "monday", "next", "tokyo", "time", "3pm", "25:99", "ago", "from", "now", "2026-02-30", "ä", "utc", "unix", ":", "am", "years", "months", "0"]
+    let state: u64 = 7
+    let count: u64 = 0
+    for _ in 0..6000 {
+        let text = ""
+        for _ in 0..5 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            text.push(parts[(state >> 33) % parts.len()])
+            if state >> 62 != 0 { text.push(" ") }
+        }
+        if date_answer(text, FRIDAY, 3600) is .Some(a) && !a.plain.is_empty() { count += 1 }
+        let _ = color_answer("#$text")
+        let _ = mentions_money(text)
+        let _ = keyword_of(text)
+    }
+    assert count > 0
+}
+
+test "colours change into the other form" {
+    let .Some(a) = color_answer("#f80") else { assert false; return }
+    assert a.plain == "rgb(255, 136, 0)" && a.right == "hsl(32, 100%, 50%)" && a.swatch == "#FF8800"
+    let .Some(b) = color_answer("RGB(255, 136, 0)") else { assert false; return }
+    assert b.plain == "#FF8800"
+    for text in ["#ff", "#ggg", "#ääa", "rgb(1,2)", "rgb(1,2,300)", "ff8800"] { assert color_answer(text).is_none() }
+}

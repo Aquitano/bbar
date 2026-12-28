@@ -1,0 +1,389 @@
+/// What bbar promises, checked with inputs that nobody chose. A seed always makes the same ones.
+///
+/// `blood test claims_tests.blood --seeds 0:500` looks further than the 8 seeds of a normal run.
+namespace bbar
+
+priv const A_WEEK: u64 = 7 * 86400
+
+priv fn one_of(mut t: std.Tape, list: [str]) -> str { list[t.pick(list.len())].clone() }
+
+/// Parts that often break something: letters of several bytes, signs of the files, and what ends a line.
+priv fn odd_text(mut t: std.Tape, most: u64) -> str {
+    let out = ""
+    for _ in 0..t.pick(most + 1) {
+        out.push(one_of(mut t, ["a", "b", "1", " ", "ä", "e\u{301}", "😀", "\u{a0}", "\0", "\\", "\\n", "\"", "\t", "\n", "\r", "%", "rgb(1\t2\t3)", "https://a.b", "note"]))
+    }
+    out
+}
+
+// 1. Any order of events
+
+priv fn event_of(mut t: std.Tape) -> (str, str) {
+    match t.pick(20) {
+        0 | 1 | 2 | 3 | 4 | 5 => ("key", one_of(mut t, ["down", "up", "pagedown", "pageup", "enter", "enter", "escape", "backspace", "ctrl+k", "ctrl+k", "ctrl+enter", "ctrl+shift+x", "ctrl+s", "ctrl+w", "ctrl+alt+1", ""]))
+        6 | 7 | 8 | 9 => ("typed", one_of(mut t, ["", "note", "c", "clipboard history", "clear clipboard", "switch windows", "create snippet", "change hotkey", "2*21", "$$5", "unix -5", "C:\\a.txt", "kind:image", odd_text(mut t, 6).replace("\n", "")]))
+        10 | 11 => ("clip", "text\tEditor\n${odd_text(mut t, 4)}")
+        12 => ("clip", "image\tPaint\n${one_of(mut t, ["aa11", "bb22"])} 8 × 6")
+        13 => ("files", one_of(mut t, ["", "?", "C:\\a.txt\nD:\\note\\\nZ:\\", "C:\\ü\\note.txt"]))
+        14 => ("typed-action", one_of(mut t, ["", "hotkey", "short", "copy", "zzz"]))
+        15 => ("fired", one_of(mut t, ["ctrl+alt+1", "ctrl+alt+2", "none"]))
+        16 => (one_of(mut t, ["press", "press-action"]), one_of(mut t, ["0", "1", "99", "18446744073709551615", "-1", "x"]))
+        17 => (one_of(mut t, ["panel", "hidden", "start", "nonsense"]), "")
+        18 => ("rates", one_of(mut t, ["", "<html>", "time='2026-12-23' currency='USD' rate='1.2'", "time='1\t2\n3' currency='USD' rate='2'", "currency='USD' rate='1e999'", "currency='ää' rate='1"]))
+        _ => (one_of(mut t, ["apps", "windows"]), one_of(mut t, ["", "bad", "note\tOneNote\t\npad\tNotepad\tC:\\n.exe", "1\tNote\tEditor\tC:\\e.exe\n2\tCode\tEditor\tC:\\e.exe"]))
+    }
+}
+
+/// What is wrong with the model, or nothing.
+priv fn wrong_with(s: Session, is_narrowed: bool) -> str {
+    let lines = s.model().split("\n")
+    let head = lines[0].split("\t")
+    if head.len() != 8 { return "the first line has other fields" }
+    let rows: u64 = 0
+    let actions: Vec<str> = []
+    for i in 1..lines.len() - 1 {
+        let parts = lines[i].split("\t")
+        let count: u64 = match parts[0] { "row" => 10, "action" => 4, "preview" | "fact" => 3, _ => 0 }
+        if parts.len() != count { return "a line has other fields: ${lines[i]}" }
+        if parts[0] == "row" { rows += 1 }
+        if parts[0] == "action" { actions.push(parts[1].clone()) }
+        if parts[0] == "row" && parts[2] == "clip" && s.view_name != "clips" { return "the history is outside its view" }
+    }
+    if s.at >= std.num.max(rows, 1) { return "row ${s.at} of $rows is chosen" }
+    if (std.num.parse_u64(head[2]) ?? 0) >= std.num.max(actions.len(), 1) { return "action ${head[2]} of ${actions.len()} is chosen" }
+    // Enter does the first action, with the panel and without it.
+    if head[1] == "1" && !is_narrowed && (actions.is_empty() || actions[0] != head[6]) { return "the panel belongs to another row" }
+    ""
+}
+
+priv fn images(s: Session) -> Vec<str> { [c.file() for c in s.bar.clips.list if c.kind == "image"] }
+
+/// Sends all events to a new session, and returns the first thing that is wrong, or nothing.
+priv fn wrong_after(events: Vec<(str, str)>) -> str {
+    let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place {}), NOW)
+    let now = NOW
+    let is_narrowed = false
+    for e in events {
+        if e.0 == "days" { now += A_WEEK / 2; continue }
+        let before = images(s)
+        let effects = provide { std.sys.MemFs } { s.on(e.0, e.1, now) }
+        is_narrowed = if e.0 == "typed-action" { !e.1.is_empty() } else { is_narrowed && s.model().split("\t")[1] == "1" }
+        let wrong = wrong_with(s, is_narrowed)
+        if !wrong.is_empty() { return wrong }
+        let after = images(s)
+        for file in ["aa11", "bb22"] {
+            if effects.contains("drop\t$file\n") != (before.contains(file) && !after.contains(file)) { return "the file $file is dropped too early or never" }
+        }
+    }
+    ""
+}
+
+test "any order of events leaves a whole list, and drops an image when nothing needs it" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..40 {
+        let events: Vec<(str, str)> = [if t.pick(15) == 0 { ("days", "") } else { event_of(mut t) } for _ in 0..25]
+        if wrong_after(events).is_empty() { continue }
+        // Only the events that it takes, because nobody reads 25.
+        let at: u64 = 0
+        while at < events.len() {
+            let fewer = events.clone()
+            let _ = try fewer.remove(at)
+            if wrong_after(fewer).is_empty() { at += 1 } else { events = move fewer }
+        }
+        assert "${wrong_after(events)}: ${std.text.join([escape("${e.0} ${e.1}") for e in events], ", ")}" == ""
+    }
+}
+
+test "letter by letter ends where all at once does" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..12 {
+        let text = "${one_of(mut t, ["note", "2*21", "20 usd in eur", "24 dec", "\"mail", "C:\\a.txt", ""])}${odd_text(mut t, 3)}"
+        let (slow, fast) = (session(), session())
+        let end: u64 = 0
+        while end < text.len() {
+            end += 1
+            while !text.is_char_boundary(end) { end += 1 }
+            let _ = play(mut slow, [("typed", text[0..end].clone())])
+            if t.pick(3) == 0 { let _ = play(mut slow, [("files", "C:\\note.txt"), ("key", "down")]) }
+        }
+        for files in ["C:\\a.txt\nD:\\note\\", ""] {
+            let _ = play(mut slow, [("typed", text.clone()), ("files", files.clone())])
+            let _ = play(mut fast, [("typed", text.clone()), ("files", files.clone())])
+            assert slow.model() == fast.model()
+        }
+    }
+}
+
+// 2. Answers
+
+/// A sum of whole numbers and what it is, worked out while it is written.
+priv fn sum_of(mut t: std.Tape, depth: u64) -> (str, i64) {
+    let (text, value) = product_of(mut t, depth)
+    for _ in 0..t.pick(3) {
+        let (more, by) = product_of(mut t, depth)
+        if t.pick(2) == 0 { text.push(" + $more"); value += by } else { text.push("-$more"); value -= by }
+    }
+    (text, value)
+}
+
+priv fn product_of(mut t: std.Tape, depth: u64) -> (str, i64) {
+    let (text, value) = part_of(mut t, depth)
+    if t.pick(2) == 0 {
+        let (more, by) = part_of(mut t, depth)
+        text.push("${one_of(mut t, ["*", " × ", " * "])}$more")
+        value *= by
+    }
+    (text, value)
+}
+
+priv fn part_of(mut t: std.Tape, depth: u64) -> (str, i64) {
+    if depth > 0 && t.pick(2) == 0 {
+        let (inner, value) = sum_of(mut t, depth - 1)
+        return if t.pick(3) == 0 { ("-($inner)", -value) } else { ("($inner)", value) }
+    }
+    let n = t.pick(13).to_i64()
+    match t.pick(6) { 0 => ("$n^2", n * n), 1 => ("-$n^2", -(n * n)), _ => ("$n", n) }
+}
+
+test "any sum follows precedence and brackets" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let wrong = ""
+    for _ in 0..300 {
+        let (text, value) = sum_of(mut t, 2)
+        let has_comma = t.pick(2) == 0
+        // An eighth has three places behind the point, or the comma.
+        let .Some(a) = calculate("($text)/8", has_comma, Rates.none(), "EUR") else { assert text.len() > 190; continue }
+        let plain = if has_comma { a.plain.replace(",", ".") } else { a.plain.clone() }
+        let off = (std.num.parse_f64(plain) ?? 1e300) * 8.0 - value.to_f64()
+        if std.f64.abs(off) > 1e-9 * std.f64.abs(value.to_f64()) { wrong = "($text)/8 with $value inside is not ${a.plain}" }
+    }
+    assert wrong == ""
+}
+
+test "every unit and currency comes back" {
+    let r = Rates.none()
+    assert r.read("time='2026-12-23' currency='USD' rate='1.1781' currency='GBP' rate='0.8731' currency='JPY' rate='183.52'")
+    let kinds = [
+        "mm cm m km in ft yd mi nmi", "mg g kg t oz lb st", "c f k", "bit b kb mb gb tb kib mib gib tib", "ms s min h d weeks years",
+        "kmh mph m/s kn", "m2 km2 ha acres sqft", "ml l gal cups floz", "eur usd gbp jpy",
+    ]
+    for kind in kinds {
+        for from in kind.split(" ") {
+            for to in kind.split(" ") {
+                let .Some(there) = calculate("7000 $from to $to", false, r, "EUR") else { assert "$from to $to" == ""; return }
+                if there.plain.contains("e") { continue }
+                let .Some(back) = calculate("${there.plain} $to in $from", false, r, "EUR") else { assert "$to to $from" == ""; return }
+                let off = std.f64.abs((std.num.parse_f64(back.plain) ?? 0.0) - 7000.0)
+                // Four places are shown, two of money, and six digits of what is below 1.
+                let step = if kind.starts_with("eur") { 0.0051 } else { 0.000051 }
+                if off > step + 7000.0 * std.f64.max(step / (std.num.parse_f64(there.plain) ?? 1.0), if step < 0.001 { 0.00001 } else { 0.0 }) { assert "7000 $from = ${there.plain} $to" == "${back.plain} $from" }
+            }
+        }
+    }
+}
+
+test "units are as large as their definitions say" {
+    let cases = [
+        ("10 mm to cm", "1"), ("100 cm to m", "1"), ("1000 m to km", "1"), ("12 in to ft", "1"), ("3 ft to yd", "1"), ("1760 yd to mi", "1"), ("254 cm to in", "100"), ("1852 m to nmi", "1"),
+        ("1000 mg to g", "1"), ("1000 g to kg", "1"), ("1000 kg to t", "1"), ("16 oz to lb", "1"), ("14 lb to st", "1"), ("100000000 lb to kg", "45359237"),
+        ("100 c to f", "212"), ("-40 f to c", "-40"), ("0 c to k", "273.15"), ("8 bit to b", "1"), ("1000 b to kb", "1"), ("1000 kb to mb", "1"), ("1000 mb to gb", "1"), ("1000 gb to tb", "1"),
+        ("1024 b to kib", "1"), ("1024 kib to mib", "1"), ("1024 mib to gib", "1"), ("1024 gib to tib", "1"), ("1000 ms to s", "1"), ("60 s to min", "1"), ("60 min to h", "1"), ("24 h to d", "1"),
+        ("7 d to weeks", "1"), ("4 years to d", "1461"), ("36 kmh to m/s", "10"), ("1000 mph to kmh", "1609.344"), ("1000 kn to kmh", "1852"), ("1000000 m2 to km2", "1"), ("10000 m2 to ha", "1"),
+        ("4840 acres to sqft", "210830400"), ("10000 sqft to m2", "929.0304"), ("1000 ml to l", "1"), ("231 gal to l", "874.4301"), ("16 cups to gal", "1"), ("128 floz to gal", "1"),
+    ]
+    for c in cases { assert (match calculate(c.0, false, Rates.none(), "EUR") { .Some(a) => "${c.0} ${a.plain}", .None => "no" }) == "${c.0} ${c.1}" }
+}
+
+/// From the IANA database 2026f: how many minutes places are ahead of UTC on 15 January and 7 July 2027.
+test "every city has the clock of the IANA database" {
+    let places: [(str, i64, i64)] = [
+        ("honolulu", -600, -600), ("anchorage", -540, -480), ("los angeles,seattle", -480, -420), ("phoenix,vancouver", -420, -420), ("denver", -420, -360), ("mexico city", -360, -360),
+        ("chicago,austin", -360, -300), ("new york,toronto,miami", -300, -240), ("sao paulo,buenos aires", -180, -180), ("utc", 0, 0), ("london,dublin,lisbon", 0, 60),
+        ("berlin,vienna,zurich,paris,madrid,rome,amsterdam,brussels,prague,warsaw,stockholm,oslo,copenhagen", 60, 120), ("johannesburg", 120, 120), ("helsinki,athens,kyiv,bucharest", 120, 180),
+        ("istanbul,moscow,nairobi", 180, 180), ("dubai", 240, 240), ("karachi", 300, 300), ("india", 330, 330), ("dhaka", 360, 360), ("bangkok,hanoi,jakarta", 420, 420),
+        ("singapore,hong kong,shanghai,taipei,manila,perth", 480, 480), ("tokyo,seoul", 540, 540), ("brisbane", 600, 600), ("sydney,melbourne", 660, 600), ("auckland", 780, 720),
+    ]
+    let wrong = ""
+    for p in places {
+        for city in p.0.split(",") { if !is_ahead(city, NOW, p.1) || !is_ahead(city, 1_815_000_000, p.2) { wrong.push("$city ") } }
+    }
+    assert wrong == ""
+}
+
+test "clocks change in the very second" {
+    // The second of each change in 2027 and 2028, and the minutes before and after it, from the same database.
+    let changes: [(str, u64, i64, i64)] = [
+        ("berlin", 1806195600, 60, 120), ("berlin", 1824944400, 120, 60), ("berlin", 1837645200, 60, 120), ("berlin", 1856394000, 120, 60),
+        ("new york", 1805007600, -300, -240), ("new york", 1825567200, -240, -300), ("new york", 1836457200, -300, -240), ("new york", 1857016800, -240, -300),
+        ("sydney", 1806768000, 660, 600), ("sydney", 1822492800, 600, 660), ("sydney", 1838217600, 660, 600), ("sydney", 1853942400, 600, 660),
+        ("auckland", 1806760800, 780, 720), ("auckland", 1821880800, 720, 780), ("auckland", 1838210400, 780, 720), ("auckland", 1853330400, 720, 780),
+    ]
+    for c in changes { assert is_ahead(c.0, c.1 - 1, c.2) && is_ahead(c.0, c.1, c.3) }
+}
+
+/// Whether the clock there shows as many minutes more than UTC at that moment.
+priv fn is_ahead(city: str, now: u64, minutes: i64) -> bool {
+    let there = (now.to_i64() / 60 + minutes) % 1440
+    let want = "${if there < 600 { "0" } else { "" }}${there / 60}:${if there % 60 < 10 { "0" } else { "" }}${there % 60}"
+    match date_answer("time in $city", now, 0) { .Some(a) => a.plain == want, .None => false }
+}
+
+test "days agree with Python's calendar" {
+    let cases: [(u64, str, str)] = [
+        (1798718400, "week", "53"), (1798977600, "week", "53"), (1799064000, "week", "1"), (1988107200, "week", "53"), (1893412800, "week", "1"), (1835438400, "week", "9"), (1906545600, "week", "22"),
+        (NOW, "31 jan 2028 + 1 months", "2028-02-29"), (NOW, "29 feb 2028 + 1 years", "2029-02-28"), (NOW, "31.3.2026 + 13 months", "2027-04-30"), (NOW, "1 mar 2100 - 1 days", "2100-02-28"),
+        (NOW, "28 feb 2000 + 1 days", "2000-02-29"), (NOW, "31 dec 1999 + 100 weeks", "2001-11-30"), (NOW, "15 oct 1950 + 999 days", "1953-07-10"), (NOW, "30 nov 2026 + 3 months", "2027-02-28"),
+        (NOW, "1 jan 1900 to 1 jan 2100", "73049"), (NOW, "29 feb 2024 to 1 mar 2028", "1462"), (NOW, "5.2.2022 to 7.5.1975", "-17076"),
+    ]
+    for c in cases { assert (match date_answer(c.1, c.0, 0) { .Some(a) => a.plain.clone(), .None => "no" }) == c.2 }
+}
+
+// 3. The history
+
+test "the history is what was copied in a week, each once and the newest first, also after a restart" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..60 {
+        let c = Clips.new()
+        let copied: Vec<(str, u64)> = []
+        let now = NOW
+        for _ in 0..12 {
+            now += t.pick(2) * t.pick(3 * 86400)
+            let text = odd_text(mut t, 2)
+            if c.add("text", "Editor", text, now) { copied.push((text.clone(), now)) }
+        }
+        let _ = c.tidy(now)
+        // Everything that was copied, from the last to the first, without what came again later.
+        let want: Vec<(str, u64)> = []
+        for i in 0..copied.len() {
+            let (text, at) = copied[copied.len() - 1 - i].clone()
+            if now - at <= A_WEEK && [w.0.clone() for w in want if w.0 == text].is_empty() { want.push((text, at)) }
+        }
+        let again = Clips.new()
+        again.load(c.text())
+        assert [(k.text.clone(), k.at) for k in c.list] == want
+        assert [(k.text.clone(), k.at) for k in again.list] == want
+    }
+}
+
+test "the history stops at 1,000 entries and 4 MB" {
+    let c = Clips.new()
+    for i in 0..1003u64 { assert c.add("text", "", "$i", NOW) }
+    assert c.tidy(NOW).is_empty() && c.list.len() == 1000 && c.list[999].text == "3"
+    let long = ""
+    for _ in 0..19_999 { long.push("0123456789") }
+    assert c.add("image", "", "aa11 8 × 6", NOW)
+    for i in 100..121u64 { assert c.add("text", "", "$long$i", NOW) }
+    assert c.tidy(NOW) == ["aa11"]
+    let bytes: u64 = 0
+    for k in c.list { bytes += k.text.len() }
+    assert bytes <= 4_000_000 && c.list.len() == 20 && c.list[0].text.ends_with("120")
+}
+
+// 4. Snippets
+
+test "only a known keyword right after its sign expands, whatever is typed" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let typist = Typist.new()
+    typist.learn("mail\tme\\n\nü\tumlaut\na\tone\na:b\ttwo\n")
+    // What stands left of the caret, as long as that is known. Backspace over a space is as unknown as a click.
+    let word = ""
+    let is_known = true
+    let trail = ""
+    let wrong = ""
+    for _ in 0..3000 {
+        let typed: Vec<str> = match t.pick(8) {
+            0 | 1 => ["\"", "m", "a", "i", "l", " "]
+            2 => ["\"", "ü", " "]
+            3 => ["\"", "a", one_of(mut t, [" ", ":", "b"])]
+            4 => ["\x08"]
+            5 => [one_of(mut t, ["", "\r", "\t"])]
+            6 => ["x" for _ in 0..58 + t.pick(8)]
+            _ => [one_of(mut t, [" ", "\"", "b", "é", "a"])]
+        }
+        for key in typed {
+            trail = "${trail[trail.floor_char_boundary(if trail.len() > 120 { trail.len() - 120 } else { 0 })..trail.len()]}[$key]"
+            let got = match typist.key(key) { .Some(e) => "${e.letters} ${e.text}", .None => "" }
+            let want = if key != " " { "" } else { match word { "\"mail" => "5 me\n", "\"ü" => "2 umlaut", "\"a" => "2 one", "\"a:b" => "4 two", _ => "" } }
+            if key == "\x08" {
+                if word.is_empty() { is_known = false } else { word = word[0..word.floor_char_boundary(word.len() - 1)].clone() }
+            } else if key == " " || key.is_empty() || key.byte(0) < 32 { word = "" } else { word.push(key) }
+            if is_known && got != want && wrong.is_empty() { wrong = "$trail gives $got instead of $want" }
+            if key == " " || key.is_empty() || key == "\r" || key == "\t" { is_known = true }
+        }
+    }
+    assert wrong == ""
+}
+
+test "a snippet of any letters survives its file" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..200 {
+        let s = Snippets.none()
+        let (first, second) = (odd_text(mut t, 6), odd_text(mut t, 6))
+        s.set("b", first)
+        s.set("a", second)
+        assert [k.text.clone() for k in snippets_of(s.text())] == [second, first]
+    }
+}
+
+// 5. What it learns
+
+test "names and hotkeys have one owner each, and everything learned survives its file" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let u = Usage.parse("bbar.txt", "")
+    let now = NOW
+    for _ in 0..200 {
+        now += t.pick(86400)
+        let id = one_of(mut t, ["a", "b", "ü 1", "C:\\x"])
+        match t.pick(6) {
+            0 => u.forget(id)
+            1 | 2 => u.add(id, one_of(mut t, ["", "q", "Q ", "ä b", "x\ty", "?"]), now)
+            _ => u.name(one_of(mut t, ["", "ctrl+alt+1", "ctrl+alt+2", "ff"]), t.pick(2) == 0, Row { section: "", kind: one_of(mut t, ["app", "file"]), icon: "", id: id.clone(), title: "T $id", detail: "" })
+        }
+        for x in u.names {
+            assert !x.word.is_empty() && [y.id.clone() for y in u.names if y.is_key == x.is_key && y.word == x.word].len() == 1
+            assert [y.id.clone() for y in u.names if y.is_key == x.is_key && y.kind == x.kind && y.id == x.id].len() == 1
+        }
+        let again = Usage.parse("bbar.txt", u.text())
+        assert again.text() == u.text() && again.names.len() == u.names.len() && again.picks.len() == u.picks.len()
+        assert std.f64.abs(again.weight(id, now) - u.weight(id, now)) < 0.001
+    }
+}
+
+test "the hotkeys that Windows listens for are the ones that are stored" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = session()
+    let keys: Vec<str> = []
+    for _ in 0..60 {
+        let word = one_of(mut t, ["ctrl+alt+1", "ctrl+alt+2", "super+f2", "backspace", "escape", "a", "alt+shift+space"])
+        let _ = play(mut s, [("hidden", ""), ("typed", one_of(mut t, ["onenote", "notepad", "lock"])), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter")])
+        for line in play(mut s, [("key", word)]).lines() {
+            if line.starts_with("unlisten\t") { assert keys.contains(line[9..line.len()].clone()); keys.retain { k => k != line[9..line.len()] } }
+            if line.starts_with("listen\t") { assert !keys.contains(line[7..line.len()].clone()); keys.push(line[7..line.len()].clone()) }
+        }
+        let stored = [n.word.clone() for n in s.bar.usage.names if n.is_key]
+        keys.sort()
+        stored.sort()
+        assert keys == stored
+    }
+}
+
+// 7. Only what should leave does
+
+test "rates are asked for only about money, and a broken answer keeps the known ones" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = session()
+    for _ in 0..100 {
+        let text = std.text.join([one_of(mut t, ["12", "3.5", "km", "to", "note", "days", "*", "tokyo", "euler", "#fff", "ä"]) for _ in 0..4], one_of(mut t, [" ", ""]))
+        assert !play(mut s, [("typed", text.clone())]).contains("rates\n")
+        if t.pick(20) == 0 { assert !play(mut s, [("typed", "20 usd"), ("hidden", ""), ("typed", text)]).contains("rates\n") }
+    }
+    let r = Rates.none()
+    assert r.read("time='2026-12-23' currency='USD' rate='1.25'")
+    for _ in 0..200 {
+        let answer = ""
+        for _ in 0..t.pick(8) { answer.push(one_of(mut t, ["<html>", "currency='", "currency='USD' ", "rate='", "rate='0'", "rate='-1'", "rate='1e999'", "rate='x'", "'", "ä", "\n", "time='"])) }
+        assert !r.read(answer) && r.day == "2026-12-23"
+        let .Some(a) = calculate("20 usd in eur", false, r, "EUR") else { assert answer == "20 usd"; return }
+        assert a.plain == "16"
+    }
+}

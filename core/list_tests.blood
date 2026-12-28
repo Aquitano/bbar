@@ -1,0 +1,122 @@
+namespace bbar
+
+priv const NOW: u64 = 1_800_000_000
+priv const A_DAY: u64 = 86400
+
+priv fn bar(has_apps: bool) -> Bar {
+    let b = Bar.with(Usage.parse("unused", ""), Place { home: "C:\\Users\\me" })
+    if has_apps {
+        b.set_apps("code\tVisual Studio Code\tC:\\code.exe\nvs\tVisual Studio 2026\tC:\\vs.exe\nnote\tOneNote\t\npad\tNotepad\t\nobs\tObsidian\t\nun\tUninstall Foo\t\nweb\tFoo\thttp://foo\nterm\tTerminal\t\nsteam\tSteam\t")
+    }
+    b
+}
+
+/// The ids in one section, in order.
+priv fn ids(list: Vec<Row>, section: str) -> Vec<str> { [r.id.clone() for r in list if r.section == section] }
+
+test "initials and the start of a name find an app" {
+    let b = bar(true)
+    assert ids(b.list("vsc", "", "", NOW), "Results")[0] == "code"
+    assert ids(b.list("note", "", "", NOW), "Results")[0] == "pad"
+    assert ids(b.list("obs", "", "", NOW), "Results")[0] == "obs"
+    assert ids(b.list("studio code", "", "", NOW), "Results")[0] == "code"
+    assert ids(b.list("OBSIDIAN ", "", "", NOW), "Results")[0] == "obs"
+    assert ids(b.list("reboot", "", "", NOW), "Results") == ["os:restart"]
+    assert ids(b.list("note", "", "", NOW), "Results") == ["pad", "note"]
+    assert ids(b.list("npad", "", "", NOW), "Results") == ["pad"]
+    assert ids(b.list("xqzw", "", "", NOW), "Results").is_empty()
+}
+
+test "what nobody opens is left out" {
+    let b = bar(true)
+    assert ids(b.list("foo", "", "", NOW), "Results").is_empty()
+}
+
+test "opening something moves it up, and an old habit fades" {
+    let b = bar(true)
+    for _ in 0..3 { b.usage.add("note", "", NOW) }
+    assert ids(b.list("note", "", "", NOW), "Results")[0] == "note"
+    assert ids(b.list("", "", "", NOW), "Suggestions") == ["note"]
+    b.usage.add("obs", "", NOW + 90 * A_DAY)
+    assert ids(b.list("", "", "", NOW + 90 * A_DAY), "Suggestions")[0] == "obs"
+    assert ids(b.list("", "", "", NOW + 400 * A_DAY), "Suggestions").is_empty()
+}
+
+test "the same query leads to the same thing" {
+    let b = bar(true)
+    b.usage.add("term", "te", NOW)
+    b.usage.add("steam", "Te", NOW)
+    assert ids(b.list("te", "", "", NOW), "Results")[0] == "steam"
+    b.usage.forget("steam")
+    assert ids(b.list("te", "", "", NOW), "Results")[0] == "term"
+}
+
+test "everything is listed once before anything is typed" {
+    let b = bar(true)
+    b.usage.add("note", "", NOW)
+    let list = b.list("", "", "", NOW)
+    assert ids(list, "Suggestions").len() + ids(list, "Applications").len() == 7
+    assert ids(list, "Commands").len() == b.commands.len()
+}
+
+test "files with a fitting name come first, and hidden corners last" {
+    let b = bar(false)
+    let files = "C:\\Users\\me\\AppData\\report.pdf\nC:\\docs\\old report 2.pdf\nC:\\docs\\report.pdf\nC:\\docs\\other.txt\nD:\\report\\"
+    assert ids(b.list("report", "", files, NOW), "Files") == ["C:\\docs\\report.pdf", "D:\\report\\", "C:\\docs\\old report 2.pdf", "C:\\Users\\me\\AppData\\report.pdf"]
+    assert ids(b.list("ext:txt", "", files, NOW), "Files").len() == 5
+    assert ids(b.list("12*3", "", files, NOW), "Files").is_empty()
+}
+
+test "the user's own folder is short" {
+    let b = bar(false)
+    let rows = b.list("a.txt", "", "C:\\Users\\me\\a.txt\nC:\\Users\\me\\b c\\a.txt\nC:\\Users\\me2\\a.txt", NOW)
+    assert rows[0].detail == "~" && rows[1].detail == "~\\b c" && rows[2].detail == "C:\\Users\\me2"
+}
+
+test "without blood-tree there is one line to start it" {
+    let b = bar(false)
+    assert ids(b.list("report", "", "?", NOW), "Files") == ["bbar:files"]
+}
+
+test "a query with a tab cannot break the list" {
+    let b = bar(true)
+    assert ids(b.list("a\tb\nc", "", "", NOW), "Use “a b c” with").len() == 3
+}
+
+test "usage survives being saved and read" {
+    let u = Usage.parse("unused", "")
+    u.add("a b", "x y", NOW)
+    u.add("a b", "", NOW)
+    u.add("bad\tid", "", NOW)
+    let again = Usage.parse("unused", "${u.text()}broken\nNaN\t1\tz\n")
+    assert again.text() == u.text()
+    assert again.weight("a b", NOW) == 2.0 && again.is_pick("x y", "a b") && again.habits.len() == 1
+    assert Usage.parse("unused", "hotkey\tctrl+f9\n").hotkey == "ctrl+f9"
+    let row = Row { section: "", kind: "app", icon: "", id: "ff", title: "Firefox", detail: "" }
+    u.name("f", false, row)
+    u.name("ctrl+alt+f", true, row)
+    assert Usage.parse("unused", u.text()).tag_of("app", "ff") == "f"
+    u.name("", false, row)
+    assert u.tag_of("app", "ff") == "Ctrl+Alt+F"
+}
+
+test "usage is written to its folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bbar")?
+        let u = Usage.open(dir.path())
+        u.add("x", "q", NOW)
+        assert save_text(u.file, u.text())
+        u.add("x", "q", NOW)
+        assert save_text(u.file, u.text())
+        assert Usage.open(dir.path()).weight("x", NOW) == 2.0
+        std.r#test.TempDir.close(move dir)?
+    }
+}
+
+test "every command does something, and every view belongs to a plugin" {
+    let b = bar(false)
+    for c in b.commands.clone() {
+        if c.id.starts_with("ask:") { continue }
+        if c.id.starts_with("show:") { assert hint_of(c.id[5..c.id.len()]) != hint_of("") } else { assert !b.act(row_of("", c), "open").is_empty() }
+    }
+}
