@@ -31,7 +31,7 @@ priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         let others = b.item(i).words.clone()
         let is_named = b.usage.is_alias(a.typed, b.item(i).kind, b.item(i).id)
         let fit = b.fit(words, name, others)
-        if fit.is_none() && !is_named { continue }
+        if (fit.is_none() || b.usage.is_hidden(b.item(i).kind, b.item(i).id)) && !is_named { continue }
         let score = (fit ?? 0.0) + habit(b.usage.weight(b.item(i).id, a.now))
         name = std.text.lower(name)
         if name == a.typed { score += 40.0 } else if name.starts_with(a.typed) { score += 16.0 }
@@ -58,16 +58,16 @@ priv fn Bar.start(b: Bar, now: u64) -> Vec<Row> {
     let count = b.apps.len() + b.commands.len()
     for i in 0..count {
         let weight = b.usage.weight(b.item(i).id, now)
-        if weight > 0.05 { hits.push(Hit { at: i, score: weight, length: 0 }) }
+        if weight > 0.05 && !b.usage.is_hidden(b.item(i).kind, b.item(i).id) { hits.push(Hit { at: i, score: weight, length: 0 }) }
     }
     hits.sort_by { x, y => order(x, y) }
     hits.truncate(MOST_SUGGESTIONS)
     let out: Vec<Row> = []
     for h in hits { out.push(row_of("Suggestions", b.item(h.at))) }
     for i in 0..count {
-        let is_listed = false
-        for h in hits { if h.at == i { is_listed = true } }
-        if !is_listed { out.push(row_of(if i < b.apps.len() { "Applications" } else { "Commands" }, b.item(i))) }
+        let is_out = b.usage.is_hidden(b.item(i).kind, b.item(i).id)
+        for h in hits { if h.at == i { is_out = true } }
+        if !is_out { out.push(row_of(if i < b.apps.len() { "Applications" } else { "Commands" }, b.item(i))) }
     }
     out
 }
