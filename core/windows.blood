@@ -5,7 +5,7 @@ namespace bbar
 priv const MOST_WINDOWS: u64 = 4
 
 pub fn windows() -> Plugin {
-    Plugin { name: "windows", hint: "Switch to a window…", commands: window_commands, rows: window_rows, actions: window_actions, act: act_on_window, on: on_windows, ..idle() }
+    Plugin { name: "windows", title: "Open Windows", about: "switch to them and close them", icon: "windows", hint: "Switch to a window…", commands: window_commands, rows: window_rows, actions: window_actions, act: act_on_window, on: on_windows, ..idle() }
 }
 
 priv fn window_commands() -> Vec<Item> { [command("show:windows", "Switch Windows", "Windows", "windows", "window open alt tab fenster")] }
@@ -37,7 +37,7 @@ priv fn window_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         if !words.is_empty() {
             let name = b.windows[i].name.clone()
             let others = b.windows[i].words.clone()
-            let .Some(fit) = fit_of(mut b.matcher, words, name, others) else { continue }
+            let .Some(fit) = b.fit(words, name, others) else { continue }
             score = fit
         }
         hits.push(Hit { at: i, score, length: 0 })

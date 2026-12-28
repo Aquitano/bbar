@@ -119,7 +119,7 @@ test "a web search keeps every letter" {
 test "an error with line breaks stays one line of the model" {
     let s = session()
     let _ = play(mut s, [("failed", "a\r\nb\tc")])
-    assert s.model().lines()[0].split("\t").len() == 8
+    assert s.model().lines()[0].split("\t").len() == 9
 }
 
 test "a short name wins, and an empty one goes away again" {

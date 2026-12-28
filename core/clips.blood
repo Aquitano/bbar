@@ -122,13 +122,14 @@ priv fn is_link(text: str) -> bool {
 }
 
 pub fn clips() -> Plugin {
-    Plugin { name: "clips", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
+    Plugin { name: "clips", title: "Clipboard History", about: "what you copied in the last 7 days", icon: "clipboard", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
 }
 
 priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
     match event {
         "clips" => b.clips.load(text)
         "clip" => {
+            if !b.settings.is_on("clips") { return }
             // The kind and the program are on the first line, and then comes what was copied.
             let .Ok(end) = try text.find("\n") else { return }
             let head = text[0..end].clone().split("\t")

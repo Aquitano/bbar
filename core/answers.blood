@@ -15,7 +15,7 @@ pub struct Answer {
 }
 
 pub fn answers() -> Plugin {
-    Plugin { name: "answers", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
+    Plugin { name: "answers", title: "Answers", about: "sums, units, money, dates, times and colours", icon: "text", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
 }
 
 priv fn answer_rows(mut b: Bar, a: Ask) -> Vec<Row> {

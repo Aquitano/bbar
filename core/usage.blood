@@ -38,6 +38,8 @@ pub struct Usage {
     pub habits: Vec<Habit>
     pub picks: Vec<Pick>
     pub names: Vec<Name>
+    /// Whether the habits and picks count.
+    pub learns: bool = true
 }
 
 pub fn Usage.open(folder: str) -> Usage needs { std.sys.Fs } {
@@ -81,6 +83,7 @@ pub fn Bar.save_usage(mut b: Bar) { b.unsaved.push((b.usage.file.clone(), b.usag
 
 /// How often `id` was opened lately.
 pub fn Usage.weight(u: Usage, id: str, now: u64) -> f64 {
+    if !u.learns { return 0.0 }
     for h in u.habits {
         if h.id == id { return h.weight(now) }
     }
@@ -93,6 +96,7 @@ pub fn Habit.weight(h: Habit, now: u64) -> f64 {
 }
 
 pub fn Usage.add(mut u: Usage, id: str, query: str, now: u64) {
+    if !u.learns { return }
     // These would break the file.
     if id.contains("\t") || id.contains("\n") { return }
     let count = u.weight(id, now) + 1.0
@@ -114,6 +118,7 @@ pub fn Usage.forget(mut u: Usage, id: str) {
 
 /// Whether the user opened `id` the last time they typed this, which has to be in lower case.
 pub fn Usage.is_pick(u: Usage, typed: str, id: str) -> bool {
+    if !u.learns { return false }
     for p in u.picks {
         if p.query == typed { return p.id == id }
     }

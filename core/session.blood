@@ -35,12 +35,15 @@ pub struct Session {
     priv unsure: str
     /// The hotkey that a row got last, until Windows says whether it is free.
     priv new_keys: str
+    /// Vim mode: whether letters move instead of being typed, and the first of two keys such as `gg`.
+    priv is_normal: bool
+    priv first_key: str
     /// Kept for a caller without enough room for them.
     pub effects: str
 }
 
 pub fn Session.new(move bar: Bar, now: u64) -> Session {
-    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", effects: "" }
+    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
     s.make(now)
     s
 }
@@ -89,6 +92,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         "hidden" => {
             s.panel = .None
             s.say("", false)
+            s.is_normal = false
             s.enter("", now)
         }
         "hotkey-set" => {
@@ -129,7 +133,7 @@ pub fn Session.model(s: Session) -> str {
     let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
     let flag = if s.is_error { "1" } else { "0" }
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\n"
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal { "NORMAL" } else { "" }}\n"
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
@@ -249,7 +253,7 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
     let typed = text.trim()
     let is_answer = s.rows.get_view(0) is .Some(r) && r.kind == "answer"
     // One letter fits half of all files.
-    if is_answer || letters(typed) < 2 {
+    if is_answer || letters(typed) < 2 || !s.bar.settings.is_on("files") {
         s.files = ""
         out.push("stop\n")
     } else {
@@ -260,8 +264,10 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
 // Keys
 
 /// `keys` are what is held and then the key, such as `ctrl+shift+c` or `down`.
-priv fn Session.key(mut s: Session, mut out: str, keys: str, now: u64) {
-    if s.is_recording() { return s.record(mut out, keys, now) }
+priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
+    if s.is_recording() { return s.record(mut out, pressed, now) }
+    let keys = if s.bar.settings.is_vim && s.prompt.is_none() { s.vim(mut out, pressed, now) } else { pressed.clone() }
+    if keys.is_empty() { out.push("used\n"); return }
     if s.panel.is_some() { return s.panel_key(mut out, keys, now) }
     let last = if s.rows.is_empty() { 0 } else { s.rows.len() - 1 }
     let next: Option<u64> = match keys {
@@ -275,6 +281,9 @@ priv fn Session.key(mut s: Session, mut out: str, keys: str, now: u64) {
         if !s.unsure.is_empty() { s.say("", false) }
         s.at = std.num.min(at, last)
         out.push("used\nscroll\n")
+    } else if keys == "ctrl+," {
+        out.push("used\nclear\nstop\nscroll\n")
+        s.enter("settings", now)
     } else if keys == "ctrl+k" {
         out.push("used\n")
         if s.prompt.is_none() { s.open_panel(mut out) }
@@ -286,6 +295,55 @@ priv fn Session.key(mut s: Session, mut out: str, keys: str, now: u64) {
         for a in s.actions_for(r) {
             if a.keys == keys { out.push("used\n"); s.act(mut out, a.id, now); return }
         }
+    }
+}
+
+/// The key that does the same without Vim, or nothing when that was all.
+///
+/// Escape stops typing. Then `j`, `k`, `gg`, `G`, `Ctrl+D` and `Ctrl+U` move, `l` opens, `h` goes back, `y`, `p` and `x`
+/// copy, paste and remove, Space shows the actions, and `i` types again, as `s` and `/` do with an empty field.
+priv fn Session.vim(mut s: Session, mut out: str, keys: str, now: u64) -> str {
+    if !s.is_normal {
+        if keys != "escape" || s.panel.is_some() { return keys.clone() }
+        s.is_normal = true
+        return ""
+    }
+    let is_second = s.first_key == keys
+    s.first_key = ""
+    let is_list = s.panel.is_none()
+    match keys {
+        "j" => "down"
+        "k" => "up"
+        "l" | "o" => "enter"
+        "h" => "escape"
+        "space" => "ctrl+k"
+        "ctrl+d" => if is_list { "pagedown" } else { "" }
+        "ctrl+u" => if is_list { "pageup" } else { "" }
+        "i" | "a" | "shift+i" | "shift+a" => { s.is_normal = false; "" }
+        "s" | "/" => {
+            s.is_normal = false
+            if is_list { s.type_query(mut out, "", now); out.push("clear\n") }
+            ""
+        }
+        "g" => {
+            if !is_second { s.first_key = "g" } else if is_list { s.at = 0; out.push("scroll\n") }
+            ""
+        }
+        "shift+g" => {
+            if is_list && !s.rows.is_empty() { s.at = s.rows.len() - 1; out.push("scroll\n") }
+            ""
+        }
+        "y" | "p" | "x" => {
+            if is_list && s.at < s.rows.len() {
+                for a in s.actions_for(s.rows[s.at]) {
+                    let is_it = match a.id { "copy" => keys == "y", "paste" => keys == "p", "close" | "delete" | "remove" => keys == "x", _ => false }
+                    if is_it { s.act(mut out, a.id, now); break }
+                }
+            }
+            ""
+        }
+        // Every other letter would be typed.
+        _ => if keys == "backspace" || letters(keys) == 1 || keys.starts_with("shift+") && letters(keys) == 7 { "" } else { keys.clone() }
     }
 }
 
@@ -400,7 +458,7 @@ priv fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
 }
 
 priv fn Session.open_panel(mut s: Session, mut out: str) {
-    if s.at >= s.rows.len() { return }
+    if s.at >= s.rows.len() || s.actions_for(s.rows[s.at])[0].title.is_empty() { return }
     s.panel = .Some(Panel { actions: s.actions_for(s.rows[s.at]), at: 0 })
     out.push("focus\tactions\n")
 }
@@ -456,6 +514,8 @@ priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now:
         let about = row.clone()
         // The text waits here until it has a keyword.
         if row.kind == "clip" { about.detail = match s.bar.clips.find(row.id) { .Some(c) => c.text.clone(), .None => "" } }
+        // In the settings a hotkey stands for what it opens.
+        if row.kind == "name" { for n in s.bar.usage.names { if n.word == row.id && n.is_key == (row.left == "keys") { about = Row { section: "", kind: n.kind.clone(), icon: "", id: n.id.clone(), title: n.title.clone(), detail: "" } } } }
         return s.ask(mut out, action[4..action.len()].clone(), about, now)
     }
     if is_lasting(row.kind) && action != "trash" && !s.bar.is_final(row.id) {

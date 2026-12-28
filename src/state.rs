@@ -122,6 +122,7 @@ impl State {
             });
         }
         self.on("start", "", tx);
+        self.tell_autostart(tx);
     }
 
     fn read_apps(&mut self) {
@@ -363,9 +364,14 @@ impl State {
         }
     }
 
+    fn tell_autostart(&mut self, tx: &mut Tx) {
+        self.on("autostart", if rune::login_item::status().is_enabled() { "1" } else { "0" }, tx);
+    }
+
     fn toggle_autostart(&mut self, tx: &mut Tx) {
         let is_on = rune::login_item::status().is_enabled();
         let done = if is_on { rune::login_item::disable() } else { rune::login_item::enable_with(&crate::login()) };
+        self.tell_autostart(tx);
         match done {
             Ok(_) => self.on("say", if is_on { "bbar no longer starts with Windows" } else { "bbar now starts with Windows" }, tx),
             Err(error) => self.on("failed", &format!("Windows did not change this. {error}"), tx),

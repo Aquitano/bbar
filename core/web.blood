@@ -9,7 +9,7 @@ priv const SITES: [Site; 3] = [
     Site { title: "Search the Web", name: "DuckDuckGo", icon: "search", address: "https://duckduckgo.com/?q=" },
 ]
 
-pub fn web() -> Plugin { Plugin { name: "web", rows: web_rows, actions: web_actions, act: act_on_web, ..idle() } }
+pub fn web() -> Plugin { Plugin { name: "web", title: "Web Search", about: "Google, YouTube and DuckDuckGo", icon: "globe", rows: web_rows, actions: web_actions, act: act_on_web, ..idle() } }
 
 priv fn web_rows(mut _b: Bar, a: Ask) -> Vec<Row> {
     if !a.view.is_empty() || a.typed.is_empty() { return [] }

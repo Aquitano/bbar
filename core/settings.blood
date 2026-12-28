@@ -1,0 +1,141 @@
+/// What the user can change about bbar: how it searches, which plugins are on, and every hotkey and short name.
+namespace bbar
+
+/// How a typed word has to fit a name.
+@derive(Copy, Eq)
+pub enum Matching { Exact, Fuzzy, Typos }
+
+pub struct Settings {
+    priv file: str
+    pub matching: Matching
+    pub is_vim: bool
+    /// Whether what the user opens moves up in the list.
+    pub learns: bool
+    /// The names of the plugins that are off.
+    pub off: Vec<str>
+    /// Windows keeps this one, and the window tells it.
+    pub starts_itself: bool
+}
+
+pub fn Settings.new() -> Settings { Settings { file: "settings.txt", matching: .Fuzzy, is_vim: false, learns: true, off: [], starts_itself: false } }
+
+pub fn Settings.open(folder: str) -> Settings needs { std.sys.Fs } {
+    let s = Settings.new()
+    s.file = std.path.join(folder, "settings.txt")
+    s.read(open_text(mut s.file))
+    s
+}
+
+/// A line that says nothing it knows changes nothing.
+pub fn Settings.read(mut s: Settings, text: str) {
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 2 { continue }
+        match parts[0] {
+            "matching" => s.matching = match parts[1] { "exact" => .Exact, "typos" => .Typos, _ => .Fuzzy }
+            "vim" => s.is_vim = parts[1] == "on"
+            "learn" => s.learns = parts[1] != "off"
+            "off" => s.off.push(parts[1].clone())
+            _ => ()
+        }
+    }
+}
+
+pub fn Settings.text(s: Settings) -> str {
+    let out = "matching\t${match s.matching { .Exact => "exact", .Fuzzy => "fuzzy", .Typos => "typos" }}\n"
+    out.push("vim\t${if s.is_vim { "on" } else { "off" }}\nlearn\t${if s.learns { "on" } else { "off" }}\n")
+    for name in s.off { out.push("off\t$name\n") }
+    out
+}
+
+pub fn Settings.is_on(s: Settings, plugin: str) -> bool {
+    for name in s.off { if name == plugin { return false } }
+    true
+}
+
+pub fn settings() -> Plugin {
+    Plugin { name: "settings", hint: "Search the settings…", commands: setting_commands, rows: setting_rows, actions: setting_actions, act: act_on_setting, on: on_setting, ..idle() }
+}
+
+priv fn setting_commands() -> Vec<Item> { [command("show:settings", "Settings", "bbar", "gear", "preferences options plugins extensions hotkeys aliases vim einstellungen")] }
+
+priv fn on_setting(mut b: Bar, event: str, text: str, _: u64) { if event == "autostart" { b.settings.starts_itself = text == "1" } }
+
+priv fn setting(section: str, id: str, icon: str, title: str, detail: str, value: str) -> Row {
+    Row { section: section.clone(), kind: "setting", icon: icon.clone(), id: id.clone(), title: title.clone(), detail: detail.clone(), right: value.clone() }
+}
+
+priv fn on_off(is_on: bool) -> str { if is_on { "On" } else { "Off" } }
+
+priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    // The hotkey of a view still opens it when its plugin is off.
+    if !a.view.is_empty() && !b.settings.is_on(a.view) { return [r.clone() for r in b.plugin_rows("This Is Turned Off") if r.id == "plugin:${a.view}"] }
+    if a.view != "settings" { return [] }
+    let s = b.settings.clone()
+    let (matching, about) = match s.matching {
+        .Exact => ("Exact", "code finds Visual Studio Code")
+        .Fuzzy => ("Fuzzy", "vsc finds Visual Studio Code, too")
+        .Typos => ("Fuzzy + Typos", "fierfox finds Firefox, too")
+    }
+    let rows = [
+        setting("General", "hotkey", "keyboard", "Open bbar", "from anywhere", label(b.usage.hotkey)),
+        setting("General", "autostart", "update", "Start with Windows", "", on_off(s.starts_itself)),
+        setting("General", "vim", "terminal", "Vim Mode", "Esc, then j and k move, i types again", on_off(s.is_vim)),
+        setting("Search", "matching", "search", "Matching", about, matching),
+        setting("Search", "learn", "pulse", "Learn What You Open", "and show it first", on_off(s.learns)),
+    ]
+    for r in b.plugin_rows("Plugins") { rows.push(r.clone()) }
+    for n in b.usage.names {
+        rows.push(Row { section: "Hotkeys and Short Names", kind: "name", icon: if n.is_key { "keyboard" } else { "text" }, id: n.word.clone(), title: n.title.clone(), detail: if n.is_key { "Hotkey" } else { "Short Name" }, left: if n.is_key { "keys" } else { "alias" }, right: if n.is_key { label(n.word) } else { n.word.clone() } })
+    }
+    rows.push(setting("Hotkeys and Short Names", "add", "open", if b.usage.names.is_empty() { "Add One" } else { "Add Another" }, "with Ctrl+K on any app, file or command", ""))
+    for word in std.text.split_whitespace(a.typed) { rows.retain { r => std.text.lower("${r.section} ${r.title} ${r.detail} ${r.right}").contains(word) } }
+    rows
+}
+
+/// A switch for each plugin that bbar can do without.
+priv fn Bar.plugin_rows(b: Bar, section: str) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for p in plugins() { if !p.title.is_empty() { out.push(setting(section, "plugin:${p.name}", p.icon, p.title, p.about, on_off(b.settings.is_on(p.name)))) } }
+    out
+}
+
+priv fn setting_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind == "name" {
+        return [
+            Action { id: "ask:${row.left}", title: if row.left == "keys" { "Change Hotkey…" } else { "Change Short Name…" }, icon: "keyboard", keys: "enter" },
+            Action { id: "remove", title: "Remove", icon: "trash", keys: "ctrl+shift+x" },
+        ]
+    }
+    if kind != "setting" || row.id == "add" { return [] }
+    if row.id == "hotkey" { return [Action { id: "ask:hotkey", title: "Change Hotkey…", icon: "keyboard", keys: "enter" }] }
+    [Action { id: "switch", title: match row.right { "On" => "Turn Off", "Off" => "Turn On", _ => "Change" }, icon: "restart", keys: "enter" }]
+}
+
+priv fn act_on_setting(mut b: Bar, row: Row, action: str) -> str {
+    if action == "remove" {
+        b.usage.names.retain { n => n.word != row.id || n.is_key != (row.left == "keys") }
+        b.save_usage()
+        return if row.left == "keys" { "unlisten\t${row.id}\nrefresh\n" } else { "refresh\n" }
+    }
+    let s = b.settings.clone()
+    match row.id {
+        "autostart" => return "autostart\n"
+        "vim" => s.is_vim = !s.is_vim
+        "learn" => s.learns = !s.learns
+        "matching" => s.matching = match s.matching { .Exact => .Fuzzy, .Fuzzy => .Typos, .Typos => .Exact }
+        _ => {
+            let name = row.id[7..row.id.len()].clone()
+            if s.is_on(name) { s.off.push(move name) } else { s.off.retain { off => off != name } }
+        }
+    }
+    b.use_settings(s)
+    b.unsaved.push((s.file.clone(), s.text()))
+    // A plugin may have to stop something that runs.
+    for p in plugins() {
+        let on = p.on
+        on(mut b, "settings", "", 0)
+    }
+    "refresh\n"
+}

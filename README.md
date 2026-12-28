@@ -16,8 +16,22 @@ shows what else you can do with it. bbar learns what you open and puts that firs
 - **Answers** to `12*7+3`, `72 f to c`, `50 usd in chf`, `days until 24 dec`,
   `15:00 berlin in tokyo` and `#ff8800`
 - **Commands** such as Lock Screen, Empty Recycle Bin and Change Hotkey
+- **Settings** with `Ctrl+,`: how names match, which plugins are on, and all hotkeys
+  and short names in one place
 
 `Ctrl+K` also gives any app, file or command a short name or a hotkey of its own.
+
+### Vim mode
+
+It is off until you turn it on in the settings. `Esc` then stops typing:
+
+| Keys | |
+|---|---|
+| `j` `k` `gg` `G` `Ctrl+D` `Ctrl+U` | move |
+| `l` or `o`, `h` | open, go back |
+| `y` `p` `x` | copy, paste, remove or close |
+| `Space` | show the actions |
+| `i`, `s` | type again, `s` with an empty field |
 
 Windows is the only system so far.
 
@@ -40,9 +54,9 @@ when you pick `Turn On File Search`.
 ## What it keeps
 
 Everything is in `%LOCALAPPDATA%\bbar`: what you opened, short names and hotkeys in
-`bbar.txt`, snippets in `snippets.txt`, and the clipboard history in `clips/`,
-encrypted for your Windows account. bbar skips what password managers mark as
-private.
+`bbar.txt`, the settings in `settings.txt`, snippets in `snippets.txt`, and the
+clipboard history in `clips/`, encrypted for your Windows account. bbar skips what
+password managers mark as private.
 
 To expand snippets, bbar follows the keyboard while you have any. It remembers the
 last word only, and never writes it down.
@@ -62,9 +76,9 @@ its tests need no window.
 ### Add a plugin
 
 Every feature is a plugin: `apps`, `files`, `windows`, `clips`, `snippets`,
-`answers`, `web` and `system`. A new one is a file in `core/` with those of the
+`answers`, `web`, `system` and `settings`. A new one is a file in `core/` with those of the
 functions in `core/plugin.blood` that it needs, and its name in `plugins()` there.
-What it remembers is one field of `Bar`. `web.blood` is a short one to start from.
+What it remembers is one field of `Bar`. With a `title` it gets a switch in the settings. `web.blood` is a short one to start from.
 
 For every letter the list starts empty, and each plugin adds its rows in order. A
 plugin cannot see or change what another one did. It returns what should happen,

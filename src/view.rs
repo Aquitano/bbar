@@ -130,7 +130,18 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
         .children((!item.tag.is_empty()).then(|| cap(text(item.tag.clone()).font(KEYCAP).color(weak), t)))
         // The end of a path says more than its middle.
         .child(if is_file { detail.truncate_middle() } else { detail.truncate() })
-        .child(text(kind).font(KIND).color(faint))
+        .child(match (item.kind.as_str(), item.right.as_str()) {
+            ("setting", "On") => switch(true, t),
+            ("setting", "Off") => switch(false, t),
+            ("setting" | "name", value) if !value.is_empty() => cap(text(value.to_owned()).font(KEYCAP).color(weak), t),
+            _ => text(kind).font(KIND).color(faint),
+        })
+}
+
+fn switch(is_on: bool, t: &Theme) -> El {
+    let knob = el().size(14.0, 14.0).radius(7.0).fill(if is_on { Color::WHITE } else { t.weak });
+    let track = row().w(32.0).h(18.0).px(2.0).radius(9.0).center_y().fill(if is_on { t.on } else { t.cap });
+    if is_on { track.child(spacer()).child(knob) } else { track.child(knob) }
 }
 
 /// Windows' icon, or a glyph on a tile.
@@ -208,6 +219,7 @@ fn footer(s: &State, t: &Theme) -> El {
         .gap(4.0)
         .center_y()
         .child(el().w(ICON).center().child(icon(&MARK, 20.0).color(t.weak)))
+        .children((!s.model.mode.is_empty()).then(|| cap(text(s.model.mode.clone()).font(KEYCAP).color(t.text), t).ml(PAD - 4.0)))
         .child(notice.ml(PAD - 4.0).grow(1.0).truncate())
         .children(main)
         .child(el().w(1.0).h(14.0).fill(t.line))

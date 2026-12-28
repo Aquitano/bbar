@@ -1,0 +1,116 @@
+namespace bbar
+
+/// The settings with the row of this id chosen.
+priv fn at_setting(id: str) -> Session {
+    let s = session()
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, id)
+    s
+}
+
+priv fn go_to(mut s: Session, id: str) { for i in 0..s.rows.len() { if s.rows[i].id == id { s.at = i } } }
+
+test "Enter switches a setting, stays there, and it is there after a restart" {
+    let s = at_setting("vim")
+    assert s.rows[s.at].right == "Off"
+    let _ = play(mut s, [("key", "enter")])
+    assert s.rows[s.at].id == "vim" && s.rows[s.at].right == "On"
+    go_to(mut s, "matching")
+    let _ = play(mut s, [("key", "enter")])
+    go_to(mut s, "plugin:web")
+    let _ = play(mut s, [("key", "enter")])
+    let again = Settings.new()
+    again.read(s.bar.settings.text())
+    assert again.is_vim && again.matching == .Typos && again.learns && !again.is_on("web") && again.is_on("clips")
+    assert again.text() == s.bar.settings.text()
+}
+
+test "a plugin that is off adds nothing, keeps nothing, and can be turned on where it was" {
+    let s = session()
+    give(mut s, "clipboard history", "hotkey", "ctrl+alt+v")
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "plugin:clips")
+    let _ = play(mut s, [("key", "enter")])
+    assert play(mut s, [("clip", "text\tEditor\nsecret")]).is_empty() && s.bar.clips.list.is_empty()
+    let _ = play(mut s, [("hidden", ""), ("typed", "clipboard history")])
+    for r in s.rows { assert r.id != "show:clips" }
+    let _ = play(mut s, [("fired", "ctrl+alt+v")])
+    assert s.rows.len() == 1 && s.rows[0].title == "Clipboard History"
+    let _ = play(mut s, [("key", "enter"), ("clip", "text\tEditor\nhello")])
+    assert s.view_name == "clips" && s.rows[0].title == "hello"
+}
+
+test "without the plugin no keyword is followed and no file is looked for" {
+    let s = session()
+    s.bar.snippets.set("mail", "me@example.com")
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "plugin:snippets")
+    assert play(mut s, [("key", "enter")]).contains("learn\t\n")
+    assert play(mut s, [("key", "enter")]).contains("learn\tmail")
+    go_to(mut s, "plugin:files")
+    assert !play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "report")]).contains("find")
+}
+
+priv fn finds(mut b: Bar, matching: Matching, typed: str, id: str) -> bool {
+    let s = Settings.new()
+    s.matching = matching
+    b.use_settings(s)
+    b.list(typed, "", "", NOW)[0].id == id
+}
+
+test "the matching decides what fits" {
+    let b = Bar.with(Usage.parse("unused", ""), Place {})
+    b.set_apps("ff\tFirefox\tC:\\f.exe\ncode\tVisual Studio Code\tC:\\c.exe\n")
+    for typed in ["fierfox", "firrefox", "fidefox", "fierf"] { assert finds(mut b, .Typos, typed, "ff") && !finds(mut b, .Fuzzy, typed, "ff") }
+    assert finds(mut b, .Fuzzy, "vsc", "code") && !finds(mut b, .Exact, "vsc", "code") && finds(mut b, .Exact, "studio", "code")
+    assert !finds(mut b, .Typos, "xyzw", "ff")
+}
+
+test "what was learned neither counts nor grows while that is off" {
+    let s = session()
+    let _ = play(mut s, [("typed", "note"), ("key", "down"), ("key", "enter"), ("hidden", ""), ("typed", "note")])
+    assert s.rows[0].id == "note"
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "learn")
+    let _ = play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "note")])
+    assert s.rows[0].id == "pad"
+}
+
+test "hotkeys and short names are together, and can be changed and removed" {
+    let s = session()
+    give(mut s, "onenote", "hotkey", "ctrl+alt+o")
+    give(mut s, "notepad", "short", "np")
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "ctrl+alt+o")
+    assert s.rows[s.at].title == "OneNote" && s.rows[s.at].right == "Ctrl+Alt+O"
+    assert play(mut s, [("key", "enter"), ("key", "ctrl+alt+p")]) == "used\nunlisten\tctrl+alt+o\nlisten\tctrl+alt+p\n" && s.view_name == "settings"
+    go_to(mut s, "ctrl+alt+p")
+    assert play(mut s, [("key", "ctrl+shift+x")]).contains("unlisten\tctrl+alt+p\n")
+    go_to(mut s, "np")
+    let _ = play(mut s, [("key", "ctrl+shift+x")])
+    assert s.bar.usage.names.is_empty()
+}
+
+test "in Vim mode letters move, and i types again" {
+    let s = session()
+    let _ = play(mut s, [("typed", "o")])
+    assert play(mut s, [("key", "j")]).is_empty()
+    s.bar.settings.is_vim = true
+    assert play(mut s, [("key", "j")]).is_empty() && play(mut s, [("key", "escape")]) == "used\n" && s.query == "o"
+    let _ = play(mut s, [("key", "j"), ("key", "j"), ("key", "k")])
+    assert s.at == 1
+    let _ = play(mut s, [("key", "shift+g")])
+    assert s.at == s.rows.len() - 1
+    let _ = play(mut s, [("key", "g")])
+    assert s.at > 0
+    let _ = play(mut s, [("key", "g")])
+    assert s.at == 0 && play(mut s, [("key", "z")]) == "used\n"
+    let _ = play(mut s, [("key", "space"), ("key", "j")])
+    assert s.panel is .Some(p) && p.at == 1
+    let _ = play(mut s, [("key", "h")])
+    assert s.panel.is_none() && s.model().contains("\tNORMAL\n")
+    let _ = play(mut s, [("key", "i")])
+    assert play(mut s, [("key", "j")]).is_empty()
+    assert play(mut s, [("key", "escape"), ("key", "escape")]) == "used\nclear\nstop\nscroll\n"
+    assert play(mut s, [("key", "h")]) == "used\nhide\n"
+}
