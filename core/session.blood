@@ -73,8 +73,8 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
     // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
     if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
-    // A hotkey can run a script before the window opens for the first time.
-    if (event == "windows" || event == "start") && s.bar.scripts.read() {
+    // A hotkey can run a script that changed since the window was open.
+    if (event == "windows" || event == "start" || event == "fired") && s.bar.scripts.read() {
         let same = s.bar.settings.clone()
         s.bar.use_settings(same)
     }
@@ -570,13 +570,19 @@ priv fn Session.take_output(mut s: Session, mut out: str, text: str, now: u64) {
         out.push("show\n")
         s.show_view(mut out, "scripts", now)
     } else {
-        out.push(put(head[0], "text", "", output))
+        // Whoever types something else by now wants to keep the window.
+        let is_awaited = s.notice == running(head[1])
+        if is_awaited { s.say("", false) }
+        let effects = put(head[0], "text", "", output)
+        out.push(if is_awaited { effects } else { effects["hide\n".len()..effects.len()].clone() })
     }
 }
 
 /// What changes the window happens here, and the plugin of the row does the rest.
 priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now: u64) {
     if action == "answer" { return s.answer(mut out, now) }
+    // Pressing Enter again does not run it twice.
+    if row.kind == "script" && action == "open" && s.notice == running(row.title) { return }
     if s.bar.off_for(row) is .Some(name) { return s.show_view(mut out, name, now) }
     if action == "forget" {
         s.bar.usage.forget(row.id)

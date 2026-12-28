@@ -70,3 +70,30 @@ test "scripts are neither found nor run while they are off" {
         assert !after(mut s, [("fired", "ctrl+alt+s")]).contains("script\t") && s.view_name == "scripts"
     }
 }
+
+test "a script runs once at a time, and its output does not close the window on someone who types" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("slug.cmd", "rem bbar.output: copy")])
+        assert after(mut s, [("typed", "slug"), ("key", "enter")]).contains("script\t")
+        assert after(mut s, [("key", "enter")]) == "used\n"
+        assert after(mut s, [("typed", "note"), ("wrote", "copy\tslug\na")]) == "put\tcopy\ttext\t\ta\n" && s.query == "note"
+        assert after(mut s, [("typed", "slug"), ("key", "enter")]).contains("script\t")
+        assert after(mut s, [("wrote", "copy\tslug\na")]).starts_with("hide\n") && s.notice.is_empty()
+    }
+}
+
+test "a hotkey runs a script as it is now, and an emptied folder has no commands" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("slug.cmd", "")])
+        let _ = after(mut s, [("typed", "slug")])
+        s.bar.usage.name("ctrl+alt+s", true, s.rows[0])
+        std.sys.Fs.write(std.path.join("commands", "slug.cmd"), std.bytes.of_str("rem bbar.output: show"))?
+        assert after(mut s, [("fired", "ctrl+alt+s")]).contains("\tshow\tslug\n")
+        std.sys.Fs.make_dir_all(std.path.join("commands", "lib"))?
+        let _ = after(mut s, [("windows", "")])
+        std.sys.Fs.remove(std.path.join("commands", "slug.cmd"))?
+        std.sys.Fs.remove(std.path.join("commands", "lib"))?
+        let _ = after(mut s, [("windows", "")])
+        assert s.bar.scripts.list.is_empty()
+    }
+}

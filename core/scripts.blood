@@ -55,7 +55,7 @@ pub fn Scripts.read(mut m: Scripts) -> bool needs { std.sys.Fs } {
     for file in files {
         let .Ok(bytes) = try std.sys.Fs.read(std.path.join(m.folder, file)) else {
             // Folders stay unreadable, but a file that is being written is there the next time.
-            m.stamp = ""
+            m.stamp = "?"
             continue
         }
         if script_of(file, std.text.from_utf8_lossy(bytes)) is .Some(script) { m.list.push(script.clone()) }
@@ -125,6 +125,9 @@ priv fn script_actions(row: Row) -> Vec<Action> {
     }
 }
 
+/// What the window says until the script has written everything.
+pub fn running(title: str) -> str { "Running $title…" }
+
 priv fn act_on_script(mut b: Bar, row: Row, action: str) -> str {
     if row.id == FOLDER { return run("open", b.scripts.folder, "The folder") }
     if row.kind == "output" {
@@ -136,7 +139,7 @@ priv fn act_on_script(mut b: Bar, row: Row, action: str) -> str {
     if action == "reveal" { return run("reveal", file, script.title) }
     let .Some(runner) = script.runner.clone() else { return "say\t${script.file} needs a line that says what runs it, such as bbar.run: python\n" }
     // The window waits for what it asked for, so that the user sees that something happens.
-    "${if script.output.is_empty() { "hide" } else { "say\tRunning ${script.title}…" }}\nscript\t$file\t$runner\t${script.output}\t${script.title}\n"
+    "${if script.output.is_empty() { "hide" } else { "say\t${running(script.title)}" }}\nscript\t$file\t$runner\t${script.output}\t${script.title}\n"
 }
 
 priv fn script_preview(b: Bar, row: Row) -> Option<Preview> {

@@ -32,6 +32,8 @@ fn run_within(patience: Duration, file: &Path, runner: &str, is_awaited: bool) -
     if let Some(folder) = file.parent() {
         command.current_dir(folder);
     }
+    // Without a console Python would write in an old code page, and fail on letters that it does not have.
+    command.env("PYTHONIOENCODING", "utf-8");
     command.creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(if is_awaited { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let (written, complaint) = (child.stdout.take().map(collect), child.stderr.take().map(collect));
