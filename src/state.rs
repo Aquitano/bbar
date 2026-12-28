@@ -70,7 +70,7 @@ fn field() -> TextEdit {
 }
 
 /// The core with everything that is on the disk. Whatever is copied before the history is there would replace it.
-fn open(folder: &Path, vault: &Vault) -> Core {
+fn open(folder: &Path, vault: &mut Vault) -> Core {
     let new = || Core::open(folder, &desktop::currency(), desktop::has_decimal_comma());
     let mut core = new();
     core.on("clips", &vault.history());
@@ -80,8 +80,8 @@ fn open(folder: &Path, vault: &Vault) -> Core {
 
 impl State {
     pub fn new(folder: &Path) -> State {
-        let vault = Vault::open(folder);
-        let mut core = open(folder, &vault);
+        let mut vault = Vault::open(folder);
+        let mut core = open(folder, &mut vault);
         State {
             folder: folder.to_owned(),
             model: core.model().unwrap_or_default(),
@@ -205,7 +205,11 @@ impl State {
                         typist.learn(field(1).to_owned());
                     }
                 }
-                "keep" => self.vault.send(Job::Keep(field(1).to_owned())),
+                "keep" => {
+                    if let Some(old) = self.vault.keep(field(1).to_owned()) {
+                        self.on("clips", &old, tx);
+                    }
+                }
                 "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
                 "get" => self.get(field(1).to_owned(), field(2).to_owned()),
                 "quit" => tx.quit(),
@@ -226,7 +230,7 @@ impl State {
     /// Opens another core after a mistake stopped the last one, or the window would stay empty. All it needs is on the
     /// disk or can be read again. What was typed goes, because it may be what the mistake is about.
     fn start_again(&mut self, tx: &mut Tx) -> bool {
-        self.core = open(&self.folder, &self.vault);
+        self.core = open(&self.folder, &mut self.vault);
         self.query = field();
         self.search.cancel();
         self.windows.request((), |()| others::list());
@@ -574,6 +578,66 @@ mod tests {
         let (mut second, _) = bbar(folder.path());
         send(&mut second, &[("clip", "text\tA\nnew")]);
         assert!(is_kept(folder.path(), |history| history.contains("new") && history.contains("old")));
+    }
+
+    /// Keeps everyone else from reading the file, as a backup or a virus scanner can.
+    fn block(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::File::options().read(true).share_mode(0).open(file).unwrap()
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_at_the_start_is_not_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clips").join("history");
+        let (mut first, _) = bbar(folder.path());
+        send(&mut first, &[("clip", "text\tA\nold"), ("clip", "text\tA\nboth")]);
+        assert!(is_kept(folder.path(), |history| history.contains("both")));
+        let before = std::fs::read(&file).unwrap();
+
+        let blocked = block(&file);
+        let (mut second, _) = bbar(folder.path());
+        send(&mut second, &[("clip", "text\tB\nfirst")]);
+        drop(blocked);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        send(&mut second, &[("clip", "text\tB\nboth")]);
+        assert!(is_kept(folder.path(), |history| history.contains("first")));
+        let history = Vault::open(folder.path()).history();
+        let texts: Vec<_> = history.lines().map(|line| line.rsplit('\t').next().unwrap()).collect();
+        assert_eq!(texts, ["both", "first", "old"]);
+    }
+
+    #[test]
+    fn a_broken_history_moves_away_for_a_new_one_and_goes_when_all_is_cleared() {
+        let folder = tempfile::tempdir().unwrap();
+        let (file, broken) = (folder.path().join("clips").join("history"), folder.path().join("clips").join("history.broken"));
+        drop(Vault::open(folder.path()));
+        std::fs::write(&file, b"broken").unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        send(&mut bbar, &[("clip", "text\tA\nnew")]);
+        assert!(is_kept(folder.path(), |history| history.contains("new")));
+        assert_eq!(std::fs::read(&broken).unwrap(), b"broken");
+        send(&mut bbar, &[("typed", "clear clipboard"), ("key", "enter"), ("key", "enter")]);
+        assert!((0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            !broken.exists()
+        }));
+        assert!(is_kept(folder.path(), str::is_empty));
+    }
+
+    #[test]
+    fn a_history_that_was_cleared_unread_does_not_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clips").join("history");
+        let (mut first, _) = bbar(folder.path());
+        send(&mut first, &[("clip", "text\tA\nold")]);
+        assert!(is_kept(folder.path(), |history| history.contains("old")));
+        let blocked = block(&file);
+        let (mut second, _) = bbar(folder.path());
+        send(&mut second, &[("typed", "clear clipboard"), ("key", "enter"), ("key", "enter")]);
+        drop(blocked);
+        send(&mut second, &[("clip", "text\tB\nnew")]);
+        assert!(is_kept(folder.path(), |history| history.contains("new") && !history.contains("old")));
     }
 
     #[test]

@@ -26,13 +26,17 @@ pub struct Clips { pub list: Vec<Clip>, priv next: u64 }
 
 pub fn Clips.new() -> Clips { Clips { list: [], next: 1 } }
 
-/// Reads what `Clips.text` wrote.
+/// Reads what `Clips.text` wrote, and puts it behind what was copied since then.
 pub fn Clips.load(mut c: Clips, text: str) {
-    c.list.clear()
+    let newer = c.list.len()
     for line in text.lines() {
         let parts = line.split("\t")
         if parts.len() != 4 { continue }
-        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, text: unescape(parts[3]) })
+        let what = unescape(parts[3])
+        let is_there = false
+        for i in 0..newer { if c.list[i].kind == parts[0] && c.list[i].text == what { is_there = true } }
+        if is_there { continue }
+        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, text: move what })
         c.next += 1
     }
 }
@@ -127,7 +131,12 @@ pub fn clips() -> Plugin {
 
 priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
     match event {
-        "clips" => b.clips.load(text)
+        "clips" => {
+            // The window can only read the file later when another program was using it.
+            let is_late = !b.clips.list.is_empty()
+            b.clips.load(text)
+            if is_late { b.tidy_clips(now, true) }
+        }
         "clip" => {
             if !b.settings.is_on("clips") { return }
             // The kind and the program are on the first line, and then comes what was copied.

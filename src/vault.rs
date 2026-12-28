@@ -15,6 +15,8 @@ use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI
 const LONGEST_KEPT: Duration = Duration::from_secs(8 * 86400);
 /// The file with all texts. The images have names of 16 digits beside it.
 const HISTORY: &str = "history";
+/// A history that is broken for good. It goes when it is as old as the images may get.
+const BROKEN: &str = "history.broken";
 
 pub enum Job {
     /// The whole history as the core writes it.
@@ -25,9 +27,18 @@ pub enum Job {
     Drop(String),
 }
 
+/// Why a file that is there cannot be read.
+enum Unread {
+    /// Perhaps only for now, because another program is using it.
+    Blocked,
+    Broken,
+}
+
 pub struct Vault {
     folder: PathBuf,
     jobs: Sender<Job>,
+    /// The history on the disk is one that nobody has read yet, so nothing may replace it.
+    is_unread: bool,
 }
 
 impl Vault {
@@ -56,10 +67,13 @@ impl Vault {
                 }
                 if let Some(text) = history {
                     _ = write(&place.join(HISTORY), text.as_bytes());
+                    if text.is_empty() {
+                        _ = std::fs::remove_file(place.join(BROKEN));
+                    }
                 }
             }
         });
-        Vault { folder, jobs }
+        Vault { folder, jobs, is_unread: false }
     }
 
     /// Writes in the background, one after the other.
@@ -68,8 +82,36 @@ impl Vault {
         let _ = self.jobs.send(job);
     }
 
-    pub fn history(&self) -> String {
-        read(&self.folder.join(HISTORY)).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+    /// The history on the disk. It is also empty when it cannot be read, and then `keep` tries again.
+    pub fn history(&mut self) -> String {
+        let history = self.read_history();
+        self.is_unread = history.is_err();
+        history.unwrap_or_default()
+    }
+
+    fn read_history(&self) -> Result<String, Unread> {
+        let bytes = read(&self.folder.join(HISTORY))?.unwrap_or_default();
+        String::from_utf8(bytes).map_err(|_| Unread::Broken)
+    }
+
+    /// Writes the history in the background. If the one on the disk can only be read now, it returns that instead,
+    /// and has to be called again with both together.
+    pub fn keep(&mut self, text: String) -> Option<String> {
+        // Whoever empties the history wants to be rid of the old one, too.
+        if self.is_unread && !text.is_empty() {
+            match self.read_history() {
+                Ok(old) => {
+                    self.is_unread = false;
+                    return Some(old);
+                }
+                // The next copy tries again. Until then the new ones are only in the memory.
+                Err(Unread::Blocked) => return None,
+                Err(Unread::Broken) => std::fs::rename(self.folder.join(HISTORY), self.folder.join(BROKEN)).ok()?,
+            }
+        }
+        self.is_unread = false;
+        self.send(Job::Keep(text));
+        None
     }
 
     pub fn file(&self, name: &str) -> PathBuf {
@@ -89,7 +131,7 @@ fn forget_old(folder: &Path) {
 
 /// The image in a file of the vault.
 pub fn image(file: &Path) -> Option<ClipboardImage> {
-    ClipboardImage::from_png(read(file)?)
+    ClipboardImage::from_png(read(file).ok()??)
 }
 
 /// The same image gets the same name, so that it is there once.
@@ -144,8 +186,13 @@ fn write(file: &Path, bytes: &[u8]) -> bool {
     done
 }
 
-fn read(file: &Path) -> Option<Vec<u8>> {
-    crypt(&std::fs::read(file).ok()?, false)
+/// What is in a file, or nothing when there is none.
+fn read(file: &Path) -> Result<Option<Vec<u8>>, Unread> {
+    match std::fs::read(file) {
+        Ok(bytes) => crypt(&bytes, false).map(Some).ok_or(Unread::Broken),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Unread::Blocked),
+    }
 }
 
 /// Encrypts or decrypts with the key that Windows keeps for this user.
@@ -169,15 +216,19 @@ fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn content(file: &Path) -> Vec<u8> {
+        read(file).ok().flatten().unwrap()
+    }
+
     #[test]
     fn what_is_written_is_secret_and_comes_back() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("a");
         assert!(write(&file, b"my text"));
         assert!(!std::fs::read(&file).unwrap().windows(7).any(|part| part == b"my text"));
-        assert_eq!(read(&file).unwrap(), b"my text");
+        assert_eq!(content(&file), b"my text");
         std::fs::write(&file, b"broken").unwrap();
-        assert!(read(&file).is_none());
+        assert!(matches!(read(&file), Err(Unread::Broken)));
     }
 
     /// The same numbers in every run, so that a failure comes back.
@@ -198,7 +249,7 @@ mod tests {
         // An empty history has to replace the old one, or what was cleared is back after a restart.
         for (seed, len) in [1, 0, 2, 15, 16, 17, 4095, 4096, 100_000, 4_000_000].into_iter().enumerate() {
             let plain = bytes(seed as u64, len);
-            assert!(write(&file, &plain) && read(&file).unwrap() == plain, "{len} bytes");
+            assert!(write(&file, &plain) && content(&file) == plain, "{len} bytes");
         }
         assert!(write(&file, &bytes(1, 100)));
         let secret = std::fs::read(&file).unwrap();
