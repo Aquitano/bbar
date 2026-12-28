@@ -80,8 +80,6 @@ fn open(folder: &Path, vault: &Vault) -> Core {
 
 impl State {
     pub fn new(folder: &Path) -> State {
-        // It is there for the user to find. bbar puts nothing in it.
-        let _ = std::fs::create_dir_all(folder.join("commands"));
         let vault = Vault::open(folder);
         let mut core = open(folder, &vault);
         State {

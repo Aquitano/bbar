@@ -36,8 +36,9 @@ pub fn login() -> LoginItemOptions {
 /// What the user opened before and the settings live here.
 fn folder() -> PathBuf {
     let folder = std::env::var_os("BBAR_DATA").map(PathBuf::from).or_else(|| Some(dirs::data_local_dir()?.join("bbar"))).unwrap_or_default();
-    // Without the folder nothing is kept, and the window says so once there is something to keep.
-    let _ = std::fs::create_dir_all(&folder);
+    // Without the folder nothing is kept, and the window says so once there is something to keep. The one inside is for
+    // the user's own commands, and bbar puts nothing in it.
+    let _ = std::fs::create_dir_all(folder.join("commands"));
     folder
 }
 
