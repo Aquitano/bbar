@@ -1,8 +1,14 @@
 [tools]
 "github:anomalyco/blood" = "0.0.25"
 
+[tasks.fetch]
+description = "Get the Blood packages, which a build does not do by itself"
+dir = "core"
+run = "blood pkg fetch"
+
 [tasks.app]
 description = "Open bbar"
+depends = ["fetch"]
 run = "cargo run --release"
 
 [tasks.test]
@@ -10,10 +16,12 @@ description = "Test the Blood core and the window"
 depends = ["test:core", "test:window"]
 
 [tasks."test:core"]
+depends = ["fetch"]
 dir = "core"
 run = "blood test"
 
 [tasks."test:window"]
+depends = ["fetch"]
 run = "cargo test --locked"
 
 [tasks.lint]
@@ -21,14 +29,17 @@ description = "Look for mistakes"
 depends = ["lint:core", "lint:window"]
 
 [tasks."lint:core"]
+depends = ["fetch"]
 dir = "core"
 run = ["blood check", "blood lint"]
 
 [tasks."lint:window"]
+depends = ["fetch"]
 run = "cargo clippy --locked --all-targets -- -D warnings"
 
 [tasks.dist]
 description = "Build bbar and blood-tree together into dist/"
+depends = ["fetch"]
 # Both hold blood-tree's engine, and only one version of it understands the other's pipe.
 # Only what changed is copied, because blood-tree may be running from there.
 run = [
