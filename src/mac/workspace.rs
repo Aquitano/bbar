@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -212,22 +214,62 @@ impl Config {
 /// A safe, tab-separated view consumed by the Blood core.
 pub fn snapshot() -> String {
     let path = config_path();
-    let modified = path.metadata().and_then(|metadata| metadata.modified()).ok();
+    let stamp = file_stamp(&path);
     if let Some(snapshot) = SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|cache| {
-        cache.as_ref().filter(|cached| cached.path == path && cached.modified == modified).map(|cached| cached.text.clone())
+        cache.as_ref().filter(|cached| cached.path == path && stamp.as_ref() == Some(&cached.stamp)).map(|cached| cached.text.clone())
     }) {
         return snapshot;
     }
-    let text = Config::load().snapshot();
-    if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None)).lock() {
-        *cache = Some(CachedSnapshot { path, modified, text: text.clone() });
+    let (config, cacheable) = match read_config(&path) {
+        Some(config) => (config, true),
+        None => {
+            let config = Config::load();
+            (config, read_config(&path).is_some())
+        }
+    };
+    let text = config.snapshot();
+    if cacheable
+        && let Some(stamp) = file_stamp(&path)
+        && let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None)).lock()
+    {
+        *cache = Some(CachedSnapshot { path, stamp, text: text.clone() });
     }
     text
 }
 
+fn read_config(path: &Path) -> Option<Config> {
+    let bytes = std::fs::read(path).ok()?;
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    Some(Config::from_value(value))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = path.metadata().ok()?;
+    Some(FileStamp {
+        modified: metadata.modified().ok(),
+        created: metadata.created().ok(),
+        len: metadata.len(),
+        #[cfg(unix)]
+        device: metadata.dev(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
+    })
+}
+
 struct CachedSnapshot {
     path: PathBuf,
-    modified: Option<SystemTime>,
+    stamp: FileStamp,
     text: String,
 }
 
