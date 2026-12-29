@@ -27,9 +27,9 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 
 ## Download
 
-Download the zip for 64-bit Windows 10 or 11 from the [latest release](https://github.com/Aquitano/bbar/releases/latest). Unpack it, keep the files together, and start `bbar.exe`. It waits in the tray.
+Download [the installer](https://github.com/Aquitano/bbar/releases/latest/download/bbar-windows-x64-setup.exe) for 64-bit Windows 10 or 11. It needs no administrator rights, and bbar then waits in the tray. The [latest release](https://github.com/Aquitano/bbar/releases/latest) also has a zip that runs without installing.
 
-File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is in the zip. Start it by picking `Turn On File Search`. The programs are not signed, so Windows may warn the first time you start them. Windows is the only system supported so far.
+File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is included. Pick `Turn On File Search` once, and bbar starts it from then on. The programs are not signed, so Windows may warn the first time you start them: choose More info, then Run anyway. Windows is the only system supported so far.
 
 ## Vim mode
 
@@ -70,7 +70,7 @@ bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for
 
 ## Build it yourself
 
-You need [mise](https://mise.jdx.dev), Rust, PowerShell 7, the MSVC toolchain and LLVM. Clone blood-tree beside bbar.
+You need [mise](https://mise.jdx.dev), Rust, PowerShell 7, the MSVC toolchain and LLVM, and Inno Setup 6 for the installer. Clone blood-tree beside bbar.
 
 ```sh
 git clone https://github.com/Aquitano/bbar.git

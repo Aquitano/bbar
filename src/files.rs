@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use blood_tree_engine::autostart;
 use blood_tree_engine::index::pipe;
 use blood_tree_engine::index::{Order, Request, SortBy, default_file};
 use blood_tree_engine::scan::Flags;
@@ -44,6 +45,14 @@ fn program() -> Option<PathBuf> {
 pub fn start() -> Result<(), String> {
     let has_index = default_file().is_some_and(|file| file.exists());
     run(has_index.then_some(OsStr::new("--background")))
+}
+
+/// Starts blood-tree in the tray if nobody else does. A second one would open the window of the first, and one without an
+/// index has to ask something, which can wait until somebody looks for a file.
+pub fn start_unseen() {
+    if default_file().is_some_and(|file| file.exists()) && !autostart::is_on() && !pipe::is_running() {
+        _ = start();
+    }
 }
 
 /// Opens blood-tree's window, to show what uses the space in a folder.
