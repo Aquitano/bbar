@@ -115,6 +115,7 @@ test "a new hotkey needs Ctrl, Alt or Win" {
     let _ = play(mut s, [("typed", "change hotkey")])
     assert play(mut s, [("key", "enter")]) == "used\nclear\nstop\n"
     assert play(mut s, [("key", "shift+a")]) == "used\n" && s.is_recording()
+    assert play(mut s, [("key", "control+alt+k")]) == "used\n" && s.is_recording() && s.is_error
     assert play(mut s, [("key", "super+f2")]) == "used\nhotkey\tsuper+f2\n" && !s.is_recording()
     let _ = play(mut s, [("hotkey-taken", "super+f2")])
     assert s.is_error && s.notice.starts_with("Another program already uses ${label("super+f2")}")

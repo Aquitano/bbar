@@ -95,13 +95,15 @@ priv fn short(home: str, folder: str) -> str {
     "~${folder[end..folder.len()]}"
 }
 
-pub fn is_folder(path: str) -> bool { path.ends_with("\\") || path.ends_with("/") }
+/// A backslash belongs to the name in a POSIX path, even at the end.
+pub fn is_folder(path: str) -> bool { path.ends_with("/") || (path.ends_with("\\") && !path.starts_with("/")) }
 
 /// The name and the folder it is in.
 pub fn split_path(path: str) -> (str, str) {
     let end = if is_folder(path) { path.len() - 1 } else { path.len() }
     let from = end
-    while from > 0 && path.byte(from - 1) != '\\' && path.byte(from - 1) != '/' { from -= 1 }
+    let posix = path.starts_with("/")
+    while from > 0 && path.byte(from - 1) != '/' && (posix || path.byte(from - 1) != '\\') { from -= 1 }
     (path[from..end].clone(), if from == 0 { "" } else { path[0..from - 1].clone() })
 }
 
