@@ -25,11 +25,17 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Answers for programmers: `uuid`, `password 20`, `base64 hello` and back, and what a cron line such as `0 9 * * 1-5` or a pasted JWT means. Passwords stay out of the clipboard history
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
 
-## Download
+## Install
 
-Download the zip for 64-bit Windows 10 or 11 from the [latest release](https://github.com/Aquitano/bbar/releases/latest). Unpack it, keep the files together, and start `bbar.exe`. It waits in the tray.
+On 64-bit Windows 10 or 11, run this in PowerShell. The same line updates bbar later.
 
-File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is in the zip. Start it by picking `Turn On File Search`. The programs are not signed, so Windows may warn the first time you start them. Windows is the only system supported so far.
+```powershell
+irm https://raw.githubusercontent.com/Aquitano/bbar/main/install.ps1 | iex
+```
+
+It needs no administrator rights. bbar then waits in the tray and starts with Windows, which you can turn off in Settings. You can also download [the installer](https://github.com/Aquitano/bbar/releases/latest/download/bbar-windows-x64-setup.exe), or a zip from the [latest release](https://github.com/Aquitano/bbar/releases/latest) that runs without installing.
+
+File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is included. Pick `Turn On File Search` once, and bbar starts it from then on. The programs are not signed, so Windows may warn when you download them with a browser: choose More info, then Run anyway. Windows is the only system supported so far.
 
 ## Vim mode
 
@@ -70,7 +76,7 @@ bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for
 
 ## Build it yourself
 
-You need [mise](https://mise.jdx.dev), Rust, PowerShell 7, the MSVC toolchain and LLVM. Clone blood-tree beside bbar.
+You need [mise](https://mise.jdx.dev), Rust, PowerShell 7, the MSVC toolchain and LLVM, and Inno Setup 6 for the installer. Clone blood-tree beside bbar.
 
 ```sh
 git clone https://github.com/Aquitano/bbar.git
