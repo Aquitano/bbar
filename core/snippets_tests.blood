@@ -66,3 +66,20 @@ test "the history has everything once, the newest first, for a week" {
     assert copy.tidy(1001 + 7 * 86400) .is_empty() && copy.list.len() == 2
     assert copy.tidy(9_000_000) == ["ab12"] && copy.list.is_empty()
 }
+
+test "what is pinned stays first, is never too old or too much, and survives a restart" {
+    let old = "text\tEditor\t1000\tmine\tpinned\nimage\tPaint\t1000\tab12 8 × 6\tpinned\ntext\tEditor\t1000\tgone\n"
+    let c = Clips.new()
+    c.load(old)
+    assert c.text() == old
+    for i in 0..1001u64 { assert c.add("text", "", "$i", 9_000_000) }
+    assert c.tidy(9_000_000).is_empty() && c.list.len() == 1002
+    let rows = c.rows("", 9_000_000, 0)
+    assert [r.title.clone() for r in rows if r.section == "Pinned"] == ["mine", "Image 8 × 6"] && rows[0].title == "mine" && rows[2].title == "1000"
+    // Copied again, and read late behind a new copy of the same.
+    assert c.add("text", "Editor", "mine", 9_000_000) && c.list[0].is_pinned && c.list.len() == 1002
+    let late = Clips.new()
+    assert late.add("text", "Editor", "mine", 9_000_000)
+    late.load(old)
+    assert late.tidy(9_000_000).is_empty() && [k.text.clone() for k in late.list if k.is_pinned] == ["mine", "ab12 8 × 6"] && late.list.len() == 2
+}

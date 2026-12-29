@@ -166,6 +166,21 @@ test "what was copied can be found, pasted and deleted" {
     for r in s.rows { assert r.kind != "clip" }
 }
 
+test "a pinned entry outlives the week, and goes once it is unpinned" {
+    let s = session()
+    let _ = play(mut s, [("clip", "image\tPaint\nab12 8 × 6"), ("clip", "text\tEditor\nnew"), ("typed", "clipboard history"), ("key", "enter"), ("key", "down")])
+    let kept = play(mut s, [("key", "ctrl+p")])
+    assert kept.contains("8 × 6\\tpinned\\n") && s.rows[0].section == "Pinned" && s.at == 0 && s.model().contains("Image 8 × 6")
+    let late = NOW + 8 * 86400
+    provide { std.sys.MemFs } {
+        let effects = s.on("hidden", "", late)
+        assert !effects.contains("drop\t") && [c.kind.clone() for c in s.bar.clips.list] == ["image"]
+        for e in [("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+p")] { let _ = s.on(e.0, e.1, late) }
+        assert s.rows.len() == 1 && s.rows[0].section != "Pinned"
+        assert s.on("hidden", "", late).contains("drop\tab12\n") && s.bar.clips.list.is_empty()
+    }
+}
+
 test "a snippet is made from a text or from the history" {
     let s = session()
     let _ = play(mut s, [("typed", "create snippet"), ("key", "enter"), ("typed", "me@example.com"), ("key", "enter")])

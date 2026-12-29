@@ -9,6 +9,8 @@ priv const MOST_CLIPS: u64 = 1000
 priv const MOST_BYTES: u64 = 4_000_000
 priv const LONGEST_CLIP: u64 = 200_000
 priv const MOST_SHOWN: u64 = 200
+/// The section of what is pinned.
+priv const PINNED: str = "Pinned"
 
 pub struct Clip {
     /// Only for this run of the program.
@@ -20,6 +22,8 @@ pub struct Clip {
     /// The program it came from.
     pub app: str
     pub at: u64
+    /// The user wants to keep it, however old it gets.
+    pub is_pinned: bool = false
 }
 
 pub struct Clips { pub list: Vec<Clip>, priv next: u64 }
@@ -31,19 +35,24 @@ pub fn Clips.load(mut c: Clips, text: str) {
     let newer = c.list.len()
     for line in text.lines() {
         let parts = line.split("\t")
-        if parts.len() != 4 { continue }
+        let is_pinned = parts.len() == 5 && parts[4] == "pinned"
+        if parts.len() != 4 && !is_pinned { continue }
         let what = unescape(parts[3])
         let is_there = false
-        for i in 0..newer { if c.list[i].kind == parts[0] && c.list[i].text == what { is_there = true } }
+        for i in 0..newer {
+            if c.list[i].kind != parts[0] || c.list[i].text != what { continue }
+            is_there = true
+            if is_pinned { c.list[i].is_pinned = true }
+        }
         if is_there { continue }
-        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, text: move what })
+        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, text: move what, is_pinned })
         c.next += 1
     }
 }
 
 pub fn Clips.text(c: Clips) -> str {
     let out = ""
-    for clip in c.list { out.push("${clip.kind}\t${clip.app}\t${clip.at}\t${escape(clip.text)}\n") }
+    for clip in c.list { out.push("${clip.kind}\t${clip.app}\t${clip.at}\t${escape(clip.text)}${if clip.is_pinned { "\tpinned" } else { "" }}\n") }
     out
 }
 
@@ -52,10 +61,11 @@ pub fn Clips.add(mut c: Clips, kind: str, app: str, text: str, now: u64) -> bool
     if text.trim().is_empty() || text.len() > LONGEST_CLIP { return false }
     let what = if kind != "text" { kind.clone() } else if is_link(text.trim()) { "link" } else if color_of(text.trim()).is_some() { "color" } else { "text" }
     let from = app.replace("\t", " ")
+    let is_pinned = false
     // What bbar pastes comes back as a copy, and would seem to come from the program that got it.
-    for clip in c.list { if clip.kind == what && clip.text == text { from = clip.app.clone() } }
+    for clip in c.list { if clip.kind == what && clip.text == text { from = clip.app.clone(); is_pinned = clip.is_pinned } }
     c.list.retain { clip => clip.kind != what || clip.text != text }
-    let _ = try c.list.insert(0, Clip { serial: c.next, kind: move what, text: text.clone(), app: move from, at: now })
+    let _ = try c.list.insert(0, Clip { serial: c.next, kind: move what, text: text.clone(), app: move from, at: now, is_pinned })
     c.next += 1
     true
 }
@@ -64,10 +74,12 @@ pub fn Clips.add(mut c: Clips, kind: str, app: str, text: str, now: u64) -> bool
 pub fn Clips.tidy(mut c: Clips, now: u64) -> Vec<str> {
     let unused: Vec<str> = []
     let bytes: u64 = 0
+    let count: u64 = 0
     let kept: Vec<Clip> = []
     for clip in c.list {
-        bytes += clip.text.len()
-        if !clip.is_old(now) && kept.len() < MOST_CLIPS && bytes <= MOST_BYTES {
+        // What is pinned takes no room from the others.
+        if !clip.is_pinned { bytes += clip.text.len(); count += 1 }
+        if clip.is_pinned || !clip.is_old(now) && count <= MOST_CLIPS && bytes <= MOST_BYTES {
             kept.push(clip.clone())
         } else if clip.kind == "image" {
             unused.push(clip.file())
@@ -100,12 +112,14 @@ pub fn Clips.find(c: Clips, id: str) -> Option<Clip> {
     .None
 }
 
-/// Everything with all of the words in it. `image`, `link` and the program count as words, too.
+/// Everything with all of the words in it, and what is pinned first. `image`, `link` and the program count as words, too.
 pub fn Clips.rows(c: Clips, typed: str, now: u64, zone: i64) -> Vec<Row> {
     let words = std.text.split_whitespace(typed)
     let today = day_of(now, zone)
     let out: Vec<Row> = []
-    for clip in c.list {
+    let list = [clip.clone() for clip in c.list if clip.is_pinned]
+    for clip in c.list { if !clip.is_pinned { list.push(clip.clone()) } }
+    for clip in list {
         if out.len() >= MOST_SHOWN { break }
         if !words.is_empty() {
             let text = std.text.lower(clip.text)
@@ -115,7 +129,7 @@ pub fn Clips.rows(c: Clips, typed: str, now: u64, zone: i64) -> Vec<Row> {
             if !is_fit { continue }
         }
         let day = day_of(clip.at, zone)
-        let section = if day >= today { "Today" } else if day + 1 == today { "Yesterday" } else { long_date(std.time.civil_from_days(day)) }
+        let section = if clip.is_pinned { PINNED } else if day >= today { "Today" } else if day + 1 == today { "Yesterday" } else { long_date(std.time.civil_from_days(day)) }
         out.push(Row { section: move section, kind: "clip", icon: "clip-${clip.kind}", id: "${clip.serial}", title: clip.title(), detail: "", left: if clip.kind == "color" { first_line(clip.text) } else { "" } })
     }
     out
@@ -126,7 +140,7 @@ priv fn is_link(text: str) -> bool {
 }
 
 pub fn clips() -> Plugin {
-    Plugin { name: "clips", title: "Clipboard History", about: "what you copied in the last 7 days", icon: "clipboard", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
+    Plugin { name: "clips", title: "Clipboard History", about: "what you copied in the last 7 days, and what you pinned", icon: "clipboard", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
 }
 
 priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
@@ -145,7 +159,10 @@ priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
             if head.len() == 2 && b.clips.add(head[0], head[1], text[end + 1..text.len()].clone(), now) { b.tidy_clips(now, true) }
         }
         // The window reads nothing that is copied while this is off.
-        "start" | "settings" => b.effects.push("follow\t${if b.settings.is_on("clips") { "on" } else { "off" }}\n")
+        "start" | "settings" => {
+            b.effects.push("follow\t${if b.settings.is_on("clips") { "on" } else { "off" }}\n")
+            if event == "start" { b.tidy_clips(now, false) }
+        }
         // The window opened or closed.
         "windows" | "hidden" => b.tidy_clips(now, false)
         _ => ()
@@ -179,6 +196,7 @@ priv fn clip_actions(row: Row) -> Vec<Action> {
     let list = [Action { id: "paste", title: "Paste", icon: "clipboard", keys: "enter" }, Action { id: "copy", title: "Copy", icon: "copy", keys: "ctrl+enter" }]
     if row.icon == "clip-link" { list.push(Action { id: "open", title: "Open Link", icon: "globe", keys: "ctrl+o" }) }
     if row.icon != "clip-image" && row.icon != "clip-files" { list.push(Action { id: "ask:keyword", title: "Save as Snippet…", icon: "snippet", keys: "ctrl+s" }) }
+    list.push(Action { id: "pin", title: if row.section == PINNED { "Unpin" } else { "Pin" }, icon: "bookmark", keys: "ctrl+p" })
     list.push(Action { id: "delete", title: "Delete from History", icon: "trash", keys: "ctrl+shift+x" })
     list
 }
@@ -195,6 +213,11 @@ priv fn act_on_clip(mut b: Bar, row: Row, action: str) -> str {
         b.clips.list.retain { c => c.serial != clip.serial }
         b.keep_clips()
         return if clip.kind == "image" { "drop\t${clip.file()}\nrefresh\n" } else { "refresh\n" }
+    }
+    if action == "pin" {
+        for i in 0..b.clips.list.len() { if b.clips.list[i].serial == clip.serial { b.clips.list[i].is_pinned = !clip.is_pinned } }
+        b.keep_clips()
+        return "refresh\n"
     }
     if action == "open" { return run("open", clip.text.trim(), "The link") }
     let (kind, file) = match clip.kind { "image" => ("image", clip.file()), "files" => ("files", ""), _ => ("text", "") }

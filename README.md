@@ -15,7 +15,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Apps from the Start menu, open windows, and bookmarks of Brave and LibreWolf
 - Files on all your drives, with searches such as `kind:image larger:5m`
 - Running programs and ports: `port 3000` shows who has it and can stop it
-- Clipboard history of the last 7 days
+- Clipboard history of the last 7 days, where `Ctrl+P` pins what should stay
 - Emoji: `Search Emoji` finds them by English and German words, such as `heart` or `daumen hoch`
 - Quicklinks: `Create Quicklink` keeps an address such as `github.com/search?q={query}` under a keyword, and then `gh rust` searches there
 - Snippets: `"email` and a space write your address in any program, and `{date}` and `{time}` in a snippet become today and now
@@ -63,7 +63,7 @@ Scripts run with your rights, so only add ones you trust. One that writes someth
 
 ## Privacy
 
-bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for your Windows account, lasts 7 days, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.
+bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for your Windows account, lasts 7 days except for what you pin, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.
 
 ## Build it yourself
 

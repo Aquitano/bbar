@@ -11,7 +11,7 @@ use rune::ClipboardImage;
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
-/// A day more than the core keeps anything.
+/// A day more than the core keeps anything that is not pinned.
 const LONGEST_KEPT: Duration = Duration::from_secs(8 * 86400);
 /// The file with all texts. The images have names of 16 digits beside it.
 const HISTORY: &str = "history";
@@ -53,7 +53,6 @@ impl Vault {
         let folder = folder.join("clips");
         // Without the folder the history ends with this program.
         let _ = std::fs::create_dir_all(&folder);
-        forget_old(&folder);
         let (jobs, work) = mpsc::channel();
         let place = folder.clone();
         std::thread::spawn(move || {
@@ -103,6 +102,10 @@ impl Vault {
     pub fn history(&mut self) -> String {
         let history = self.read_history();
         self.is_unread = history.is_err();
+        // Only a history that can be read says which images are pinned.
+        if let Ok(history) = &history {
+            forget_old(&self.folder, history);
+        }
         history.unwrap_or_default()
     }
 
@@ -141,9 +144,14 @@ impl Vault {
     }
 }
 
-/// Deletes what no history knows anymore, for example after a crash.
-fn forget_old(folder: &Path) {
+/// Deletes what the history does not know anymore, for example after a crash.
+fn forget_old(folder: &Path, history: &str) {
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        // The text of an image is its name, a space and its size.
+        if name == HISTORY || history.contains(&format!("\t{name} ")) {
+            continue;
+        }
         let age = file.metadata().and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok());
         if age.is_some_and(|age| age > LONGEST_KEPT) {
             let _ = std::fs::remove_file(file.path());
@@ -286,13 +294,20 @@ mod tests {
     }
 
     #[test]
-    fn only_old_files_are_forgotten() {
+    fn only_old_files_that_the_history_does_not_know_are_forgotten() {
+        const PINNED: &str = "text\tA\t1\tmine\tpinned\nimage\tA\t1\tpicture 8 × 6\tpinned\n";
         let folder = tempfile::tempdir().unwrap();
-        let (old, new) = (folder.path().join("old"), folder.path().join("new"));
-        assert!(write(&old, b"a") && write(&new, b"b"));
+        let mut vault = Vault::open(folder.path());
+        let [history, picture, old, new] = [HISTORY, "picture", "old", "new"].map(|name| vault.file(name));
+        assert!(write(&history, PINNED.as_bytes()) && write(&picture, b"a") && write(&old, b"b") && write(&new, b"c"));
         let past = std::time::SystemTime::now() - LONGEST_KEPT - Duration::from_secs(60);
-        std::fs::File::options().write(true).open(&old).unwrap().set_modified(past).unwrap();
-        forget_old(folder.path());
-        assert!(!old.exists() && new.exists());
+        for file in [&history, &picture, &old] {
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(past).unwrap();
+        }
+        assert_eq!(vault.history(), PINNED);
+        assert!(history.exists() && picture.exists() && !old.exists() && new.exists());
+        std::fs::write(&history, b"broken").unwrap();
+        assert_eq!(vault.history(), "");
+        assert!(picture.exists());
     }
 }
