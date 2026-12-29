@@ -16,7 +16,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Files on all your drives, with searches such as `kind:image larger:5m`
 - Running programs and ports: `port 3000` shows who has it and can stop it
 - Clipboard history of the last 7 days, where `Ctrl+P` pins what should stay
-- Copied text in another form: formatted JSON, upper case, or a link without its tracking, from the history or for the last copy with `Paste in Upper Case` and the like
+- Copied text in another form: formatted JSON, upper case, or a link without its tracking, from the history or for the last copy with `Upper Case` and the like
 - Timers and alarms: `timer 25m`, `10 min tea` or `alarm 14:30`, with a notification at the end. `Timers` shows what is running and stops it
 - Emoji: `Search Emoji` finds them by English and German words, such as `heart` or `daumen hoch`
 - Quicklinks: `Create Quicklink` keeps an address such as `github.com/search?q={query}` under a keyword, and then `gh rust` searches there

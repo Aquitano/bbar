@@ -36,12 +36,16 @@ test "only what fits a copied text is offered, and the result is pasted or copie
     ]
     for c in cases { let list = Clips.new(); assert list.add("text", "", c.0, NOW) && list.list[0].changes == c.1 }
     let s = session()
+    // Enter pastes at once, so these stay behind what a search for something else means.
+    let _ = play(mut s, [("typed", "paste")])
+    assert s.rows[0].title == "Clipboard History"
+    let _ = play(mut s, [("hidden", "")])
     let _ = play(mut s, [("typed", "minify"), ("key", "enter")])
-    assert s.notice == "The last copy is nothing for “Paste JSON on One Line”"
+    assert s.notice == "The last copy is nothing for “JSON on One Line”"
     let _ = play(mut s, [("clip", "text\tEditor\n{\"a\": 1}"), ("typed", "minify")])
     assert play(mut s, [("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\t{\"a\":1}\n"
     assert play(mut s, [("typed", "minify"), ("key", "ctrl+enter")]) == "used\nhide\nput\tcopy\ttext\t\t{\"a\":1}\n"
     let _ = play(mut s, [("hidden", ""), ("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+k")])
-    assert s.model().contains("\naction\tPaste Formatted JSON\t") && !s.model().contains("Upper Case")
-    assert play(mut s, [("typed-action", "formatted"), ("key", "enter")]).ends_with("put\tpaste\ttext\t\t{\\n  \"a\": 1\\n}\n")
+    assert s.model().contains("\naction\tPaste as Pretty JSON\t") && !s.model().contains("Upper Case")
+    assert play(mut s, [("typed-action", "pretty"), ("key", "enter")]).ends_with("put\tpaste\ttext\t\t{\\n  \"a\": 1\\n}\n")
 }

@@ -7,13 +7,13 @@ pub const CHANGE: str = "change:"
 pub struct Change { pub name: str, pub title: str, pub words: str }
 
 pub const CHANGES: [Change; 7] = [
-    Change { name: "json", title: "Paste Formatted JSON", words: "format pretty indent formatieren" },
-    Change { name: "json-line", title: "Paste JSON on One Line", words: "minify compact" },
-    Change { name: "clean", title: "Paste Link without Tracking", words: "clean url utm remove parameters" },
-    Change { name: "upper", title: "Paste in Upper Case", words: "capital uppercase grossbuchstaben großbuchstaben" },
-    Change { name: "lower", title: "Paste in Lower Case", words: "small lowercase kleinbuchstaben" },
-    Change { name: "join", title: "Paste Lines as One", words: "join one line zeilen verbinden" },
-    Change { name: "trim", title: "Paste without Outer Spaces", words: "trim strip leerzeichen" },
+    Change { name: "json", title: "Pretty JSON", words: "format indent formatieren" },
+    Change { name: "json-line", title: "JSON on One Line", words: "minify compact" },
+    Change { name: "clean", title: "Clean Link", words: "tracking url utm remove parameters" },
+    Change { name: "upper", title: "Upper Case", words: "capital uppercase grossbuchstaben großbuchstaben" },
+    Change { name: "lower", title: "Lower Case", words: "lowercase kleinbuchstaben" },
+    Change { name: "join", title: "Joined Lines", words: "one zeilen verbinden" },
+    Change { name: "trim", title: "Trimmed Text", words: "strip spaces leerzeichen" },
 ]
 
 /// The names of the changes that are worth offering for a text of the history.

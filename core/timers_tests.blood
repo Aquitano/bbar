@@ -11,6 +11,7 @@ test "a timer is understood in the ways people type it" {
     let cases = [
         ("timer 10 min", "Timer for 10 minutes, until 09:10"), ("10 min tea", "Timer for 10 minutes: tea, until 09:10"), ("timer 25m", "Timer for 25 minutes, until 09:25"), ("wecker 5 min", "Timer for 5 minutes, until 09:05"),
         ("timer 10", "Timer for 10 minutes, until 09:10"), ("Timer 1h30m Pizza Oven", "Timer for 1 hour 30 minutes: Pizza Oven, until 10:30"), ("timer 1 h 30 min 2 eggs", "Timer for 1 hour 30 minutes: 2 eggs, until 10:30"), ("90 sekunden Ei", "Timer for 1 minute 30 seconds: Ei, until 09:01"),
+        ("timer 1h 30", "Timer for 1 hour 30 minutes, until 10:30"), ("timer 1 h 30 tea", "Timer for 1 hour 30 minutes: tea, until 10:30"), ("timer 1h30", "Timer for 1 hour 30 minutes, until 10:30"), ("timer 60 min 20 eggs", "Timer for 1 hour: 20 eggs, until 10:00"),
         ("20min", "Timer for 20 minutes, until 09:20"), ("timer 20 h", "Timer for 20 hours, until 2027-01-16 05:00"),
         ("alarm 14:30", "Alarm at 14:30, in 5 hours 30 minutes"), ("wecker 7:00 Uni", "Alarm at 2027-01-16 07:00: Uni, in 22 hours"), ("alarm 3 pm call", "Alarm at 15:00: call, in 6 hours"), ("alarm 9:00", "Alarm at 2027-01-16 09:00, in 1 day"),
     ]
@@ -18,7 +19,7 @@ test "a timer is understood in the ways people type it" {
 }
 
 test "other searches start no timer" {
-    for text in ["timer", "timer x", "timer 0", "timer 10x", "timer 999 h", "timer 1.5 h", "alarm", "alarm 7", "alarm 25:00", "alarm clock", "5 m", "3 h", "10 minecraft", "7-zip", "90 min in h", "90 min in", "10 minutes ago", "10 min * 3", "14:30", "mini", "min 10", "2 stundenplan", "10"] { assert "$text: ${offered(text)}" == "$text: no" }
+    for text in ["timer", "timer x", "timer 0", "timer 10x", "timer 5min30", "timer 90s30", "timer 999 h", "timer 1.5 h", "alarm", "alarm 7", "alarm 25:00", "alarm clock", "5 m", "3 h", "10 minecraft", "7-zip", "90 min in h", "90 min in", "10 minutes ago", "10 min * 3", "14:30", "mini", "min 10", "2 stundenplan", "10"] { assert "$text: ${offered(text)}" == "$text: no" }
 }
 
 test "an alarm rings when the clocks say so, also after they changed" {

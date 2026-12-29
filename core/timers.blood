@@ -133,8 +133,10 @@ priv fn wanted(text: str, is_view: bool, now: u64, place: Place) -> Option<Timer
         let unit = if at + 1 < words.len() { std.text.lower(words[at + 1]) } else { "" }
         if span_of(word) is .Some(n) { length += n; at += 1 } else if seconds_in(unit).is_some() && span_of("$word$unit") is .Some(n) { length += n; at += 2 } else { break }
     }
+    // In `1h 30` the 30 are minutes.
+    if at > start && at < words.len() && words[at].len() == 2 && is_in_hours(std.text.lower(std.text.join(words.slice(start, at), ""))) && span_of("${words[at]}m") is .Some(n) { length += n; at += 1 }
     // `timer 10` means minutes, but 10 o'clock is as likely for an alarm.
-    if at == start && (is_named || is_view) && !is_alarm && span_of("${next}m") is .Some(n) { length = n; at += 1 }
+    if at == start && (is_named || is_view) && !is_alarm && (is_in_hours(next) || is_in_hours("${next}h")) && span_of("${next}m") is .Some(n) { length = n; at += 1 }
     if length < 1 || length > LONGEST_TIMER { return .None }
     let label = label_from(words, at)
     if !is_named && !is_view {
@@ -150,6 +152,13 @@ priv fn wanted(text: str, is_view: bool, now: u64, place: Place) -> Option<Timer
 }
 
 priv fn label_from(words: Vec<str>, at: u64) -> str { first_line(std.text.join(words.slice(std.num.min(at, words.len()), words.len()), " ")) }
+
+/// Whether hours are the only unit in `1h30`, so that what has none can only be minutes.
+priv fn is_in_hours(word: str) -> bool {
+    let unit = std.bytes.Bytes.new()
+    for i in 0..word.len() { if !is_digit(word.byte(i)) { unit.push_byte(word.byte(i)) } }
+    seconds_in(std.text.from_utf8_lossy(unit)) is .Some(3600)
+}
 
 /// The seconds of `90s` and `1h30m`, or `None` when there is anything else in it.
 priv fn span_of(word: str) -> Option<i64> {

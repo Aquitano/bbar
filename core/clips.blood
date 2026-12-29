@@ -187,7 +187,7 @@ priv const CLEAR: str = "bbar:clear-clips"
 priv fn clip_commands() -> Vec<Item> {
     let list = [
         command("show:clips", "Clipboard History", "Clipboard", "clipboard", "copy paste zwischenablage verlauf"),
-        Item { is_final: true, ..command(CLEAR, "Clear Clipboard History", "Clipboard", "trash", "delete copy paste zwischenablage") },
+        Item { is_final: true, ..command(CLEAR, "Clear Clipboard History and Pins", "Clipboard", "trash", "delete copy paste zwischenablage") },
     ]
     for c in CHANGES { list.push(command("$CHANGE${c.name}", c.title, "Last Copy", "clipboard", c.words)) }
     list
@@ -203,7 +203,7 @@ priv fn clip_actions(row: Row) -> Vec<Action> {
     let list = [Action { id: "paste", title: "Paste", icon: "clipboard", keys: "enter" }, Action { id: "copy", title: "Copy", icon: "copy", keys: "ctrl+enter" }]
     if row.icon == "clip-link" { list.push(Action { id: "open", title: "Open Link", icon: "globe", keys: "ctrl+o" }) }
     if row.icon != "clip-image" && row.icon != "clip-files" { list.push(Action { id: "ask:keyword", title: "Save as Snippet…", icon: "snippet", keys: "ctrl+s" }) }
-    for c in CHANGES { if row.right.split(" ").contains(c.name) { list.push(Action { id: "$CHANGE${c.name}", title: c.title.clone(), icon: "text", keys: "" }) } }
+    for c in CHANGES { if row.right.split(" ").contains(c.name) { list.push(Action { id: "$CHANGE${c.name}", title: "Paste as ${c.title}", icon: "text", keys: "" }) } }
     list.push(Action { id: "pin", title: if row.section == PINNED { "Unpin" } else { "Pin" }, icon: "bookmark", keys: "ctrl+p" })
     list.push(Action { id: "delete", title: "Delete from History", icon: "trash", keys: "ctrl+shift+x" })
     list
