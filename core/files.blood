@@ -8,7 +8,12 @@ priv const START: str = "bbar:files"
 priv const DISK: str = "bbar:disk"
 
 pub fn files() -> Plugin {
-    Plugin { name: "files", title: "Files", about: "through blood-tree", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, ..idle() }
+    Plugin { name: "files", title: "Files", about: "through blood-tree", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, on: on_files, ..idle() }
+}
+
+/// File search should be there before anyone looks for a file, also after a restart.
+priv fn on_files(mut b: Bar, event: str, _: str, _: u64) {
+    if event == "start" && b.settings.is_on("files") { b.effects.push("blood-tree\tquiet\n") }
 }
 
 priv fn file_commands() -> Vec<Item> {

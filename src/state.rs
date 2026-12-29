@@ -260,6 +260,7 @@ impl State {
                 "get" => self.get(field(1).to_owned(), field(2).to_owned()),
                 "quit" => tx.quit(),
                 "autostart" => self.toggle_autostart(tx),
+                "blood-tree" if field(1) == "quiet" => _ = std::thread::spawn(files::start_unseen),
                 "blood-tree" => {
                     if let Err(error) = files::start() {
                         self.on("failed", &format!("blood-tree did not start. {error}"), tx);
@@ -573,8 +574,8 @@ impl State {
     }
 
     fn toggle_autostart(&mut self, tx: &mut Tx) {
-        let is_on = rune::login_item::status().is_enabled();
-        let done = if is_on { rune::login_item::disable() } else { rune::login_item::enable_with(&crate::login()) };
+        let is_on = rune::login_item::status_with(&crate::login()).is_enabled();
+        let done = if is_on { rune::login_item::disable_with(&crate::login()) } else { rune::login_item::enable_with(&crate::login()) };
         self.tell_autostart(tx);
         match done {
             Ok(_) => self.on("say", if is_on { "bbar no longer starts with Windows" } else { "bbar now starts with Windows" }, tx),
@@ -656,7 +657,7 @@ impl State {
 }
 
 fn starts_itself() -> &'static str {
-    if rune::login_item::status().is_enabled() { "1" } else { "0" }
+    if rune::login_item::status_with(&crate::login()).is_enabled() { "1" } else { "0" }
 }
 
 /// Does what a `run` effect says.
