@@ -37,12 +37,12 @@ test "names and sums are no dates" {
 }
 
 test "no text makes the dates trap" {
-    let parts = ["1", "24", "999999", ".", "12.", "in", "to", "-", "+", "days", "weeks", "until", "since", "dec", "monday", "next", "tokyo", "time", "3pm", "25:99", "ago", "from", "now", "2026-02-30", "ä", "utc", "unix", ":", "am", "years", "months", "0"]
+    let parts = ["1", "24", "999999", ".", "12.", "in", "to", "-", "+", "days", "weeks", "until", "since", "dec", "monday", "next", "tokyo", "time", "3pm", "25:99", "ago", "from", "now", "2026-02-30", "ä", "utc", "unix", ":", "am", "years", "months", "0", "business", "between", "and"]
     let state: u64 = 7
     let count: u64 = 0
     for _ in 0..6000 {
         let text = ""
-        for _ in 0..5 {
+        for _ in 0..(state >> 40) % 5 + 1 {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
             text.push(parts[(state >> 33) % parts.len()])
             if state >> 62 != 0 { text.push(" ") }
