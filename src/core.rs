@@ -204,8 +204,8 @@ impl Typist {
     }
 
     pub fn learn(&mut self, snippets: &str) {
-        // An expansion is a number of up to 3 digits, a tab and one of these texts.
-        self.buffer.resize(snippets.len() + 8, 0);
+        // An expansion is a number of up to 3 digits, a tab and one of these texts, where a date takes more room than `{date}`.
+        self.buffer.resize(snippets.len() * 2 + 8, 0);
         // SAFETY: the pointer and its length belong to one string, which outlives the call.
         unsafe { ffi::bb_typist_learn(self.handle, snippets.as_ptr(), snippets.len()) };
     }
@@ -274,6 +274,9 @@ mod tests {
         let typed: Vec<_> = "\"mail ".chars().map(|letter| typist.key(&letter.to_string())).collect();
         assert_eq!(typed.last().unwrap(), &Some((5, "a\nb".to_owned())));
         assert_eq!(typist.key("x"), None);
+        typist.learn(&format!("d\t{}\n", "{date}".repeat(50)));
+        let typed: Vec<_> = "\"d ".chars().map(|letter| typist.key(&letter.to_string())).collect();
+        assert!(matches!(typed.last().unwrap(), Some((2, dates)) if dates.len() == 500 && dates.starts_with("20")));
     }
 
     /// Presses the keys that open a view of bbar's own.

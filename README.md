@@ -18,7 +18,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Clipboard history of the last 7 days
 - Emoji: `Search Emoji` finds them by English and German words, such as `heart` or `daumen hoch`
 - Quicklinks: `Create Quicklink` keeps an address such as `github.com/search?q={query}` under a keyword, and then `gh rust` searches there
-- Snippets: `"email` and a space write your address in any program
+- Snippets: `"email` and a space write your address in any program, and `{date}` and `{time}` in a snippet become today and now
 - Answers to `12*7+3`, `50 usd in chf`, `days until 24 dec` and `15:00 berlin in tokyo`
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
 

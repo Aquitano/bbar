@@ -32,6 +32,8 @@ pub struct Place {
     pub money: str = "EUR"
     /// How many seconds the clocks are ahead of UTC.
     pub zone: i64 = 0
+    /// When the last event came.
+    pub now: u64 = 0
 }
 
 /// Something with a name that can be opened.

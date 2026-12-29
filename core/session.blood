@@ -71,6 +71,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     let out = ""
+    s.bar.place.now = now
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
     // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
     if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
@@ -177,7 +178,7 @@ priv fn Session.hint(s: Session) -> str {
         "hotkey" => "Press the new keys, or Esc to keep ${label(s.bar.usage.hotkey)}"
         "keys" => "Press keys for ${p.row.title}, Backspace for none, or Esc"
         "alias" => "Type a short name for ${p.row.title}…"
-        "text" => "Type the text of the snippet…"
+        "text" => "Type the text of the snippet, also with {date} or {time}…"
         "address" => "Type an address, such as github.com/search?q={query}…"
         "link" => "Type a keyword, such as gh…"
         _ => "Type a keyword, such as email…"

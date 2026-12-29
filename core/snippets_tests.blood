@@ -37,6 +37,14 @@ test "code and words stay what they are" {
     assert type_all(mut t, "il ").is_empty()
 }
 
+test "a snippet has the day and the time in it, and everything else as it is" {
+    assert filled("{date}, {time}: {date}", FRIDAY, 3600) == "2027-01-15, 09:00: 2027-01-15"
+    for text in ["", "fn {name}(date) {}", "{ date }", "{Date} $${time", "a\n\t{}"] { assert filled(text, FRIDAY, 3600) == text }
+    let s = session()
+    let _ = play(mut s, [("typed", "create snippet"), ("key", "enter"), ("typed", "Report {date}"), ("key", "enter"), ("typed", "rep"), ("key", "enter"), ("typed", "rep")])
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\tReport 2027-01-15\n"
+}
+
 test "text survives its file" {
     let s = Snippets.none()
     s.set("a", "1\t2\n\\n C:\\new")
