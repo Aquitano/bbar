@@ -285,6 +285,8 @@ impl State {
                 "get" => self.get(field(1).to_owned(), field(2).to_owned()),
                 "quit" => tx.quit(),
                 "autostart" => self.toggle_autostart(tx),
+                #[cfg(windows)]
+                "blood-tree" if field(1) == "quiet" => _ = std::thread::spawn(files::start_unseen),
                 "blood-tree" => {
                     if let Err(error) = files::start() {
                         self.on("failed", &format!("blood-tree did not start. {error}"), tx);
