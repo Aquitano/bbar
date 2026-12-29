@@ -28,6 +28,12 @@ test "what people type is answered as they mean it" {
         ("100 Mb in MB", "12.5 MB"), ("8 Gb in GB", "1 GB"), ("8 gb in mb", "8,000 MB"), ("1 stunde in minuten", "60 min"), ("2 wochen in tagen", "14 days"), ("3 fuß in cm", "91.44 cm"), ("10\" in cm", "25.4 cm"), ("8 fl oz in ml", "236.5882 ml"),
         ("20 pounds in euro", "25 EUR"), ("100 euros in pounds", "80 GBP"), ("20 pounds in kg", "9.0718 kg"),
         ("floor(0.57*100)", "57"), ("ceil(0.07*100)", "7"), ("round(1.005*100)/100", "1.01"), ("sin(pi)", "0"), ("1/3000000", "3.333333333e-7"), ("2+2=", "4"), ("=2+2", "4"), ("12 x 4", "48"), ("09 + 1", "10"), ("100 Kb in KB", "12.5 KB"), ("sin(10*pi)", "0"),
+        ("20% off 150", "120"), ("20 % off 150 eur", "120 EUR"), ("20% rabatt auf 150", "120"), ("10 + 20% off 150", "130"), ("20 percent of 50", "10"),
+        ("25 is what % of 200", "12.5%"), ("what percent of 200 is 25", "12.5%"), ("what % is 25 of 200", "12.5%"), ("25 sind wie viel prozent von 200", "12.5%"), ("wieviel % sind 25 von 200", "12.5%"), ("500 m is what % of 2 km", "25%"),
+        ("15% tip on 80", "12"), ("18% tip on 45.55", "8.2"), ("15% trinkgeld auf 80 eur", "12 EUR"),
+        ("5!", "120"), ("0!", "1"), ("3!+1", "7"), ("-3!", "-6"), ("5!/3!", "20"), ("fakultät von 5", "120"), ("factorial 10", "3,628,800"),
+        ("business days between 4 jan 2027 and 11 jan 2027", "5 business days"), ("arbeitstage zwischen 1.1.2027 und 1.2.2027", "21 business days"), ("business days until friday", "4 business days"),
+        ("arbeitstage bis 4.1.2027", "5 business days"), ("weekdays since 25 dec 2026", "1 business day"), ("working days from 2 jan 2027 to 3 jan 2027", "0 business days"), ("days between 1 jan and 31 jan", "30 days"),
         ("#336699", "rgb(51, 102, 153)"), ("rgb( 0 0 0 )", "#000000"),
     ]
     for c in cases { assert "${c.0} = ${said(c.0)}" == "${c.0} = ${c.1}" }
@@ -37,6 +43,7 @@ test "names, versions and half a question stay a search" {
     for text in [
         "24/7", "0664-123-456", "1-800-555-0199", "1.2.3", "3.11.4", "2026-02-29", "php 8", "cad 2024", "try windows 11", "4x", "1920x1080", "16x9", "7-zip", "may", "3d paint", "windows 11", "covid-19", "c-3po", "rtx 4090", "192.168.0.1", "2.0.1", "+43 664 1234567", "may 2027",
         "1 password", "2 m", "5 kg of flour", "cos i can", "report-2026.pdf", "#2026", "25:00 in tokyo", "29 february 2100",
+        "20% off", "50% offset", "take 5!", "2.5!", "171!", "3!!", "25 is what", "25 is what % of 0", "what % of 200", "is 5", "business days", "business plan 2027", "15% tip", "5 km is what % of 3 kg",
     ] { assert said(text) == "no" }
 }
 

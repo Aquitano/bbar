@@ -68,6 +68,7 @@ glyphs! {
     "windows" BLUE, r#"<rect x="4" y="8" width="12" height="11" rx="2"/><path d="M8 8V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2"/>"#
     "close" SLATE, r#"<path d="M7 7l10 10M17 7L7 17"/>"#
     "code" SLATE, r#"<path d="M8.5 7.500L4 12l4.5 4.500M15.5 7.500L20 12l-4.500 4.500M13.300 5.500l-2.600 13"/>"#
+    "emoji" AMBER, r#"<circle cx="12" cy="12" r="8"/><path d="M8.500 14a4 4 0 0 0 7 0M9.300 9.500v.5M14.700 9.500v.5"/>"#
     "text" SLATE, r#"<path d="M5 7h14M5 12h14M5 17h8"/>"#
     "terminal" SLATE, r#"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 9.500l3 2.5-3 2.500M13 15h3.5"/>"#
 }
@@ -223,6 +224,8 @@ pub fn initial(row: &Row) -> String {
     let name = Path::new(&row.title);
     match row.kind.as_str() {
         "file" => name.extension().map_or_else(String::new, |e| e.to_string_lossy().chars().take(1).collect::<String>().to_uppercase()),
+        // It is its own picture.
+        "emoji" => row.id.clone(),
         _ => row.title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(),
     }
 }

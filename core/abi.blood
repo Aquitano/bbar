@@ -70,8 +70,16 @@ pub fn c_typist_learn(handle: u64, text: [u8]) {
 @export("bb_typist_key")
 pub fn c_typist_key(handle: u64, key: [u8], mut out: [u8]) -> u64 {
     let typed = std.text.from_utf8_lossy(key)
-    match std.hot.try_with_box_mut<Typist, str>(handle, { mut t => match t.key(typed) { .Some(e) => "${e.letters}\t${e.text}", .None => "" } }) {
+    match std.hot.try_with_box_mut<Typist, str>(handle, { mut t =>
+        match t.key(typed) { .Some(e) => "${e.letters}\t${provide { std.sys.Clock.Live } { filled_now(e.text) }}", .None => "" }
+    }) {
         .Some(text) => fill(text, mut out)
         .None => 0
     }
+}
+
+priv fn filled_now(text: str) -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let zone = try std.sys.Clock.zone_offset(now)
+    filled(text, (now.ns / 1_000_000_000).to_u64(), zone.ok() ?? 0)
 }

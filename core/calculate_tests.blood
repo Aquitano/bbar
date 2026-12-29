@@ -53,7 +53,7 @@ test "deep brackets and long text end quickly" {
 }
 
 test "no text makes the calculator trap" {
-    let parts = ["1", "2,5", "0x", "0b2", "(", ")", "+", "-", "*", "/", "%", "^", " ", "in", "to", "km", "c", "hex", "of", "pi", "sqrt", ".", ",", "ä", "°", "²", "9999999999999999999", "m/s"]
+    let parts = ["1", "2,5", "0x", "0b2", "(", ")", "+", "-", "*", "/", "%", "^", " ", "in", "to", "km", "c", "hex", "of", "pi", "sqrt", ".", ",", "ä", "°", "²", "9999999999999999999", "m/s", "!", "off", "is", "what", "tip", "on"]
     let state: u64 = 11
     let broken = ""
     for _ in 0..4000 {

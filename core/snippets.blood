@@ -45,6 +45,12 @@ pub fn Snippets.find(s: Snippets, keyword: str) -> Option<str> {
     .None
 }
 
+/// The text of a snippet with the day and the time in the place of `{date}` and `{time}`.
+pub fn filled(text: str, now: u64, zone: i64) -> str {
+    let day_and_time = when(now, zone).split(" ")
+    text.replace("{date}", day_and_time[0]).replace("{time}", day_and_time[1])
+}
+
 /// A keyword without the sign before it, or `None` when it cannot be one.
 pub fn keyword_of(typed: str) -> Option<str> {
     let word = typed.trim().clone()
@@ -150,7 +156,7 @@ priv fn act_on_snippet(mut b: Bar, row: Row, action: str) -> str {
         b.save_snippets()
         return "refresh\n"
     }
-    put(action, "text", "", b.snippets.find(row.id) ?? "")
+    put(action, "text", "", filled(b.snippets.find(row.id) ?? "", b.place.now, b.place.zone))
 }
 
 priv fn snippet_preview(b: Bar, row: Row) -> Option<Preview> {

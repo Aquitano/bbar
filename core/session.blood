@@ -10,9 +10,9 @@ priv struct Panel { actions: Vec<Action>, at: u64 }
 
 /// What the next text or the next keys are for.
 priv struct Prompt {
-    /// `text` and `keyword` make a snippet and `rename` changes one, `alias` and `keys` name a row, and `hotkey` opens bbar.
+    /// `text` and `keyword` make a snippet and `rename` changes one, `address` and `link` make a quicklink, `alias` and `keys` name a row, and `hotkey` opens bbar.
     what: str
-    /// What it is about: a row to name, or a snippet with its text in `detail`.
+    /// What it is about: a row to name, or a snippet or quicklink with its text or address in `detail`.
     row: Row
 }
 
@@ -71,6 +71,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     let out = ""
+    s.bar.place.now = now
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
     // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
     if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
@@ -177,7 +178,9 @@ priv fn Session.hint(s: Session) -> str {
         "hotkey" => "Press the new keys, or Esc to keep ${label(s.bar.usage.hotkey)}"
         "keys" => "Press keys for ${p.row.title}, Backspace for none, or Esc"
         "alias" => "Type a short name for ${p.row.title}…"
-        "text" => "Type the text of the snippet…"
+        "text" => "Type the text of the snippet, also with {date} or {time}…"
+        "address" => "Type an address, such as github.com/search?q={query}…"
+        "link" => "Type a keyword, such as gh…"
         _ => "Type a keyword, such as email…"
     }
 }
@@ -211,6 +214,16 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
             row.title = "Next: Pick a Keyword"
             row.detail = first_line(typed)
         }
+        "address" => {
+            let .Some(address) = address_of(typed) else { return [] }
+            row.title = "Next: Pick a Keyword"
+            row.detail = move address
+        }
+        "link" => {
+            let .Some(word) = keyword_of(typed) else { return [] }
+            row.title = "Save “${std.text.lower(word)}”"
+            row.detail = p.row.detail.clone()
+        }
         "keyword" | "rename" => {
             let .Some(word) = keyword_of(typed) else { return [] }
             row.title = if snippets.find(word).is_some() { "Replace “$word”" } else { "Save “$word”" }
@@ -221,7 +234,7 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
     [row]
 }
 
-priv fn empty_row(p: Prompt) -> Row { Row { section: if p.what == "alias" { "Short Name" } else { "Snippet" }, kind: "prompt", icon: if p.what == "alias" { "keyboard" } else { "snippet" }, id: "", title: "", detail: "" } }
+priv fn empty_row(p: Prompt) -> Row { Row { section: match p.what { "alias" => "Short Name", "address" | "link" => "Quicklink", _ => "Snippet" }, kind: "prompt", icon: match p.what { "alias" => "keyboard", "address" | "link" => "globe", _ => "snippet" }, id: "", title: "", detail: "" } }
 
 /// Makes the list again, and keeps the row that the user moved to or opened the panel for.
 priv fn Session.refresh(mut s: Session, mut out: str, now: u64) {
@@ -398,8 +411,8 @@ priv fn Session.hold(mut s: Session, mut out: str, keys: str, now: u64) {
     if is_moving { s.key(mut out, keys, now) } else if is_vim || s.is_recording() || keys == "enter" || keys == "escape" { out.push("used\n") }
 }
 
-/// Whether the text of a snippet waits for its keyword. One Backspace too many must not lose it.
-priv fn Session.has_draft(s: Session) -> bool { s.prompt is .Some(p) && p.what == "keyword" }
+/// Whether a text or an address waits for its keyword. One Backspace too many must not lose it.
+priv fn Session.has_draft(s: Session) -> bool { s.prompt is .Some(p) && (p.what == "keyword" || p.what == "link") }
 
 /// One step at a time: what was typed, what was asked for, the view, and then the window.
 priv fn Session.go_back(mut s: Session, mut out: str, now: u64) {
@@ -637,6 +650,17 @@ priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
         "text" => {
             p.row.detail = move typed
             return s.ask(mut out, "keyword", p.row, now)
+        }
+        "address" => {
+            let .Some(address) = address_of(typed) else { return }
+            p.row.detail = move address
+            return s.ask(mut out, "link", p.row, now)
+        }
+        "link" => {
+            let .Some(keyword) = keyword_of(typed) else { return }
+            let word = std.text.lower(keyword)
+            s.bar.set_link(word, p.row.detail)
+            s.say("Type $word${if p.row.detail.contains("{query}") { " and what to search for" } else { " to open it" }}", false)
         }
         _ => {
             let .Some(word) = keyword_of(typed) else { return }

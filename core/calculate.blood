@@ -73,7 +73,36 @@ priv fn tidy(n: f64, most: f64, digits: f64) -> f64 {
 
 priv fn work_out(text: str, has_comma: bool, rates: Rates, money: str) -> Answer fails { NotMath } {
     let r = Reader { tokens: with_pounds(tokens_of(without_equals(text), has_comma)?, rates), at: 0, depth: 0, is_sum: false, rates: rates.clone() }
+    if r.takes(["what/wieviel % of/von", "wie viel % von"]) {
+        let whole = r.sum()?
+        if !r.takes(["is/ist/sind"]) { fail NotMath {} }
+        let part = r.sum()?
+        return share(r, part, whole, has_comma)?
+    }
+    if r.takes(["what/wieviel % is/ist/sind", "wie viel % ist/sind"]) {
+        // Not `sum`, for which 25 of 200 is 5,000.
+        let part = r.negative()?
+        if !r.takes(["of/von"]) { fail NotMath {} }
+        let whole = r.sum()?
+        return share(r, part, whole, has_comma)?
+    }
     let from = r.sum()?
+    if r.takes(["is/ist/sind what/wieviel % of/von", "ist/sind wie viel % von"]) {
+        let whole = r.sum()?
+        return share(r, from, whole, has_comma)?
+    }
+    if from.is_percent && r.takes(["tip/trinkgeld on/of/auf/von"]) {
+        let bill = r.sum()?
+        r.end()?
+        if bill.is_percent { fail NotMath {} }
+        // Nobody pays less than a cent.
+        let tip = std.f64.round(bill.n * from.n) / 100.0
+        let sign = match bill.unit { .Some(u) => " ${u.sign}", .None => "" }
+        return Answer {
+            question: r.question(), shown: "${number(tip, 15, has_comma, true)}$sign", plain: number(tip, 15, has_comma, false),
+            left: "Expression", right: "Total ${number(bill.n + tip, 15, has_comma, true)}$sign",
+        }
+    }
     if r.is_bridge(r.at) {
         r.at += 1
         let target = r.unit()?
@@ -92,6 +121,16 @@ priv fn work_out(text: str, has_comma: bool, rates: Rates, money: str) -> Answer
         question: r.question(), shown: match from.unit { .Some(u) => "$shown ${u.sign_for(shown)}", .None => shown }, plain: number(n, 10, has_comma, false),
         left: "Expression", right: match from.unit { .Some(u) => u.label.clone(), .None => "Result" },
     }
+}
+
+/// How many percent of the whole a part is.
+priv fn share(r: Reader, part: Amount, whole: Amount, has_comma: bool) -> Answer fails { NotMath } {
+    r.end()?
+    if part.is_percent || whole.is_percent || part.unit.is_some() != whole.unit.is_some() { fail NotMath {} }
+    let n = if part.unit is .Some(a) && whole.unit is .Some(b) { change(part.n, a, b)? } else { part.n }
+    if whole.n == 0.0 || !std.f64.is_finite(n / whole.n) { fail NotMath {} }
+    let percent = n / whole.n * 100.0
+    Answer { question: r.question(), shown: "${number(percent, 10, has_comma, true)}%", plain: number(percent, 10, has_comma, false), left: "Expression", right: "Share" }
 }
 
 priv fn converted(r: Reader, from: Amount, target: Unit, has_comma: bool) -> Answer fails { NotMath } {
@@ -161,6 +200,7 @@ priv fn tokens_of(text: str, has_comma: bool) -> Vec<Token> fails { NotMath } {
             let word = std.text.lower(s[from..at])
             // A small b after a large letter is a bit.
             match s[from..at] { "Mb" => { word = "mbit" }, "Gb" => { word = "gbit" }, "Tb" => { word = "tbit" }, "Kb" => { word = "kbit" }, _ => () }
+            if word == "percent" || word == "prozent" { out.push(.Sign('%')); continue }
             // 12 x 4, but 1920x1080 is a size.
             let next = at
             while next < s.len() && s.byte(next) == ' ' { next += 1 }
@@ -175,7 +215,7 @@ priv fn tokens_of(text: str, has_comma: bool) -> Vec<Token> fails { NotMath } {
             out.push(.Word(move word))
         } else {
             match b {
-                '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' => out.push(.Sign(b))
+                '+' | '-' | '*' | '/' | '^' | '%' | '(' | ')' | '!' => out.push(.Sign(b))
                 _ => fail NotMath {}
             }
             at += 1
@@ -251,6 +291,19 @@ priv fn Reader.word_is(r: Reader, word: str) -> bool {
     match r.tokens.get_view(r.at) { .Some(.Word(w)) => w == word, _ => false }
 }
 
+/// Skips one of these phrases if it comes next. A slash stands between words that mean the same.
+priv fn Reader.takes(mut r: Reader, phrases: [str]) -> bool {
+    for phrase in phrases {
+        let words = phrase.split(" ")
+        let is_it = for i in 0..words.len() {
+            let is_next = match r.tokens.get_view(r.at + i) { .Some(.Word(w)) => words[i].split("/").contains(w), .Some(.Sign(b)) => b == '%' && words[i] == "%", _ => false }
+            if !is_next { break false }
+        } else { true }
+        if is_it { r.at += words.len(); return true }
+    }
+    false
+}
+
 priv fn Reader.unit_of(r: Reader, word: str) -> Option<Unit> { if unit_of(word) is .Some(u) { .Some(u) } else { r.rates.unit(word) } }
 
 priv fn Reader.end(r: Reader) fails { NotMath } { if r.at != r.tokens.len() { fail NotMath {} } }
@@ -293,6 +346,12 @@ priv fn Reader.sum(mut r: Reader) -> Amount fails { NotMath } {
 priv fn Reader.product(mut r: Reader) -> Amount fails { NotMath } {
     let left = r.negative()?
     loop {
+        if left.is_percent && r.takes(["off", "rabatt auf/von"]) {
+            let price = r.negative()?
+            if price.is_percent { fail NotMath {} }
+            left = Amount { n: price.n * (100.0 - left.n) / 100.0, unit: price.unit.clone() }
+            continue
+        }
         let sign = r.sign()
         let is_of = r.word_is("of") || r.word_is("von")
         // 2(3 + 4) and 2 pi
@@ -369,6 +428,7 @@ priv fn Reader.single(mut r: Reader) -> Amount fails { NotMath } {
         .Word(w) => {
             if w == "pi" { std.f64.PI } else if w == "e" { std.f64.E } else if is_function(w) {
                 r.is_sum = true
+                let _ = r.takes(["of/von"])
                 let of = r.negative()?
                 if of.unit.is_some() || of.is_percent { fail NotMath {} }
                 apply(w, of.n)
@@ -389,6 +449,11 @@ priv fn Reader.single(mut r: Reader) -> Amount fails { NotMath } {
             if inner.unit.is_some() || inner.is_percent { return inner }
             inner.n
         }
+    }
+    if r.sign() == '!' {
+        r.at += 1
+        r.is_sum = true
+        n = factorial(n)
     }
     // 17 % 5 is what remains, and 17% alone is a share.
     if r.sign() == '%' && !r.starts_value(r.at + 1) {
@@ -419,7 +484,7 @@ priv fn Reader.is_bridge(r: Reader, at: u64) -> bool {
 }
 
 priv fn is_function(word: str) -> bool {
-    match word { "sqrt" | "sin" | "cos" | "tan" | "ln" | "log" | "abs" | "round" | "floor" | "ceil" => true, _ => false }
+    match word { "sqrt" | "sin" | "cos" | "tan" | "ln" | "log" | "abs" | "round" | "floor" | "ceil" | "factorial" | "fakultät" => true, _ => false }
 }
 
 priv fn apply(name: str, of: f64) -> f64 {
@@ -435,8 +500,17 @@ priv fn apply(name: str, of: f64) -> f64 {
         "abs" => std.f64.abs(n)
         "round" => std.f64.round(n)
         "floor" => std.f64.floor(n)
+        "factorial" | "fakultät" => factorial(n)
         _ => std.f64.ceil(n)
     }
+}
+
+/// No number for what has none. 171! is more than an f64 can be.
+priv fn factorial(n: f64) -> f64 {
+    if n < 0.0 || n > 170.0 || n != std.f64.floor(n) { return std.f64.NAN }
+    let out = 1.0
+    for i in 2..n.to_u64() + 1 { out = out * i.to_f64() }
+    out
 }
 
 /// No f64 is exactly π, so its sine is not exactly 0.
@@ -506,16 +580,16 @@ priv fn Reader.question(r: Reader) -> str {
             }
             .Word(w) => {
                 if !glued { out.push(" ") }
-                let is_weak = w == "to" || w == "of" || w == "as" || w == "von" || w == "nach" || w == "in" && i + 1 < tokens.len() && tokens[i + 1] is .Word(_)
+                let is_weak = w == "to" || w == "of" || w == "as" || w == "von" || w == "nach" || w == "is" || w == "on" || w == "off" || w == "auf" || w == "in" && i + 1 < tokens.len() && tokens[i + 1] is .Word(_)
                 let name = if w == "pi" { "π" } else { match r.unit_of(w) { .Some(u) => if u.sign.is_empty() { w } else { u.sign_for(if i > 0 && tokens[i - 1] is .Number { text, .. } { text } else { "" }) }, .None => w } }
                 out.push(if is_weak { "\x01$w\x01" } else { name })
                 glued = is_function(w) && i + 1 < tokens.len() && tokens[i + 1] is .Sign('(')
             }
             .Sign(b) => {
-                let sign = match b { '*' => "×", '/' => "÷", '-' => "−", '+' => "+", '^' => "^", '%' => "%", '(' => "(", _ => ")" }
-                let is_tight = b == '(' || b == ')' || b == '^' || b == '%' && !(i + 1 < tokens.len() && tokens[i + 1] is .Number { .. })
+                let sign = match b { '*' => "×", '/' => "÷", '-' => "−", '+' => "+", '^' => "^", '%' => "%", '(' => "(", '!' => "!", _ => ")" }
+                let is_tight = b == '(' || b == ')' || b == '!' || b == '^' || b == '%' && !(i + 1 < tokens.len() && tokens[i + 1] is .Number { .. })
                 if b == '(' && !glued { out.push(" ") }
-                let is_front = b == '-' && (i == 0 || tokens[i - 1] is .Sign(_) && !(tokens[i - 1] is .Sign(')') || tokens[i - 1] is .Sign('%')))
+                let is_front = b == '-' && (i == 0 || tokens[i - 1] is .Sign(_) && !(tokens[i - 1] is .Sign(')') || tokens[i - 1] is .Sign('!') || tokens[i - 1] is .Sign('%')))
                 out.push(if is_tight || is_front { sign } else { " \x01$sign\x01" })
                 glued = b == '(' || b == '^' || is_front
             }

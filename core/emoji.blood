@@ -1,0 +1,467 @@
+/// Emoji and signs, found by their English names and common German words.
+namespace bbar
+
+/// Nobody reads further, and every letter makes the list again.
+priv const MOST_EMOJI: u64 = 200
+
+/// German words, and the English ones in the list that they stand for.
+priv const GERMAN: str = "lachen|laugh laughing
+lächeln|smile smiling
+grinsen|grin grinning
+weinen|cry crying
+traurig|sad crying
+wütend|angry
+sauer|angry sour lemon
+müde|tired sleepy
+schlafen|sleep sleeping
+krank|sick thermometer
+kotzen|vomiting nauseated
+verliebt|love
+liebe|love
+kuss|kiss
+küssen|kiss
+herz|heart
+angst|fear fearful scared
+überrascht|surprised astonished
+denken|thinking
+nachdenken|thinking
+peinlich|blush embarrassed
+verrückt|crazy zany
+cool|sunglasses
+engel|angel
+teufel|devil
+totenkopf|skull
+geist|ghost
+clown|clown
+roboter|robot
+ausserirdischer|alien
+kacke|poo
+daumen|thumbs
+hoch|up
+runter|down
+hand|hand
+faust|fist
+winken|waving wave
+klatschen|clapping clap
+applaus|clapping
+beten|pray folded
+bitte|please folded
+danke|thanks
+muskel|biceps
+stark|strong
+finger|finger
+auge|eye
+augen|eyes
+ohr|ear
+nase|nose
+mund|mouth
+zunge|tongue
+zahn|tooth
+fuss|foot
+bein|leg
+gehirn|brain
+baby|baby
+kind|child
+junge|boy
+mädchen|girl
+mann|man
+frau|woman
+familie|family
+paar|couple
+schulterzucken|shrugging
+achselzucken|shrugging
+könig|king crown
+königin|queen crown
+prinzessin|princess
+polizei|police
+arzt|doctor health
+lehrer|teacher
+koch|cook
+bauer|farmer
+weihnachten|christmas
+weihnachtsmann|santa
+hexe|witch mage
+zauberer|mage wizard
+hund|dog
+katze|cat
+maus|mouse
+hase|rabbit
+kaninchen|rabbit
+fuchs|fox
+bär|bear
+löwe|lion
+tiger|tiger
+kuh|cow
+schwein|pig
+affe|monkey
+huhn|chicken
+hahn|rooster
+vogel|bird
+adler|eagle
+ente|duck
+eule|owl
+pferd|horse
+einhorn|unicorn
+biene|bee
+käfer|beetle
+schmetterling|butterfly
+schnecke|snail
+spinne|spider
+schlange|snake
+schildkröte|turtle
+frosch|frog
+fisch|fish
+wal|whale
+delfin|dolphin
+hai|shark
+krake|octopus
+elefant|elephant
+schaf|sheep
+ziege|goat
+wolf|wolf
+igel|hedgehog
+dinosaurier|sauropod rex
+baum|tree
+blume|flower
+rose|rose
+sonnenblume|sunflower
+blatt|leaf
+pflanze|seedling plant
+pilz|mushroom
+kaktus|cactus
+sonne|sun
+mond|moon
+stern|star
+sterne|stars
+wolke|cloud
+regen|rain
+regenbogen|rainbow
+regenschirm|umbrella
+schnee|snow snowflake
+schneemann|snowman
+blitz|lightning voltage
+gewitter|lightning
+wind|wind
+feuer|fire
+wasser|water
+tropfen|droplet
+welle|wave
+erde|earth
+welt|world
+berg|mountain
+strand|beach
+insel|island
+wetter|weather
+apfel|apple
+birne|pear bulb
+banane|banana
+erdbeere|strawberry
+kirsche|cherries
+traube|grapes
+traube|grape
+zitrone|lemon
+orange|orange tangerine
+wassermelone|watermelon
+pfirsich|peach
+ananas|pineapple
+kokosnuss|coconut
+tomate|tomato
+kartoffel|potato
+karotte|carrot
+gurke|cucumber
+mais|corn
+paprika|pepper
+zwiebel|onion
+knoblauch|garlic
+salat|salad
+brot|bread
+breze|pretzel
+brezel|pretzel
+käse|cheese
+ei|egg
+fleisch|meat
+wurst|sausage hotdog
+speck|bacon
+pommes|fries
+nudeln|spaghetti noodle
+reis|rice
+suppe|soup
+eis|ice
+kuchen|cake
+torte|cake
+geburtstag|birthday
+schokolade|chocolate
+keks|cookie
+honig|honey
+kaffee|coffee
+tee|teacup tea
+milch|milk
+bier|beer
+wein|wine
+sekt|champagne
+prost|cheers clinking
+saft|juice
+essen|food
+trinken|drink
+messer|knife
+gabel|fork
+löffel|spoon
+teller|plate
+haus|house
+gebäude|building
+schule|school
+krankenhaus|hospital
+kirche|church
+burg|castle
+schloss|castle lock locked
+zelt|tent
+stadt|cityscape city
+auto|automobile
+bus|bus
+zug|train
+bahn|train railway
+strassenbahn|tram
+u-bahn|metro
+fahrrad|bicycle
+motorrad|motorcycle
+lkw|truck
+lastwagen|truck
+traktor|tractor
+feuerwehr|fire engine
+krankenwagen|ambulance
+flugzeug|airplane
+hubschrauber|helicopter
+rakete|rocket
+schiff|ship
+boot|boat
+anker|anchor
+ampel|traffic
+tankstelle|fuel
+koffer|luggage
+urlaub|vacation beach
+reise|travel
+karte|map card
+uhr|clock watch
+zeit|time
+wecker|alarm
+sanduhr|hourglass
+ball|ball
+fussball|soccer
+tennis|tennis
+schwimmen|swimming
+laufen|running
+rennen|running race
+tanzen|dancing
+sport|sport
+pokal|trophy
+medaille|medal
+gewinner|trophy winner
+spiel|game
+würfel|die dice
+puzzle|puzzle
+musik|music musical
+note|musical
+gitarre|guitar
+klavier|piano musical
+trommel|drum
+mikrofon|microphone
+kopfhörer|headphone
+kamera|camera
+film|film movie
+fernseher|television
+handy|mobile
+telefon|telephone phone
+computer|computer laptop
+rechner|computer laptop
+tastatur|keyboard
+drucker|printer
+bildschirm|desktop screen
+batterie|battery
+stecker|plug
+licht|light bulb
+idee|idea
+lampe|lamp bulb
+kerze|candle
+schlüssel|key
+werkzeug|tool tools
+schraube|nut screwdriver
+säge|saw
+schere|scissors
+stift|pencil pen
+buch|book
+bücher|books
+zeitung|newspaper
+brief|envelope
+post|postbox mailbox
+paket|package
+ordner|folder
+kalender|calendar
+büroklammer|paperclip
+müll|wastebasket
+geld|money
+geschenk|gift wrapped
+feier|celebration party
+feiern|celebrate party
+konfetti|confetti
+luftballon|balloon
+feuerwerk|fireworks
+silvester|fireworks champagne
+hochzeit|wedding
+ring|ring
+krone|crown
+hut|hat
+brille|glasses
+hose|jeans
+hemd|shirt
+kleid|dress
+schuh|shoe
+socken|socks
+tasche|bag handbag
+rucksack|backpack
+bett|bed
+stuhl|chair
+sofa|couch
+tür|door
+dusche|shower
+badewanne|bathtub
+toilette|toilet
+klo|toilet
+seife|soap
+medizin|medicine pill
+tablette|pill
+spritze|syringe
+bombe|bomb
+waffe|weapon
+schwert|dagger
+schild|shield
+glocke|bell
+lautsprecher|loudspeaker speaker
+haken|check
+häkchen|check
+richtig|check yes
+falsch|cross wrong
+kreuz|cross
+ja|yes
+nein|no
+achtung|warning
+warnung|warning
+verboten|prohibited forbidden
+stopp|stop
+frage|question
+fragezeichen|question
+ausrufezeichen|exclamation
+pfeil|arrow
+rechts|right
+links|left
+oben|up
+unten|down
+kreis|circle
+quadrat|square
+dreieck|triangle
+plus|plus
+minus|minus
+unendlich|infinity
+wurzel|square root
+summe|summation
+ungleich|not equal
+ungefähr|almost
+grad|degree
+zahl|digit
+neu|new
+rot|red
+grün|green
+blau|blue
+gelb|yellow
+lila|purple
+schwarz|black
+weiss|white
+braun|brown
+rosa|pink
+grau|grey
+gross|large
+klein|small
+flagge|flag
+fahne|flag
+deutschland|germany
+österreich|austria
+schweiz|switzerland
+frankreich|france
+italien|italy
+spanien|spain
+niederlande|netherlands
+polen|poland
+tschechien|czechia
+ungarn|hungary
+griechenland|greece
+türkei|turkey
+schweden|sweden
+norwegen|norway
+dänemark|denmark
+europa|european
+england|england
+schottland|scotland
+usa|united states
+japan|japan"
+
+pub fn emoji() -> Plugin {
+    Plugin { name: "emoji", title: "Emoji", about: "by English and German words", icon: "emoji", hint: "Search emoji…", commands: emoji_commands, rows: emoji_rows, actions: emoji_actions, act: act_on_emoji, ..idle() }
+}
+
+priv fn emoji_commands() -> Vec<Item> { [command("show:emoji", "Search Emoji", "Emoji", "emoji", "smiley symbols signs zeichen")] }
+
+/// Only in its own view, because nearly every word is also an emoji.
+priv fn emoji_rows(mut _b: Bar, a: Ask) -> Vec<Row> {
+    if a.view != "emoji" { return [] }
+    let words = [(word.clone(), english_of(word)) for word in std.text.split_whitespace(a.typed)]
+    let lines = EMOJI.lines()
+    let hits: Vec<Hit> = []
+    for i in 0..lines.len() {
+        if words.is_empty() && i == MOST_EMOJI { break }
+        let parts = lines[i].split("|")
+        let name = " ${std.text.lower(parts[1])} "
+        let others = " ${parts[2]} "
+        let score: u64 = 0
+        let is_fit = for word in words {
+            let points = if name == " ${word.0} " { 5 } else { points_of(word.0, name, others) }
+            // The words are whole here, so that `hut` does not find what hatches.
+            for english in word.1 { points = std.num.max(points, points_of("$english ", name, others)) }
+            if points == 0 { break false }
+            score += points
+        } else { true }
+        if is_fit { hits.push(Hit { at: i, score: score.to_f64(), length: if words.is_empty() { 0 } else { name.len() } }) }
+    }
+    hits.sort_by { x, y => order(x, y) }
+    hits.truncate(MOST_EMOJI)
+    let out: Vec<Row> = []
+    for h in hits {
+        let parts = lines[h.at].split("|")
+        out.push(Row { section: "Emoji", kind: "emoji", icon: "", id: parts[0].clone(), title: parts[1].clone(), detail: "" })
+    }
+    out
+}
+
+/// A whole word says more than its start, and the name more than the other words.
+priv fn points_of(word: str, name: str, others: str) -> u64 {
+    if name.contains(" ${word.trim()} ") { 4 } else if others.contains(" ${word.trim()} ") { 3 } else if name.contains(" $word") { 2 } else if others.contains(" $word") { 1 } else { 0 }
+}
+
+priv fn english_of(typed: str) -> Vec<str> {
+    let word = plain(typed.replace("ß", "ss"))
+    let out: Vec<str> = []
+    for line in GERMAN.lines() {
+        let parts = line.split("|")
+        let german = plain(parts[0])
+        // Two letters start too many words. `Rotes` and `Herzen` have an ending.
+        let is_it = german == word || word.len() > 2 && german.starts_with(word) || german.len() > 2 && word.len() <= german.len() + 2 && word.starts_with(german)
+        if is_it { for english in parts[1].split(" ") { out.push(english.clone()) } }
+    }
+    out
+}
+
+priv fn emoji_actions(row: Row) -> Vec<Action> {
+    let kind = row.kind.clone()
+    if kind != "emoji" { return [] }
+    [Action { id: "paste", title: "Paste Emoji", icon: "clipboard", keys: "enter" }, Action { id: "copy", title: "Copy Emoji", icon: "copy", keys: "ctrl+enter" }]
+}
+
+priv fn act_on_emoji(mut _b: Bar, row: Row, action: str) -> str { put(action, "text", "", row.id) }

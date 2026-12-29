@@ -1,0 +1,34 @@
+namespace bbar
+
+/// The first emoji for these words.
+priv fn first(text: str) -> str {
+    let b = bar(false)
+    let rows = b.list(text, "emoji", "", NOW)
+    if rows.is_empty() { "none" } else { rows[0].id.clone() }
+}
+
+test "an emoji is found by its name and by what it means, in English and German" {
+    let cases = [
+        ("thumbs up", "👍"), ("heart", "❤️"), ("red heart", "❤️"), ("fire", "🔥"), ("lgtm", "👍"), ("coffee", "☕"), ("rofl", "🤣"), ("right arrow", "➡️"), ("not equal", "≠"),
+        ("daumen hoch", "👍"), ("Herz", "❤️"), ("rotes herz", "❤️"), ("feuer", "🔥"), ("kaffee", "☕"), ("flagge deutschland", "🇩🇪"), ("fußball", "⚽️"), ("kase", "🧀"), ("schulterz", "🤷"), ("xqzw", "none"),
+    ]
+    for c in cases { assert "${c.0} ${first(c.0)}" == "${c.0} ${c.1}" }
+}
+
+test "every line of the emoji is whole, and every German word finds one" {
+    for line in EMOJI.lines() { assert line.split("|").len() == 3 }
+    let lost = ""
+    for line in GERMAN.lines() {
+        // Without its English words it would only find what is spelled the same.
+        for english in line.split("|")[1].split(" ") { if first(english) == "none" { lost.push("$line, ") } }
+    }
+    assert lost == ""
+}
+
+test "Enter pastes an emoji, and it is only in its own view" {
+    let s = session()
+    let _ = play(mut s, [("typed", "search emoji"), ("key", "enter"), ("typed", "rocket")])
+    assert s.view_name == "emoji" && play(mut s, [("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\t🚀\n"
+    let _ = play(mut s, [("hidden", ""), ("typed", "rocket")])
+    for r in s.rows { assert r.kind != "emoji" }
+}
