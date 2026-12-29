@@ -147,6 +147,9 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         "wrote" => s.take_output(mut out, text, now)
         "failed" => s.say(text, true)
         "say" => s.say(text, false)
+        // These arrive in the background and can only change rows in their own view.
+        "clip" | "clips" => if s.view_name == "clips" { s.refresh(mut out, now) }
+        "autostart" => if s.view_name == "settings" { s.refresh(mut out, now) }
         // A plugin has heard of it, and its rows can be others now.
         _ => s.refresh(mut out, now)
     }
