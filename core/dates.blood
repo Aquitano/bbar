@@ -219,11 +219,17 @@ priv fn week_of(day: i64) -> i64 {
     (thursday - first) / 7 + 1
 }
 
-/// `days until 24 dec`, `weeks since 1 jan 2026`, `24.12.2026 - 1.10.2026`
+/// How many days from Monday to Friday there are before this one, counted from some Monday.
+priv fn workdays_before(day: i64) -> i64 { 5 * floor_div(day + 3, 7) + std.num.min(weekday_number(day), 5) }
+
+/// `days until 24 dec`, `weeks since 1 jan 2026`, `24.12.2026 - 1.10.2026`, `business days between 1 jan and 31 jan`
 priv fn span_answer(text: str, words: Vec<str>, today: i64) -> Option<Answer> {
     let n = words.len()
-    let per: i64 = match words[0] { "days" | "tage" => 1, "weeks" | "wochen" => 7, _ => 0 }
-    let at: u64 = if per > 0 { 1 } else { 0 }
+    let is_two = n > 1 && words[1] == "days" && (words[0] == "business" || words[0] == "working" || words[0] == "work")
+    let is_work = is_two || words[0] == "workdays" || words[0] == "weekdays" || words[0] == "arbeitstage"
+    let per: i64 = match words[0] { "days" | "tage" => 1, "weeks" | "wochen" => 7, _ => if is_work { 1 } else { 0 } }
+    let at: u64 = if is_two { 2 } else if per > 0 { 1 } else { 0 }
+    let start: u64 = 0
     if n > at + 1 {
         let is_until = match words[at] { "until" | "till" | "til" | "to" | "bis" => true, _ => false }
         let is_since = match words[at] { "since" | "seit" => true, _ => false }
@@ -231,21 +237,30 @@ priv fn span_answer(text: str, words: Vec<str>, today: i64) -> Option<Answer> {
             let .Some(day) = day_in(part(words, at + 1, n), today) else { return .None }
             // Without a year the last one is meant, not the next one.
             if is_since && day > today { day = if n == at + 2 && weekday_of(words[at + 1]).is_some() { day - 7 } else { shifted(day, "1", "year", -1)? } }
-            let days = if is_since { today - day } else { day - today }
-            return .Some(span(text, days, std.num.max(per, 1), long_date(std.time.civil_from_days(day))))
+            let (from, to) = if is_since { (day, today) } else { (today, day) }
+            return .Some(span(text, from, to, std.num.max(per, 1), is_work, long_date(std.time.civil_from_days(day))))
         }
+        if per > 0 && (match words[at] { "between" | "zwischen" | "from" | "von" => true, _ => false }) { start = at + 1 }
     }
-    for i in 1..n {
-        if words[i] != "-" && words[i] != "to" && words[i] != "bis" || i + 1 >= n { continue }
-        let (.Some(a), .Some(b)) = (day_in(part(words, 0, i), today), day_in(part(words, i + 1, n), today)) else { continue }
+    for i in start + 1..n {
+        let is_and = start > 0 && (words[i] == "and" || words[i] == "und")
+        if words[i] != "-" && words[i] != "to" && words[i] != "bis" && !is_and || i + 1 >= n { continue }
+        let (.Some(a), .Some(b)) = (day_in(part(words, start, i), today), day_in(part(words, i + 1, n), today)) else { continue }
         // From October to the next December, not to the one before it.
         if words[i] != "-" && b < a { b = day_in(part(words, i + 1, n), a) ?? b }
-        return .Some(span(text, if words[i] == "-" { a - b } else { b - a }, 1, "Difference"))
+        let (from, to) = if words[i] == "-" { (b, a) } else { (a, b) }
+        return .Some(span(text, from, to, std.num.max(per, 1), is_work, "Difference"))
     }
     .None
 }
 
-priv fn span(text: str, days: i64, per: i64, right: str) -> Answer {
+/// The first day counts and the last one does not, as in all differences.
+priv fn span(text: str, from: i64, to: i64, per: i64, is_work: bool, right: str) -> Answer {
+    if is_work {
+        let count = workdays_before(to) - workdays_before(from)
+        return answer(text, count_of(count, "business day"), "$count", "Monday to Friday", right)
+    }
+    let days = to - from
     let size = if days < 0 { -days } else { days }
     let shown = if per == 7 && size % 7 != 0 { "${count_of(days / 7, "week")}, ${count_of(size % 7, "day")}" } else if per == 7 { count_of(days / 7, "week") } else { count_of(days, "day") }
     answer(text, shown, "${days / per}", if per == 1 && size >= 14 { "${count_of(size / 7, "week")}, ${count_of(size % 7, "day")}" } else { "Time" }, right)

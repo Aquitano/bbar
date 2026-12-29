@@ -1,0 +1,43 @@
+namespace bbar
+
+/// What the user does to make a quicklink.
+priv fn making(address: str, keyword: str) -> Vec<(str, str)> {
+    [("hidden", ""), ("typed", "create quicklink"), ("key", "enter"), ("typed", address.clone()), ("key", "enter"), ("typed", keyword.clone()), ("key", "enter")]
+}
+
+test "a keyword and words search at the user's own address" {
+    let s = session()
+    let _ = play(mut s, making("github.com/search?q={query}&type=code", "GH"))
+    assert s.bar.links.list[0].keyword == "gh" && s.notice == "Type gh and what to search for"
+    let _ = play(mut s, [("typed", "gh Rust & C++")])
+    assert s.rows[0].title == "Search github.com for “Rust & C++”"
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nrun\topen\thttps://github.com/search?q=Rust%20%26%20C%2B%2B&type=code\tSearch github.com for “Rust & C++”\n"
+    // The three searches stay, and the keyword alone or inside another word is a search like any other.
+    assert [r.id.clone() for r in s.rows if r.kind == "web"].len() == 3
+    for text in ["gh", "gh ", "ghost rust", "rust gh"] {
+        let _ = play(mut s, [("typed", text.clone())])
+        for r in s.rows { assert r.kind != "link" }
+    }
+}
+
+test "an address without a place for words opens with its keyword alone" {
+    let s = session()
+    let _ = play(mut s, making("http://localhost:3000/a", "dev"))
+    let _ = play(mut s, [("typed", "dev")])
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nrun\topen\thttp://localhost:3000/a\tOpen localhost:3000\n"
+    let _ = play(mut s, [("typed", "dev tools")])
+    assert s.rows[0].kind != "link"
+}
+
+test "quicklinks are kept, changed and deleted, and only web addresses become one" {
+    provide { std.sys.MemFs } {
+        let s = Session.new(Bar.open("", Place {}), NOW)
+        for l in [("a.example/{query}", "a"), ("b.example", "b"), ("c.example/{query}", "a")] { let _ = after(mut s, making(l.0, l.1)) }
+        assert [l.address.clone() for l in Links.open("").list] == ["https://c.example/{query}", "https://b.example"]
+        let _ = after(mut s, [("hidden", ""), ("typed", "search quicklinks"), ("key", "enter"), ("typed", "c.ex"), ("key", "enter")])
+        assert s.notice == "Type a and what to search for"
+        let _ = after(mut s, [("hidden", ""), ("typed", "search quicklinks"), ("key", "enter"), ("typed", "c.ex"), ("key", "ctrl+k"), ("typed-action", "delete"), ("key", "enter")])
+        assert [l.keyword.clone() for l in Links.open("").list] == ["b"]
+    }
+    for text in ["", "two words", "file:///C:/a.exe", "javascript://x", "https://"] { assert address_of(text).is_none() }
+}

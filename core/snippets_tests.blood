@@ -37,6 +37,14 @@ test "code and words stay what they are" {
     assert type_all(mut t, "il ").is_empty()
 }
 
+test "a snippet has the day and the time in it, and everything else as it is" {
+    assert filled("{date}, {time}: {date}", FRIDAY, 3600) == "2027-01-15, 09:00: 2027-01-15"
+    for text in ["", "fn {name}(date) {}", "{ date }", "{Date} $${time", "a\n\t{}"] { assert filled(text, FRIDAY, 3600) == text }
+    let s = session()
+    let _ = play(mut s, [("typed", "create snippet"), ("key", "enter"), ("typed", "Report {date}"), ("key", "enter"), ("typed", "rep"), ("key", "enter"), ("typed", "rep")])
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\tReport 2027-01-15\n"
+}
+
 test "text survives its file" {
     let s = Snippets.none()
     s.set("a", "1\t2\n\\n C:\\new")
@@ -57,4 +65,21 @@ test "the history has everything once, the newest first, for a week" {
     assert copy.list.len() == 5 && copy.list[0].text == c.list[0].text
     assert copy.tidy(1001 + 7 * 86400) .is_empty() && copy.list.len() == 2
     assert copy.tidy(9_000_000) == ["ab12"] && copy.list.is_empty()
+}
+
+test "what is pinned comes right after the last copy, is never too old or too much, and survives a restart" {
+    let old = "text\tEditor\t1000\tmine\tpinned\nimage\tPaint\t1000\tab12 8 × 6\tpinned\ntext\tEditor\t1000\tgone\n"
+    let c = Clips.new()
+    c.load(old)
+    assert c.text() == old
+    for i in 0..1001u64 { assert c.add("text", "", "$i", 9_000_000) }
+    assert c.tidy(9_000_000).is_empty() && c.list.len() == 1002
+    let rows = c.rows("", 9_000_000, 0)
+    assert [r.title.clone() for r in rows if r.section == "Pinned"] == ["mine", "Image 8 × 6"] && rows[0].title == "1000" && rows[3].title == "999"
+    // Copied again, and read late behind a new copy of the same.
+    assert c.add("text", "Editor", "mine", 9_000_000) && c.list[0].is_pinned && c.list.len() == 1002
+    let late = Clips.new()
+    assert late.add("text", "Editor", "mine", 9_000_000)
+    late.load(old)
+    assert late.tidy(9_000_000).is_empty() && [k.text.clone() for k in late.list if k.is_pinned] == ["mine", "ab12 8 × 6"] && late.list.len() == 2
 }
