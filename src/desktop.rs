@@ -272,7 +272,7 @@ pub fn get(address: &str) -> String {
 /// Native workspace shortcuts are currently a macOS capability.
 pub fn workspaces_snapshot() -> String { String::new() }
 
-pub fn workspace(_: &str, _: &str) -> Result<(), String> {
+pub fn workspace(_: &str, _: &str) -> std::result::Result<(), String> {
     Err("Workspaces are only available on macOS".to_owned())
 }
 
