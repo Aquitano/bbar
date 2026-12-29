@@ -84,6 +84,12 @@ fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_default()
 }
 
+/// A tab-separated snapshot of bbar's native app shortcuts and workspaces.
+pub fn workspaces_snapshot() -> String { crate::workspace::snapshot() }
+
+/// Activates a native app shortcut or restores a saved workspace.
+pub fn workspace(kind: &str, letter: &str) -> Result<(), String> { crate::workspace::activate(kind, letter) }
+
 /// The core names folders and settings as Windows does. This is what they are here.
 fn named(target: &str) -> String {
     let settings = |pane: &str| format!("x-apple.systempreferences:com.apple.{pane}");

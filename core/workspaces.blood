@@ -1,0 +1,48 @@
+/// Native app shortcuts and saved workspaces.
+///
+/// Rust supplies a small tab-separated snapshot of the workspace config. Keeping
+/// the rows in the core means they use the same search, usage and action panel
+/// as every other bbar command.
+namespace bbar
+
+pub fn workspaces() -> Plugin {
+    Plugin { name: "workspaces", title: if is_mac() { "Workspaces" } else { "" }, about: "app shortcuts and saved workspaces", icon: "switch", hint: "Search app shortcuts and workspaces…", commands: workspace_commands, rows: workspace_rows, actions: workspace_actions, act: act_on_workspace, on: on_workspaces, ..idle() }
+}
+
+priv fn workspace_commands() -> Vec<Item> {
+    if is_mac() { [command("show:workspaces", "App Shortcuts and Workspaces", "Workspaces", "switch", "app switch shortcut workspace stage")] } else { [] }
+}
+
+priv fn on_workspaces(mut b: Bar, event: str, text: str, _: u64) {
+    if event == "workspaces" { b.workspaces = text.clone() }
+}
+
+priv fn workspace_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if !a.is_for("workspaces") { return [] }
+    let out: Vec<Row> = []
+    for line in b.workspaces.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 3 || parts[1].is_empty() || parts[2].is_empty() { continue }
+        let kind = parts[0].clone()
+        if kind != "app" && kind != "stage" { continue }
+        let title = if kind == "app" { "${parts[2]} (${std.text.upper(parts[1])})" } else { "${parts[2]} (${std.text.upper(parts[1])})" }
+        let words = "${parts[1]} ${parts[2]} ${if kind == "app" { "app application switch" } else { "workspace restore" }}"
+        if a.view.is_empty() {
+            let .Some(_) = b.fit(std.text.split_whitespace(a.typed), title, words) else { continue }
+        }
+        out.push(Row { section: if kind == "app" { "App Shortcuts" } else { "Workspaces" }, kind: "workspace", icon: if kind == "app" { "switch" } else { "layers" }, id: "workspace:${kind}:${parts[1]}", title, detail: if kind == "app" { "Switch app" } else { "Restore workspace" } })
+    }
+    out
+}
+
+priv fn workspace_actions(row: Row) -> Vec<Action> {
+    if row.kind == "workspace" { [Action { id: "open", title: if row.id.starts_with("workspace:stage:") { "Restore Workspace" } else { "Switch to App" }, icon: "open", keys: "enter" }] } else { [] }
+}
+
+priv fn act_on_workspace(mut _b: Bar, row: Row, action: str) -> str {
+    if action != "open" { return "" }
+    let parts = row.id.split(":")
+    if parts.len() != 3 { return "" }
+    "hide\nworkspace\t${parts[1]}\t${parts[2]}\n"
+}
+

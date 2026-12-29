@@ -20,6 +20,8 @@ use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
 use crate::{desktop, files, others, processes, scripts, theme};
+#[cfg(target_os = "macos")]
+use crate::workspace;
 
 #[cfg(target_os = "macos")]
 use others::Target;
@@ -95,6 +97,8 @@ pub struct State {
     numbers_due: Option<f64>,
     pub has_numbers: bool,
     pub tray: Option<Tray>,
+    #[cfg(target_os = "macos")]
+    workspace: Option<workspace::Watcher>,
     /// Held while a thread waits for the next timer. Without it the thread ends.
     waits: Option<Arc<()>>,
 }
@@ -146,6 +150,8 @@ impl State {
             numbers_due: None,
             has_numbers: false,
             tray: None,
+            #[cfg(target_os = "macos")]
+            workspace: None,
             waits: None,
         }
     }
@@ -171,6 +177,11 @@ impl State {
                     app.update(move |s, tx| s.lend(text, target, tx));
                 }
             });
+        }
+        self.on("workspaces", &desktop::workspaces_snapshot(), tx);
+        #[cfg(target_os = "macos")]
+        {
+            self.workspace = workspace::start();
         }
         self.on("start", "", tx);
     }
@@ -300,6 +311,7 @@ impl State {
                 "hotkey" => self.change_hotkey(field(1), tx),
                 "script" => self.run_script([1, 2, 3, 4].map(|at| field(at).to_owned())),
                 "run" => self.run(field(1).to_owned(), field(2).to_owned(), field(3).to_owned()),
+                "workspace" => self.run_workspace(field(1).to_owned(), field(2).to_owned()),
                 other => debug_assert!(false, "{other} is no effect"),
             }
         }
@@ -340,6 +352,7 @@ impl State {
         self.search.cancel();
         self.windows.request((), |()| others::list());
         self.read_apps();
+        self.core.on("workspaces", &desktop::workspaces_snapshot());
         tx.focus_when_shown(FIELD, false);
         // Not through `on`, which would come back here for as long as this fails.
         self.core.on("autostart", starts_itself());
@@ -392,6 +405,19 @@ impl State {
             });
         };
         if is_window { work(app) } else { std::thread::spawn(move || work(app)); }
+    }
+
+    /// Executes a native app shortcut or workspace action away from the UI thread.
+    fn run_workspace(&self, kind: String, letter: String) {
+        let Some(app) = self.app.clone() else { return };
+        std::thread::spawn(move || {
+            if let Err(error) = desktop::workspace(&kind, &letter) {
+                app.update(move |s, tx| {
+                    s.show(tx);
+                    s.on("failed", &format!("Workspace action failed. {error}"), tx);
+                });
+            }
+        });
     }
 
     /// Runs a file with a program, and tells the core what it wrote if that is for something.
@@ -658,6 +684,8 @@ impl State {
             return;
         }
         self.windows.request((), |()| others::list());
+        self.core.on("workspaces", &desktop::workspaces_snapshot());
+        self.model = self.core.model().unwrap_or_default();
         // The user can change it in the settings of the system, which can take a moment to say so.
         if let Some(app) = self.app.clone() {
             std::thread::spawn(move || {

@@ -214,6 +214,7 @@ dependencies = [
  "rune",
  "rune-notify",
  "security-framework",
+ "serde_json",
  "tempfile",
  "windows",
  "winresource",

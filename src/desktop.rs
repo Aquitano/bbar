@@ -269,6 +269,13 @@ pub fn get(address: &str) -> String {
     answer.ok().filter(|answer| answer.status.success()).map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned()).unwrap_or_default()
 }
 
+/// Native workspace shortcuts are currently a macOS capability.
+pub fn workspaces_snapshot() -> String { String::new() }
+
+pub fn workspace(_: &str, _: &str) -> Result<(), String> {
+    Err("Workspaces are only available on macOS".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

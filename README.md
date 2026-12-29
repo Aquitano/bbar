@@ -24,6 +24,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Answers to `12*7+3`, `20% off 150`, `15% tip on 80`, `50 usd in chf`, `business days until 24 dec` and `15:00 berlin in tokyo`
 - Answers for programmers: `uuid`, `password 20`, `base64 hello` and back, and what a cron line such as `0 9 * * 1-5` or a pasted JWT means. Passwords stay out of the clipboard history
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
+- On macOS, native app shortcuts and saved workspaces appear under `App Shortcuts and Workspaces`; Right Command plus an assigned letter switches directly, Caps Lock plus a workspace letter restores it, Caps Lock plus `=` saves the visible apps to the next free workspace letter, and Caps Lock plus `-` closes the active workspace
 
 ## Install
 
@@ -41,7 +42,7 @@ On an Apple-silicon Mac with macOS 13 or later, run this in Terminal. The same l
 curl -fsSL https://raw.githubusercontent.com/Aquitano/bbar/main/install.sh | sh
 ```
 
-bbar starts at login. To paste, expand snippets, read window titles or close windows, allow bbar under System Settings > Privacy & Security > Accessibility.
+bbar starts at login. To paste, expand snippets, read window titles or close windows, allow bbar under System Settings > Privacy & Security > Accessibility. The direct Right Command app shortcuts also need Input Monitoring permission.
 
 File search comes from [blood-tree](https://github.com/Aquitano/blood-tree) on Windows. Pick `Turn On File Search` once, and bbar starts it from then on. macOS searches files with Spotlight, so its `kind:` and `larger:` filters are unavailable. The programs are not signed, so your system may ask you to confirm the first launch.
 
@@ -98,7 +99,7 @@ mise run test
 
 The result is in `dist/`. Keep the files there together.
 
-On a Mac you need mise, Rust, the Xcode Command Line Tools and LLVM. Clone blood-tree there too, because Cargo looks for its folder, but nothing of it is built. Run `mise run dist:mac`, then open `dist/bbar.app`. For pasting, snippets, window titles and closing windows, allow bbar under System Settings > Privacy & Security > Accessibility. macOS asks by itself when bbar first needs Finder or System Events.
+On a Mac you need mise, Rust, the Xcode Command Line Tools and LLVM. Clone blood-tree there too, because Cargo looks for its folder, but nothing of it is built. Run `mise run dist:mac`, then open `dist/bbar.app`. For pasting, snippets, window titles and closing windows, allow bbar under System Settings > Privacy & Security > Accessibility. Enable Input Monitoring for direct Right Command app shortcuts. macOS asks by itself when bbar first needs Finder or System Events.
 
 ## How it works
 

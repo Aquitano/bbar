@@ -13,6 +13,9 @@ mod icons;
 #[cfg(target_os = "macos")]
 #[path = "mac/keychain.rs"]
 mod keychain;
+#[cfg(target_os = "macos")]
+#[path = "mac/workspace.rs"]
+mod workspace;
 #[cfg_attr(target_os = "macos", path = "mac/others.rs")]
 mod others;
 mod preview;

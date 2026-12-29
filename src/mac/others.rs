@@ -9,9 +9,11 @@ use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
+use core_graphics::display::CGWarpMouseCursorPosition;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
+use core_graphics::geometry::CGPoint;
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use core_graphics::window::{copy_window_info, kCGWindowLayer, kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID};
+use core_graphics::window::{copy_window_info, kCGWindowBounds, kCGWindowLayer, kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSPasteboard, NSRunningApplication, NSScreen, NSWorkspace};
 use rune::ClipboardContent;
@@ -160,6 +162,28 @@ pub fn switch(number: &str) {
             program.activateWithOptions(NSApplicationActivationOptions::empty());
         }
     });
+}
+
+/// Moves the pointer to the center of a focused window when the user opted in.
+/// WindowServer gives us the bounds without an Accessibility round trip.
+pub fn warp_to_window(number: &str) {
+    let Ok(number) = number.parse::<i32>() else { return };
+    let Some(windows) = copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, 0) else { return };
+    let Some(window) = windows.iter().find(|window| {
+        let window = unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule((*window).cast()) };
+        let key = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+        window.find(&key).and_then(|value| value.downcast::<CFNumber>()).and_then(|value| value.to_i32()) == Some(number)
+    }) else { return };
+    let window = unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule((*window).cast()) };
+    let bounds_key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let Some(bounds_value) = window.find(&bounds_key) else { return };
+    let bounds = unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule(bounds_value.as_CFTypeRef().cast()) };
+    let number = |name: &str| {
+        let key = CFString::new(name);
+        bounds.find(&key).and_then(|value| value.downcast::<CFNumber>()).and_then(|value| value.to_f64())
+    };
+    let (Some(x), Some(y), Some(width), Some(height)) = (number("X"), number("Y"), number("Width"), number("Height")) else { return };
+    let _ = unsafe { CGWarpMouseCursorPosition(CGPoint::new(x + width / 2.0, y + height / 2.0)) };
 }
 
 /// Asks the window to close, as its own button does. It may ask the user back.
