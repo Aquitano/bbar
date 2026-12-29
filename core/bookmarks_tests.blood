@@ -54,6 +54,23 @@ test "the bookmarks of both browsers are there once, and a half written file los
     }
 }
 
+test "a half written Mac bookmark file keeps its own last copy" {
+    provide { std.sys.MemFs } {
+        let windows = std.path.join(HOME, "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default")
+        let mac = std.path.join(HOME, "Library/Application Support/BraveSoftware/Brave-Browser/Default")
+        std.sys.Fs.make_dir_all(windows)?
+        std.sys.Fs.make_dir_all(mac)?
+        std.sys.Fs.write(std.path.join(windows, "Bookmarks"), bytes_of(OF_BRAVE))?
+        std.sys.Fs.write(std.path.join(mac, "Bookmarks"), bytes_of(OF_BRAVE.replace("example.com", "mac.example")))?
+        let m = Bookmarks.none()
+        m.read(HOME)
+        std.sys.Fs.remove(std.path.join(windows, "Bookmarks"))?
+        std.sys.Fs.write(std.path.join(mac, "Bookmarks"), bytes_of("{"))?
+        m.read(HOME)
+        assert [i.name.clone() for i in m.list] == ["Rust Book", "mac.example"]
+    }
+}
+
 priv fn with_bookmarks() -> Session {
     let s = session()
     for (name, site) in [("Rust Book", "doc.rust-lang.org"), ("Passau Müllkalender", "zaw.example"), ("Trust Center", "a.example"), ("Notes on Trees", "b.example")] {

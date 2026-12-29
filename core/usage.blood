@@ -6,8 +6,8 @@ priv const HALF_LIFE: f64 = 1_209_600.0
 /// More queries than this are not remembered.
 priv const MOST_QUERIES: u64 = 500
 
+@derive(Copy)
 pub struct Habit {
-    pub id: str
     /// How often it was opened, where older times count less. Right at the time `at`.
     pub count: f64
     pub at: u64
@@ -38,7 +38,8 @@ pub struct Usage {
     priv file: str
     /// The keys that open the window from anywhere.
     pub hotkey: str
-    pub habits: Vec<Habit>
+    /// Looked up by id for every app and every matching file and bookmark.
+    pub habits: Map<str, Habit>
     pub picks: Vec<Pick>
     pub names: Vec<Name>
     pub hidden: Vec<Hidden>
@@ -53,7 +54,7 @@ pub fn Usage.open(folder: str) -> Usage needs { std.sys.Fs } {
 }
 
 pub fn Usage.parse(move file: str, text: str) -> Usage {
-    let usage = Usage { file: move file, hotkey: HOTKEY, habits: [], picks: [], names: [], hidden: [] }
+    let usage = Usage { file: move file, hotkey: HOTKEY, habits: Map.new(), picks: [], names: [], hidden: [] }
     for line in text.lines() {
         let parts = line.split("\t")
         if parts.len() == 2 && parts[0] == "hotkey" { usage.hotkey = parts[1].clone() }
@@ -68,16 +69,16 @@ pub fn Usage.parse(move file: str, text: str) -> Usage {
         }
         let count = std.num.parse_f64(parts[0]) ?? 0.0
         let at = std.num.parse_u64(parts[1]) ?? 0
-        if count > 0.0 && std.f64.is_finite(count) { usage.habits.push(Habit { id: parts[2].clone(), count, at }) }
+        if count > 0.0 && std.f64.is_finite(count) { let _ = usage.habits.ensure(parts[2].clone(), Habit { count, at }) }
     }
     usage
 }
 
 pub fn Usage.text(u: Usage) -> str {
     let out = "hotkey\t${u.hotkey}\n"
-    for h in u.habits {
+    u.habits.for_each { id, h =>
         std.text.push_f64(mut out, h.count, 4)
-        out.push("\t${h.at}\t${h.id}\n")
+        out.push("\t${h.at}\t$id\n")
     }
     for n in u.names { out.push("${if n.is_key { "keys" } else { "alias" }}\t${n.word}\t${n.kind}\t${n.id}\t${n.title}\n") }
     for h in u.hidden { out.push("hidden\t${h.kind}\t${h.id}\t${h.title}\n") }
@@ -90,10 +91,7 @@ pub fn Bar.save_usage(mut b: Bar) { b.unsaved.push((b.usage.file.clone(), b.usag
 /// How often `id` was opened lately.
 pub fn Usage.weight(u: Usage, id: str, now: u64) -> f64 {
     if !u.learns { return 0.0 }
-    for h in u.habits {
-        if h.id == id { return h.weight(now) }
-    }
-    0.0
+    match u.habits.get_view(id) { .Some(h) => h.weight(now), .None => 0.0 }
 }
 
 pub fn Habit.weight(h: Habit, now: u64) -> f64 {
@@ -106,10 +104,9 @@ pub fn Usage.add(mut u: Usage, id: str, query: str, now: u64) {
     // These would break the file.
     if id.contains("\t") || id.contains("\n") { return }
     let count = u.weight(id, now) + 1.0
-    u.habits.retain { h => h.id != id }
     // Whatever nobody opened for months makes room.
-    u.habits.retain { h => h.weight(now) > 0.02 }
-    u.habits.push(Habit { id: id.clone(), count, at: now })
+    u.habits.retain { _, h => h.weight(now) > 0.02 }
+    u.habits.insert(id.clone(), Habit { count, at: now })
     let typed = std.text.lower(query.trim())
     if typed.is_empty() || typed.contains("\t") || typed.contains("\n") { return }
     u.picks.retain { p => p.query != typed }
@@ -118,18 +115,20 @@ pub fn Usage.add(mut u: Usage, id: str, query: str, now: u64) {
 }
 
 pub fn Usage.forget(mut u: Usage, id: str) {
-    u.habits.retain { h => h.id != id }
+    let _ = u.habits.shift_remove(id)
     u.picks.retain { p => p.id != id }
 }
 
-/// Whether the user opened `id` the last time they typed this, which has to be in lower case.
-pub fn Usage.is_pick(u: Usage, typed: str, id: str) -> bool {
-    if !u.learns { return false }
+/// What the user opened the last time they typed this, in lower case.
+pub fn Usage.pick(u: Usage, typed: str) -> Option<str> {
+    if !u.learns { return .None }
     for p in u.picks {
-        if p.query == typed { return p.id == id }
+        if p.query == typed { return .Some(p.id.clone()) }
     }
-    false
+    .None
 }
+
+pub fn Usage.is_pick(u: Usage, typed: str, id: str) -> bool { u.pick(typed) is .Some(picked) && picked == id }
 
 /// Gives something a name or a hotkey instead of its last one. An empty word only takes the last one away.
 pub fn Usage.name(mut u: Usage, word: str, is_key: bool, row: Row) {

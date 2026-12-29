@@ -126,15 +126,14 @@ pub fn Bar.list(mut b: Bar, text: str, view_name: str, files: str, now: u64) -> 
         if !b.settings.is_on(p.name) { continue }
         let make = p.rows
         let rows = make(mut b, a).clone()
-        for row in rows {
-            let r = row.clone()
+        for r in mut rows {
             if r.kind == "answer" { a.is_answered = true }
             if r.tag.is_empty() { r.tag = b.usage.tag_of(r.kind, r.id) }
-            out.push(move r)
         }
+        out.append_move(move rows)
     }
     // A whole keyword means that snippet or quicklink, unless the user picked something else for it.
-    if out.is_empty() || out[0].kind == "answer" || b.usage.is_pick(a.typed, out[0].id) || b.usage.is_alias(a.typed, out[0].kind, out[0].id) { return out }
+    if a.typed.is_empty() || out.is_empty() || out[0].kind == "answer" || b.usage.is_pick(a.typed, out[0].id) || b.usage.is_alias(a.typed, out[0].kind, out[0].id) { return out }
     for i in 0..out.len() {
         if out[i].kind == "link" || out[i].kind == "snippet" && std.text.lower(out[i].id) == a.typed {
             let first = out[i].clone()
@@ -161,6 +160,8 @@ pub fn order(x: Hit, y: Hit) -> Ordering {
     x.at.cmp(y.at)
 }
 
+pub fn outranks(x: Hit, y: Hit) -> bool { order(x, y) == .Less }
+
 /// Up to 48 points for something opened often. After three times it beats a name that starts with the query.
 pub fn habit(weight: f64) -> f64 { 48.0 * weight / (weight + 2.0) }
 
@@ -168,7 +169,7 @@ pub fn habit(weight: f64) -> f64 { 48.0 * weight / (weight + 2.0) }
 pub fn Bar.fit(mut b: Bar, words: Vec<str>, name: str, others: str) -> Option<f64> {
     let sum = 0.0
     for word in words {
-        let points = match b.matcher.score_only(std.bytes.of_str(word), std.bytes.of_str(name)) {
+        let points = match b.matcher.score_only(word, name) {
             .Some(score) => score.to_f64() / word.len().to_f64()
             .None => 0.0
         }
@@ -191,7 +192,7 @@ pub fn Bar.marked(mut b: Bar, words: Vec<str>, name: str) -> str {
     let found: Vec<u64> = []
     for word in words {
         let places: Vec<u64> = []
-        let score = b.matcher.match_indices_folded_into(std.bytes.of_str(word), std.bytes.of_str(name), .Fold, mut places)
+        let score = b.matcher.match_indices_folded_into(word, name, .Fold, mut places)
         if score is .Some(points) && !b.is_far(points.to_f64() / word.len().to_f64(), word, name) { for at in places { found.push(at) } }
     }
     if found.is_empty() { return "" }
