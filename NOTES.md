@@ -52,5 +52,9 @@ as it has for blood-tree.
   `core/bookmarks.blood`. All open in the default browser.
 - **Running programs:** all processes with the same file are one row, so `node.exe` stops
   every Node program. To stop a single server, stop its port.
-- **Linux and macOS:** `desktop`, `others`, `typist`, `processes`, `files` and the encryption in `vault`
-  are Windows only. Each system gets its own module with the same functions once we start.
+- **macOS:** disk maps are missing. File search uses Spotlight, so `kind:` and `larger:` do not work.
+- **Signing on a Mac:** macOS ties the permissions to the app's signature. To keep them across builds, open
+  Keychain Access and choose Certificate Assistant > Create a Certificate. Name it `bbar` and choose Code
+  Signing, and `mise run dist:mac` uses it. The Keychain may still ask once after a build whether bbar can
+  have the key of the clipboard history.
+- **Linux:** support has not started.
