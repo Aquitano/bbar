@@ -41,6 +41,11 @@ as it has for blood-tree.
 - **Clock changes:** on these two days a year a time without a city, such as
   `9am in tokyo`, can be an hour off shortly after midnight. In the week after, so can
   the copy times in the history.
+- **Timers:** they do not wake the computer, and need bbar to run. What ended meanwhile is
+  told as soon as both are back, with how late it is. If the user turned notifications off
+  for bbar, its window opens instead, without a sound.
+- **Changing copied text:** the commands use the last text in the history, so they do not see
+  what a password manager copied.
 - **Hotkeys on Restart, Shut Down and the like** act at once. Only Enter asks twice.
 - **Bookmarks:** only from Brave's first profile. LibreWolf locks its database, so bbar
   reads the copy that it writes about once a day. Other browsers are a line in

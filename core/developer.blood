@@ -1,0 +1,220 @@
+/// Answers for people who write programs: random ids and passwords, Base64, tokens and cron lines.
+namespace bbar
+
+/// The section of an answer that no history may keep.
+pub const PASSWORD: str = "Password"
+
+/// 64 signs, so that 6 random bits are one of them and all are as likely. The ones that look like others are not there.
+priv const SIGNS: str = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%+-=?"
+
+/// `uuid` and `password 20`. The same one stays until something else is typed, because the list is made again all the time.
+pub fn Bar.random_answer(mut b: Bar, typed: str) -> Option<Answer> {
+    if b.made.0 != typed { b.made = (typed.clone(), random_for(typed, b.place.random)) }
+    let made = b.made.1.clone()
+    if made.is_empty() { return .None }
+    if typed == "uuid" { return .Some(Answer { question: "UUID", shown: made.clone(), plain: made, left: "Random", right: "Version 4" }) }
+    .Some(Answer { question: "Password", shown: made.clone(), plain: made, left: "Random", right: "Stays out of the history", section: PASSWORD })
+}
+
+/// Nothing when nobody asked for it, or when the system gave no random bytes.
+priv fn random_for(typed: str, random: Vec<u8>) -> str {
+    if typed == "uuid" { return uuid(random) }
+    let words = std.text.split_whitespace(typed)
+    if words.len() != 2 || words[0] != "password" && words[0] != "passwort" { return "" }
+    let length = std.num.parse_u64(words[1]) ?? 0
+    if length < 8 || length > 64 { "" } else { password(length, random) }
+}
+
+priv fn uuid(random: Vec<u8>) -> str {
+    if random.len() < 16 { return "" }
+    let (high, low): (u64, u64) = (0, 0)
+    for i in 0..8u64 { high = high << 8 | random[i].to_u64(); low = low << 8 | random[i + 8].to_u64() }
+    // Six bits say that the others are random.
+    std.Uuid { hi: high & 0xFFFF_FFFF_FFFF_0FFF | 0x4000, lo: low & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000 }.text()
+}
+
+/// The first one with a capital letter, a small one, a digit and a sign, which is what many sites ask for.
+priv fn password(length: u64, random: Vec<u8>) -> str {
+    for from in 0..random.len() / length {
+        let out = ""
+        let kinds: u64 = 0
+        for at in from * length..(from + 1) * length {
+            let sign = SIGNS.byte((random[at] & 63).to_u64()) & 127
+            out.push_byte(sign)
+            kinds = kinds | (if sign >= 'A' && sign <= 'Z' { 1u64 } else if sign >= 'a' && sign <= 'z' { 2 } else if sign >= '2' && sign <= '9' { 4 } else { 8 })
+        }
+        if kinds == 15 { return out }
+    }
+    ""
+}
+
+/// `base64 hello`. What already is Base64 of a readable text is decoded, and its own Base64 stands below.
+pub fn base64_answer(text: str) -> Option<Answer> {
+    let t = text.trim()
+    if t.len() < 8 || std.text.lower(t[0..t.floor_char_boundary(7)]) != "base64 " { return .None }
+    let given = t[7..t.len()].trim()
+    let encoded = std.enc.base64_str(std.bytes.of_str(given), .Standard)
+    for alphabet in [std.enc.Base64.Standard, .StandardNoPad, .Url, .UrlNoPad] {
+        if decoded(given, alphabet) is .Some(plain) { return .Some(Answer { question: given, shown: first_line(plain), plain: plain.clone(), left: "Base64", right: "Text", more: [("Encoded Again", encoded)] }) }
+    }
+    .Some(Answer { question: given, shown: first_line(encoded), plain: encoded, left: "Text", right: "Base64" })
+}
+
+/// `None` when this is no Base64, or the Base64 of something that nobody can read.
+priv fn decoded(text: str, alphabet: std.enc.Base64) -> Option<str> {
+    let .Ok(bytes) = try std.enc.base64_decode_vec_with(std.bytes.of_str(text), alphabet, .Strict) else { return .None }
+    for b in bytes { if b < ' ' && b != '\n' && b != '\r' && b != '\t' || b == 127 { return .None } }
+    let .Ok(plain) = try std.text.from_utf8(bytes) else { return .None }
+    if plain.trim().is_empty() { .None } else { .Some(plain) }
+}
+
+/// A JSON Web Token: what is in it and when it ends. Whether it is real only its key can tell.
+pub fn token_answer(text: str, now: u64, zone: i64) -> Option<Answer> {
+    let parts = text.trim().split(".")
+    // Every JSON object starts like this in Base64.
+    if parts.len() != 3 || !parts[0].starts_with("ey") { return .None }
+    let head = decoded(parts[0], .UrlNoPad)?
+    let claims = decoded(parts[1], .UrlNoPad)?
+    let shown = "No End"
+    let right = "It does not say when"
+    let more: Vec<(str, str)> = [("Header", head.clone())]
+    let .Ok(kind) = try std.json.Cursor.new(std.bytes.of_str(head)).str_or("alg", "") else { return .None }
+    let .Ok(list) = try fields_of(claims) else { return .None }
+    for (name, value) in list {
+        let is_time = match name { "exp" | "iat" | "nbf" | "auth_time" => true, _ => false }
+        let at = std.num.parse_i64(value.split(".")[0]) ?? -1
+        // Later than the year 9999 is no time.
+        if !is_time || at < 0 || at > 253_402_000_000 { more.push((name.clone(), value.clone())); continue }
+        more.push((name.clone(), when(at.to_u64(), zone)))
+        if name != "exp" { continue }
+        let left = at - now.to_i64()
+        shown = if left > 0 { "Ends in ${lasting(left)}" } else { "Ended ${lasting(-left)} ago" }
+        right = when(at.to_u64(), zone)
+    }
+    .Some(Answer { question: "JWT $kind", shown, plain: std.json.format_pretty(claims) ?? claims, left: "Signature not checked", right, more })
+}
+
+/// The names in a JSON object with their values, where a text has no quotes.
+priv fn fields_of(json: str) -> Vec<(str, str)> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(json)
+    let c = std.json.Cursor.new(bytes)
+    let out: Vec<(str, str)> = []
+    while c.next_field()? is .Some(f) {
+        out.push((f.key_str()?, if f.value.kind()? is .Str { f.value.as_str()? } else { std.text.from_utf8_lossy(f.value.raw()?) }))
+    }
+    out
+}
+
+// Cron
+
+/// How far to look ahead. The 29th of February can be 8 years away.
+priv const DAYS_AHEAD: i64 = 8 * 366 + 1
+
+/// `*/15 9-17 * * mon-fri` in words, and when it is next. The times are those of the clocks here.
+pub fn cron_answer(text: str, now: u64, zone: i64) -> Option<Answer> {
+    let f = std.text.split_whitespace(std.text.lower(text))
+    // Without a star these are more likely five numbers.
+    if f.len() != 5 || !text.contains("*") { return .None }
+    let (minutes, hours, days, months, weekdays) = (cron_field(f[0], 0, 59)?, cron_field(f[1], 0, 23)?, cron_field(f[2], 1, 31)?, cron_field(f[3], 1, 12)?, cron_field(f[4], 0, 7)?)
+    // Sunday is 0 and 7.
+    if has_bit(weekdays, 7) { weekdays = weekdays | 1 }
+    let is_either = !f[2].starts_with("*") && !f[4].starts_with("*")
+    let here = now.to_i64() + zone
+    let today = day_of(now, zone)
+    let next: Vec<i64> = []
+    for day in today..today + DAYS_AHEAD {
+        let d = std.time.civil_from_days(day)
+        if !has_bit(months, d.month.to_i64()) { continue }
+        let (is_day, is_weekday) = (has_bit(days, d.day.to_i64()), has_bit(weekdays, (weekday_number(day) + 1) % 7))
+        if !(if is_either { is_day || is_weekday } else { is_day && is_weekday }) { continue }
+        for minute in 0i64..1440 {
+            let at = day * 86400 + minute * 60
+            if at > here && next.len() < 3 && has_bit(hours, minute / 60) && has_bit(minutes, minute % 60) { next.push(at) }
+        }
+        if next.len() == 3 { break }
+    }
+    if next.is_empty() { return .None }
+    let words = in_words(f)
+    .Some(Answer { question: std.text.join(f, " "), shown: words.clone(), plain: words, left: "Cron", right: "Next in ${lasting(next[0] - here)}", more: [("Next", "${long_date(std.time.civil_from_days(at / 86400))}, ${clock(at % 86400 / 60)}") for at in next] })
+}
+
+priv fn has_bit(bits: u64, n: i64) -> bool { bits >> n.to_u64() & 1 == 1 }
+
+/// A bit for each number that the field allows, or `None` when it is no field: `*`, `5`, `1,15`, `9-17`, `*/10`, `mon-fri`.
+priv fn cron_field(text: str, low: i64, high: i64) -> Option<u64> {
+    let bits: u64 = 0
+    for part in text.split(",") {
+        let halves = part.split("/")
+        if halves.len() > 2 { return .None }
+        let step = if halves.len() == 2 { small(halves[1], 0)? } else { 1 }
+        let ends = halves[0].split("-")
+        if ends.len() > 2 || step < 1 { return .None }
+        let from = if halves[0] == "*" { low } else { small(ends[0], high)? }
+        let to = if ends.len() == 2 { small(ends[1], high)? } else if halves[0] == "*" || halves.len() == 2 { high } else { from }
+        // Friday to Sunday.
+        if high == 7 && to == 0 && from > 0 { to = 7 }
+        if from < low || to > high || from > to { return .None }
+        for n in from..to + 1 { if (n - from) % step == 0 { bits = bits | 1u64 << n.to_u64() } }
+    }
+    .Some(bits)
+}
+
+/// A number of up to two digits, or a month or weekday where the highest number says that it can be one.
+priv fn small(text: str, high: i64) -> Option<i64> {
+    if text.len() == 3 && high == 12 { return month_of(text) }
+    if text.len() == 3 && high == 7 { return .Some((weekday_of(text)? + 1) % 7) }
+    if text.is_empty() || text.len() > 2 || text.starts_with("-") || text.starts_with("+") { return .None }
+    whole_number(text)
+}
+
+/// Only for fields that `cron_field` could read.
+priv fn in_words(f: Vec<str>) -> str {
+    let (minute, hour) = (f[0].clone(), f[1].clone())
+    let is_plain = whole_number(minute).is_some()
+    let out = if is_plain && whole_number(hour.replace(",", "")).is_some() {
+        "At ${listed([clock((whole_number(h) ?? 0) * 60 + (whole_number(minute) ?? 0)) for h in hour.split(",")])}"
+    } else if is_plain && (hour == "*" || hour.starts_with("*/")) {
+        "Every ${steps(hour, "hour")}${if whole_number(minute) == .Some(0) { "" } else { " at minute $minute" }}"
+    } else {
+        "${if minute.starts_with("*") { "Every ${steps(minute, "minute")}" } else { "At minute ${spoken(minute, 59)}" }}${if hour == "*" { "" } else { ", hour ${spoken(hour, 23)}" }}"
+    }
+    let days: Vec<str> = []
+    if f[2] != "*" { days.push("day ${spoken(f[2], 31)} of the month") }
+    if f[4] != "*" { days.push(spoken(f[4], 7)) }
+    if !days.is_empty() { out.push(", ${std.text.join(days, if f[2].starts_with("*") || f[4].starts_with("*") { " and " } else { " or " })}") }
+    if f[3] != "*" { out.push(", in ${spoken(f[3], 12)}") }
+    if out.starts_with("At ") && days.is_empty() && f[3] == "*" && hour != "*" { out.push(" every day") }
+    out
+}
+
+/// `minute` for `*` and `5 minutes` for `*/5`.
+priv fn steps(field: str, unit: str) -> str {
+    let n = if field.starts_with("*/") { whole_number(field[2..field.len()]) ?? 1 } else { 1 }
+    if n == 1 { unit.clone() } else { count_of(n, unit) }
+}
+
+priv fn spoken(field: str, high: i64) -> str {
+    let parts: Vec<str> = []
+    for part in field.split(",") {
+        let halves = part.split("/")
+        let range = if halves[0] == "*" { "any" } else { std.text.join([named(end, high) for end in halves[0].split("-")], " to ") }
+        parts.push(if halves.len() == 2 { "$range in steps of ${halves[1]}" } else { range })
+    }
+    listed(parts)
+}
+
+priv fn named(end: str, high: i64) -> str {
+    let n = small(end, high) ?? 0
+    match high {
+        7 => std.time.weekday_long(std.time.weekday(std.time.civil_from_days(n + 3)))
+        12 => match std.time.Month.check(n.to_u8()) { .Some(m) => std.time.month_long(m), .None => "" }
+        _ => "$n"
+    }
+}
+
+/// `a, b and c`
+priv fn listed(parts: Vec<str>) -> str {
+    let n = parts.len()
+    if n < 2 { return std.text.join(parts, "") }
+    "${std.text.join(parts.slice(0, n - 1), ", ")} and ${parts[n - 1]}"
+}
