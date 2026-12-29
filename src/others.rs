@@ -189,8 +189,8 @@ fn rights(process: u32) -> Option<u32> {
     }
 }
 
-/// How much height the display with the mouse has for windows, in the same units as the layout.
-pub fn height_under_pointer() -> f32 {
+/// How much height the display with the mouse has for windows, in the same units as the layout, and its scale.
+pub fn display_under_pointer() -> (f32, f32) {
     let mut at = POINT::default();
     let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let (mut across, mut down) = (96, 96);
@@ -199,11 +199,12 @@ pub fn height_under_pointer() -> f32 {
         _ = GetCursorPos(&raw mut at);
         let display = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
         if !GetMonitorInfoW(display, &raw mut about).as_bool() {
-            return f32::MAX;
+            return (f32::MAX, 1.0);
         }
         _ = GetDpiForMonitor(display, MDT_EFFECTIVE_DPI, &raw mut across, &raw mut down);
     }
-    (about.rcWork.bottom - about.rcWork.top) as f32 * 96.0 / down as f32
+    let scale = down as f32 / 96.0;
+    ((about.rcWork.bottom - about.rcWork.top) as f32 / scale, scale)
 }
 
 // The clipboard
@@ -332,7 +333,8 @@ mod tests {
 
     #[test]
     fn a_display_has_a_height() {
-        assert!((300.0..10_000.0).contains(&height_under_pointer()));
+        let (height, scale) = display_under_pointer();
+        assert!((300.0..10_000.0).contains(&height) && (1.0..=5.0).contains(&scale));
     }
 
     #[test]

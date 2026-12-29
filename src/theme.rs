@@ -7,7 +7,9 @@ pub const HEIGHT: f32 = 475.0;
 pub const SEARCH_HEIGHT: f32 = 64.0;
 pub const FOOTER_HEIGHT: f32 = 40.0;
 pub const ROW_HEIGHT: f32 = 40.0;
-/// Nine rows fit above the footer, and headings and answers count as whole ones, so that none is ever cut.
+/// How many rows fit above the footer.
+pub const ROWS: usize = 9;
+/// Headings and answers count as whole ones, so that none is ever cut.
 pub const SECTION_HEIGHT: f32 = ROW_HEIGHT;
 pub const ANSWER_HEIGHT: f32 = 4.0 * ROW_HEIGHT;
 /// Between the window and a row, and between a row and what is in it.
@@ -20,8 +22,8 @@ pub const NAME_WIDTH: f32 = 420.0;
 /// Between an icon and its text.
 pub const GAP: f32 = 12.0;
 pub const ICON: f32 = 24.0;
-/// What nine rows leave free above the footer.
-pub const REST: f32 = HEIGHT - SEARCH_HEIGHT - FOOTER_HEIGHT - 2.0 - 9.0 * ROW_HEIGHT;
+/// What the rows leave free above the footer.
+pub const REST: f32 = HEIGHT - SEARCH_HEIGHT - FOOTER_HEIGHT - 2.0 - ROWS as f32 * ROW_HEIGHT;
 /// Over how much of its end the list fades out. The next row has nothing to show there yet.
 pub const FADE: f32 = PAD;
 

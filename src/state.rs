@@ -20,8 +20,8 @@ pub const PANEL_FIELD: &str = "action-query";
 pub const PANEL_LIST: &str = "actions";
 pub const PREVIEW: &str = "preview";
 
-/// Fast typing asks blood-tree once, and nobody feels this wait.
-const PAUSE: Duration = Duration::from_millis(40);
+/// Letters that come at once ask blood-tree once. It answers most searches in 5 to 10 ms, so each other letter can ask.
+const PAUSE: Duration = Duration::from_millis(10);
 /// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
 const FRESH: Duration = Duration::from_secs(60);
 /// As long as Windows waits for the second click of two.
@@ -153,6 +153,9 @@ impl State {
             if let Some(answer) = answer {
                 self.on(event, &answer, tx);
                 is_new = true;
+                if event == "apps" {
+                    self.fetch_icons();
+                }
             }
         }
         if let Some(picture) = self.pictures.take()
@@ -162,6 +165,15 @@ impl State {
             is_new = true;
         }
         is_new
+    }
+
+    /// Asks for the icons of the rows in sight. The first time the window opens they would come after it.
+    fn fetch_icons(&self) {
+        let Some(shell) = &self.shell else { return };
+        let (_, scale) = others::display_under_pointer();
+        for row in self.model.rows.iter().take(theme::ROWS) {
+            shell.of(row, scale);
+        }
     }
 
     /// Tells the core about an event and does what it says. Returns whether a key is used up.
@@ -501,7 +513,7 @@ impl State {
         }
         tx.instant();
         tx.focus_when_shown(FIELD, false);
-        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::height_under_pointer() - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
+        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
         app.open();
     }
 

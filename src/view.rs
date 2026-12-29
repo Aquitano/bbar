@@ -1,6 +1,6 @@
 //! Draws the window: the search field, the list, and what the keys do.
 
-use rune::{Chord, Color, Cx, El, GrowthSpec, ScrollFade, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text, text_input};
+use rune::{Anim, Chord, Color, Cx, El, GrowthSpec, ScrollFade, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text, text_input};
 
 use crate::core::Row;
 use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
@@ -17,6 +17,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(t.background)
+        // Else a row that the mouse has left fades out.
+        .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
         .child(search(s, &t))
         .child(line())
         .child(match &s.model.preview {
@@ -154,7 +156,7 @@ fn picture(s: &State, item: &Row, scale: f32, t: &Theme) -> El {
         return tile(colour);
     }
     let drawn = icons::text_file(item);
-    if drawn.is_none() && let Some(image) = s.shell.as_ref().and_then(|shell| shell.of(item, (ICON * scale).round() as u32)) {
+    if drawn.is_none() && let Some(image) = s.shell.as_ref().and_then(|shell| shell.of(item, scale)) {
         return square().pixels(image.pixels());
     }
     match drawn.or_else(|| icons::glyph(&item.icon)) {
