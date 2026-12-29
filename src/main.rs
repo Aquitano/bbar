@@ -66,7 +66,7 @@ fn tray(app: AppHandle<State>) -> Result<Tray, String> {
 }
 
 fn app() -> App<State> {
-    App::new(AppSpec {
+    let app = App::new(AppSpec {
         min_size: Some((theme::WIDTH, theme::HEIGHT)),
         setup: Some(State::start),
         poll: Some(|s: &mut State, _, tx| s.poll(tx)),
@@ -89,6 +89,13 @@ fn app() -> App<State> {
     .on_reopen(|s, _, tx| {
         s.show(tx);
         true
+    });
+    let handle = app.handle();
+    // Rune's `after_presented` would do, but it only answers the first time that the window opens.
+    app.on_frame_drawn(move |window| {
+        if window.state.is_outdated {
+            handle.update(|s, tx| s.look_again(tx));
+        }
     })
 }
 

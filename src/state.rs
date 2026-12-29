@@ -48,6 +48,8 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
+    /// Whether the window opened and has not looked yet for what changed while it was hidden.
+    pub is_outdated: bool,
     /// The window that was in front before bbar, which is where to paste.
     before: Option<isize>,
     /// Whether the core wants to know what is copied. It says so at the start.
@@ -103,6 +105,7 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
+            is_outdated: false,
             before: None,
             follows: false,
             pressed: None,
@@ -573,6 +576,19 @@ impl State {
             self.before = others::in_front().filter(|&window| others::stays(window));
         }
         self.is_shown = true;
+        // The first frame shows what is known, and what may have changed since then comes after it.
+        self.is_outdated = true;
+        tx.instant();
+        tx.focus_when_shown(FIELD, false);
+        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
+        app.open();
+    }
+
+    /// Brings everything up to date that can change while the window is hidden.
+    pub fn look_again(&mut self, tx: &mut Tx) {
+        if !std::mem::take(&mut self.is_outdated) {
+            return;
+        }
         self.windows.request((), |()| others::list());
         // The user can change it in Task Manager.
         self.tell_autostart(tx);
@@ -582,10 +598,6 @@ impl State {
         if self.apps_read.is_none_or(|read| read.elapsed() > FRESH) {
             self.read_apps();
         }
-        tx.instant();
-        tx.focus_when_shown(FIELD, false);
-        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
-        app.open();
     }
 
     /// Hides the window and forgets what was typed, so that the next time starts clean.

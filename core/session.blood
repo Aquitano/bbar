@@ -76,8 +76,9 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     let out = ""
     s.bar.place.now = now
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
-    // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
-    if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
+    // They come each time the window opens, which is often enough to see whether the browsers changed theirs. The first
+    // time takes longest, so it is before the window opens.
+    if (event == "windows" || event == "start") && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
     // A hotkey can run a script that changed since the window was open.
     if (event == "windows" || event == "start" || event == "fired") && s.bar.scripts.read() {
         let same = s.bar.settings.clone()
