@@ -55,9 +55,12 @@ test "backspacing to one letter gives the same list as typing it first" (seed: u
     let first = one_of(mut t, ["r", "ü", "東", "😀"])
     let (edited, fresh) = (session(), session())
     let files = std.text.join(["C:\\$i\\$first.txt" for i in 0..1 + t.pick(20)], "\n")
-    let _ = play(mut edited, [("typed", "$first."), ("files", files)])
+    let _ = play(mut edited, [("typed", "$first."), ("files", files.clone())])
     assert !ids(edited.rows, "Files").is_empty()
     let _ = play(mut edited, [("typed", first.clone())])
     let _ = play(mut fresh, [("typed", first.clone())])
+    assert edited.model() == fresh.model()
+    // A reply already on the way when the request was cancelled.
+    let _ = play(mut edited, [("files", files)])
     assert edited.model() == fresh.model()
 }

@@ -35,6 +35,17 @@ test "moving a favorite skips a missing script, even with learning off" {
     }
 }
 
+test "the actions of a favorite follow the apps that are still there" {
+    let s = session()
+    let _ = play(mut s, [("typed", "notepad"), ("key", "ctrl+f"), ("typed", "onenote"), ("key", "ctrl+f"), ("hidden", ""), ("key", "ctrl+k"), ("typed-action", "move favorite")])
+    assert s.model().contains("Move Favorite Down")
+    let _ = play(mut s, [("apps", "pad\tNotepad\t")])
+    assert s.panel.is_some() && !s.model().contains("\naction\t")
+    assert play(mut s, [("key", "enter")]) == "used\n"
+    let _ = play(mut s, [("apps", "pad\tNotepad\t\nnote\tOneNote\t"), ("key", "enter")])
+    assert ids(s.rows, "Favorites") == ["note", "pad"] && s.at == 1
+}
+
 test "a saved favorite never brings back a disabled or destructive command" {
     let b = Bar.with(Usage.parse("bbar.txt", "favorite\tcommand\tos:restart\nfavorite\tcommand\tshow:clips\n"), Place {})
     let settings = Settings.new()

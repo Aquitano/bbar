@@ -6,7 +6,7 @@ namespace bbar
 /// Page Up and Page Down move this far.
 priv const PAGE: u64 = 8
 
-priv struct Panel { actions: Vec<Action>, at: u64 }
+priv struct Panel { actions: Vec<Action>, at: u64, filter: str = "" }
 
 /// What the next text or the next keys are for.
 priv struct Prompt {
@@ -94,7 +94,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     match event {
         "start" => { for n in s.bar.usage.names { if n.is_key { out.push("listen\t${n.word}\n") } } }
         "typed" => s.type_query(mut out, text, now)
-        "files" => {
+        "files" => if s.wants_files() {
             let before = [r.clone() for r in s.rows if r.section == "Files"]
             s.files = text.clone()
             s.remake(mut out, before, now)
@@ -119,7 +119,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         "press-action" => {
             let at = std.num.parse_u64(text) ?? 0
             if s.panel is .Some(p) && at < p.actions.len() {
-                s.panel = .Some(Panel { actions: p.actions.clone(), at })
+                s.panel = .Some(Panel { at, ..p.clone() })
                 s.act_chosen(mut out, now)
             }
         }
@@ -288,6 +288,11 @@ priv fn Session.remake(mut s: Session, mut out: str, before: Vec<Row>, now: u64)
     for i in 0..s.rows.len() {
         if s.rows[i].kind == kind && s.rows[i].id == id && s.rows[i].left == left {
             s.at = i
+            // A neighbor may have appeared or gone away while the panel was open.
+            if s.rows[i].section == "Favorites" && s.panel is .Some(p) {
+                let filter = p.filter.clone()
+                s.narrow(filter)
+            }
             if i != last { out.push("scroll\n") }
             return
         }
@@ -352,13 +357,17 @@ priv fn Session.ask(mut s: Session, mut out: str, what: str, row: Row, now: u64)
     out.push("clear\nstop\n")
 }
 
+/// Also checked when a file search answers after it was cancelled.
+priv fn Session.wants_files(s: Session) -> bool {
+    s.prompt.is_none() && s.view_name.is_empty() && s.bar.settings.is_on("files") && letters(s.query.trim()) >= 2
+}
+
 priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
     s.say("", false)
     if s.panel.is_some() { s.close_panel(mut out) }
     s.query = text.clone()
     // Drop the previous hits before making the list. One letter stops file search.
-    let typed = text.trim()
-    let wants_files = letters(typed) >= 2 && s.bar.settings.is_on("files")
+    let wants_files = s.wants_files()
     if !wants_files { s.files = "" }
     s.start_over(now)
     out.push("scroll\n")
@@ -368,7 +377,7 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
         s.files = ""
         out.push("stop\n")
     } else {
-        out.push("find\t${typed.replace("\t", " ").replace("\n", " ")}\n")
+        out.push("find\t${text.trim().replace("\t", " ").replace("\n", " ")}\n")
     }
 }
 
@@ -652,7 +661,11 @@ priv fn Session.narrow(mut s: Session, text: str) {
     let typed = std.text.lower(text.trim())
     let fitting = s.actions_for(s.rows[s.at])
     fitting.retain { a => std.text.lower(a.title).contains(typed) }
-    s.panel = .Some(Panel { actions: move fitting, at: 0 })
+    let at: u64 = 0
+    if s.panel is .Some(p) && p.filter == typed && p.actions.get_view(p.at) is .Some(chosen) {
+        for i in 0..fitting.len() { if fitting[i].id == chosen.id { at = i; break } }
+    }
+    s.panel = .Some(Panel { actions: move fitting, at, filter: move typed })
 }
 
 // Doing things
