@@ -63,6 +63,8 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `learn` and the snippets to expand, `keep` and the clipboard history to encrypt
 /// - `forget`: empty the clipboard history on the disk, too, even if it could not be read
 /// - `drop` and a file: an image that nobody needs anymore
+/// - `wake` and a time in seconds, or nothing: send `due` then, and not at the time that was said before
+/// - `notify`, a title and a text: show that outside the window, with a sound
 /// - `get`, a name and an address: get that in the background, and answer with an event of that name
 /// - `run`, an action, a target and its title: do that in the background, and answer with `failed`
 /// - `script`, a file, the program that runs it or nothing, `copy`, `paste`, `show` or nothing, and its title: run that in

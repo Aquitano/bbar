@@ -1,0 +1,188 @@
+/// Timers and alarms. They are kept in a file, so that one that ends while bbar is not running is told later.
+namespace bbar
+
+priv const LONGEST_TIMER: i64 = 7 * 86400
+
+pub struct Timer {
+    pub label: str
+    /// When it ends.
+    pub at: u64
+    /// How many seconds it takes in all, or 0 for an alarm.
+    pub length: i64
+}
+
+pub struct Timers { priv file: str, pub list: Vec<Timer> }
+
+pub fn Timers.none() -> Timers { Timers { file: "timers.txt", list: [] } }
+
+pub fn Timers.open(folder: str) -> Timers needs { std.sys.Fs } {
+    let file = std.path.join(folder, "timers.txt")
+    let text = open_text(mut file)
+    let list: Vec<Timer> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        let at = std.num.parse_u64(parts[0]) ?? 0
+        if parts.len() == 3 && at > 0 { list.push(Timer { at, length: std.num.parse_i64(parts[1]) ?? 0, label: parts[2].clone() }) }
+    }
+    Timers { file: move file, list: move list }
+}
+
+pub fn timers() -> Plugin {
+    Plugin { name: "timers", title: "Timers", about: "timer 10 min, 10 min tea, alarm 14:30", icon: "clock", hint: "Type how long, such as 10 min tea, or a time…", commands: timer_commands, rows: timer_rows, actions: timer_actions, act: act_on_timer, on: on_timers, ..idle() }
+}
+
+priv fn timer_commands() -> Vec<Item> { [command("show:timers", "Timers", "Timers", "clock", "alarm countdown wecker stoppuhr running")] }
+
+/// `due` comes when the first one ends. What ended while bbar was not running or the computer slept is told at once.
+priv fn on_timers(mut b: Bar, event: str, _: str, now: u64) {
+    if event != "due" && event != "start" || b.timers.list.is_empty() { return }
+    for t in b.timers.list { if t.at <= now { b.effects.push("notify\t${t.title()}\t${t.ending(now, b.place.zone)}\n") } }
+    b.timers.list.retain { t => t.at > now }
+    b.keep_timers()
+}
+
+/// Writes them down, and says when the first one ends.
+priv fn Bar.keep_timers(mut b: Bar) {
+    b.timers.list.sort_by { x, y => x.at.cmp(y.at) }
+    let text = ""
+    for t in b.timers.list { text.push("${t.at}\t${t.length}\t${t.label}\n") }
+    b.unsaved.push((b.timers.file.clone(), move text))
+    b.effects.push("wake\t${if b.timers.list.is_empty() { "" } else { "${b.timers.list[0].at}" }}\n")
+}
+
+priv fn Timer.title(t: Timer) -> str { if !t.label.is_empty() { t.label.clone() } else if t.length > 0 { "Timer" } else { "Alarm" } }
+
+priv fn Timer.ending(t: Timer, now: u64, zone: i64) -> str {
+    let late = (now - t.at).to_i64()
+    if late >= 60 { return "It ended ${lasting(late)} ago, at ${moment(t.at, now, zone)}" }
+    if t.length > 0 { "${lasting(t.length)} are over" } else { "It is ${moment(t.at, now, zone)}" }
+}
+
+/// The time, with the day if it is another one.
+priv fn moment(at: u64, now: u64, zone: i64) -> str {
+    let shown = when(at, zone)
+    if day_of(at, zone) == day_of(now, zone) { shown.split(" ")[1].clone() } else { shown }
+}
+
+priv fn timer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    // 90 min in h has an answer.
+    if a.typed.is_empty() && a.view.is_empty() || !a.is_for("timers") || a.is_answered { return [] }
+    let out: Vec<Row> = []
+    if wanted(a.text, a.view == "timers", a.now, b.place) is .Some(t) {
+        let end = moment(t.at, a.now, b.place.zone)
+        let left = lasting((t.at - a.now).to_i64())
+        out.push(Row {
+            section: "New", kind: "new-timer", icon: "clock", id: if t.length > 0 { "in ${t.length}" } else { "at ${t.at}" }, left: t.label.clone(),
+            title: "${if t.length > 0 { "Timer for $left" } else { "Alarm at $end" }}${if t.label.is_empty() { "" } else { ": ${t.label}" }}", detail: if t.length > 0 { "until $end" } else { "in $left" },
+        })
+    }
+    if a.view != "timers" { return out }
+    let is_new = !out.is_empty()
+    for t in b.timers.list {
+        if !is_new && !std.text.lower(t.title()).contains(a.typed) { continue }
+        out.push(Row { section: "Running", kind: "timer", icon: "clock", id: "${t.at} ${t.label}", title: t.title(), detail: "until ${moment(t.at, a.now, b.place.zone)}, ${if t.at > a.now { lasting((t.at - a.now).to_i64()) } else { "0 seconds" }} left" })
+    }
+    out
+}
+
+priv fn timer_actions(row: Row) -> Vec<Action> {
+    match row.kind {
+        "new-timer" => [Action { id: "begin", title: "Start", icon: "clock", keys: "enter" }]
+        "timer" => [Action { id: "remove", title: "Stop Timer", icon: "close", keys: "enter" }]
+        _ => []
+    }
+}
+
+priv fn act_on_timer(mut b: Bar, row: Row, action: str) -> str {
+    if action == "remove" {
+        b.timers.list.retain { t => "${t.at} ${t.label}" != row.id }
+        b.keep_timers()
+        return "say\t${row.title} was stopped\nrefresh\n"
+    }
+    let number = std.num.parse_u64(row.id[3..row.id.len()]) ?? 0
+    // The list can be some seconds old.
+    let is_span = row.id.starts_with("in ")
+    b.timers.list.push(Timer { label: row.left.clone(), at: if is_span { b.place.now + number } else { number }, length: if is_span { number.to_i64() } else { 0 } })
+    b.keep_timers()
+    "hide\n"
+}
+
+/// The timer for `timer 10 min`, `10 min tea`, `wecker 5 min` or `alarm 14:30`.
+///
+/// In the view everything is about timers. Elsewhere this has to be clear from the words.
+priv fn wanted(text: str, is_view: bool, now: u64, place: Place) -> Option<Timer> {
+    let words = std.text.split_whitespace(text)
+    if words.is_empty() { return .None }
+    let first = std.text.lower(words[0])
+    let is_alarm = first == "alarm" || first == "wecker"
+    let is_named = is_alarm || first == "timer" || first == "countdown"
+    let at: u64 = if is_named { 1 } else { 0 }
+    let start = at
+    if at == words.len() { return .None }
+    let next = std.text.lower(words[at])
+    if is_alarm || is_view {
+        // The time may be two words: `3 pm`.
+        let half = if at + 1 < words.len() { std.text.lower(words[at + 1]) } else { "" }
+        let is_half = half == "am" || half == "pm"
+        if time_of(if is_half { "$next$half" } else { next }) is .Some(minutes) { return .Some(Timer { label: label_from(words, if is_half { at + 2 } else { at + 1 }), at: next_time(minutes, now, place), length: 0 }) }
+    }
+    let length: i64 = 0
+    while at < words.len() {
+        let word = std.text.lower(words[at])
+        let unit = if at + 1 < words.len() { std.text.lower(words[at + 1]) } else { "" }
+        if span_of(word) is .Some(n) { length += n; at += 1 } else if seconds_in(unit).is_some() && span_of("$word$unit") is .Some(n) { length += n; at += 2 } else { break }
+    }
+    // `timer 10` means minutes, but 10 o'clock is as likely for an alarm.
+    if at == start && (is_named || is_view) && !is_alarm && span_of("${next}m") is .Some(n) { length = n; at += 1 }
+    if length < 1 || length > LONGEST_TIMER { return .None }
+    let label = label_from(words, at)
+    if !is_named && !is_view {
+        // `5 m` and `3 h` are other things, too, and so is what becomes a question such as `90 min in h`.
+        let said = std.text.lower(std.text.join(words.slice(0, at), ""))
+        let is_clear = false
+        for unit in ["min", "sec", "sek", "hour", "stunde"] { if said.contains(unit) { is_clear = true } }
+        let after = if at < words.len() { std.text.lower(words[at]) } else { "" }
+        let is_question = match after { "in" | "to" | "as" | "into" | "ago" | "from" | "after" | "before" | "nach" | "vor" | "is" | "are" | "sind" | "ist" => true, _ => false }
+        if !is_clear || is_question || !after.is_empty() && after.byte(0) < 'a' { return .None }
+    }
+    .Some(Timer { label, at: now + length.to_u64(), length })
+}
+
+priv fn label_from(words: Vec<str>, at: u64) -> str { first_line(std.text.join(words.slice(std.num.min(at, words.len()), words.len()), " ")) }
+
+/// The seconds of `90s` and `1h30m`, or `None` when there is anything else in it.
+priv fn span_of(word: str) -> Option<i64> {
+    let sum: i64 = 0
+    let at: u64 = 0
+    while at < word.len() {
+        let end = at
+        while end < word.len() && is_digit(word.byte(end)) { end += 1 }
+        let next = end
+        while next < word.len() && !is_digit(word.byte(next)) { next += 1 }
+        if end == at || end - at > 5 { return .None }
+        sum += whole_number(word[at..end])? * seconds_in(word[end..next])?
+        at = next
+    }
+    .Some(sum)
+}
+
+priv fn seconds_in(word: str) -> Option<i64> {
+    match word {
+        "s" | "sec" | "secs" | "second" | "seconds" | "sek" | "sekunde" | "sekunden" => .Some(1)
+        "m" | "min" | "mins" | "minute" | "minutes" | "minuten" => .Some(60)
+        "h" | "hr" | "hrs" | "hour" | "hours" | "std" | "stunde" | "stunden" => .Some(3600)
+        _ => .None
+    }
+}
+
+/// When the clocks here show these minutes since midnight the next time.
+priv fn next_time(minutes: i64, now: u64, place: Place) -> u64 {
+    let here = now.to_i64() + place.zone
+    let midnight = day_of(now, place.zone) * 86400
+    let at = midnight + minutes * 60
+    if at <= here { at += 86400 }
+    // Clocks change between two and three in the night.
+    let change = midnight + 9000
+    if change <= here { change += 86400 }
+    (at - (if at > change { place.next_zone } else { place.zone })).to_u64()
+}

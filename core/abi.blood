@@ -23,8 +23,9 @@ pub fn c_on(handle: u64, event: [u8], text: [u8], now: u64, mut out: [u8]) -> u6
     let what = std.text.from_utf8_lossy(text)
     match std.hot.try_with_box_mut<Session, str>(handle, { mut s =>
         // Summer time can start while bbar runs.
-        let zone = provide { std.sys.Clock.Live } { try std.sys.Clock.zone_offset(std.time.Timestamp { ns: now.to_i64() * 1_000_000_000 }) }
-        if zone is .Ok(z) { s.bar.place.zone = z }
+        let (zone, next_zone) = provide { std.sys.Clock.Live } { (zone_at(now), zone_at(now + 86400)) }
+        if zone is .Some(z) { s.bar.place.zone = z }
+        if next_zone is .Some(z) { s.bar.place.next_zone = z }
         s.bar.place.random = (provide { std.sys.Random.Live } { try std.sys.Random.bytes(1024) }).ok() ?? []
         s.effects = provide { std.sys.SystemFs } { s.on(name, what, now) }
         s.effects.clone()
@@ -33,6 +34,8 @@ pub fn c_on(handle: u64, event: [u8], text: [u8], now: u64, mut out: [u8]) -> u6
         .None => 0
     }
 }
+
+priv fn zone_at(at: u64) -> Option<i64> needs { std.sys.Clock } { (try std.sys.Clock.zone_offset(std.time.Timestamp { ns: at.to_i64() * 1_000_000_000 })).ok() }
 
 /// The effects of the last event.
 @export("bb_effects")

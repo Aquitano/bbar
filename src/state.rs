@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use blood_tree_engine::actions;
 use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
+use rune_notify::{Notification, Urgency};
 
-use crate::core::{Core, Model};
+use crate::core::{Core, Model, now};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
@@ -63,6 +65,8 @@ pub struct State {
     /// The number of the clipboard with a snippet on it, and what was there before.
     lent: Option<(u32, ClipboardContent)>,
     pub tray: Option<Tray>,
+    /// Held while a thread waits for the next timer. Without it the thread ends.
+    waits: Option<Arc<()>>,
 }
 
 fn field() -> TextEdit {
@@ -108,6 +112,7 @@ impl State {
             pictures: Latest::default(),
             lent: None,
             tray: None,
+            waits: None,
         }
     }
 
@@ -228,6 +233,8 @@ impl State {
                 }
                 "forget" => self.vault.forget(),
                 "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
+                "wake" => self.wake_at(field(1)),
+                "notify" => self.notify(field(1), field(2)),
                 "get" => self.get(field(1).to_owned(), field(2).to_owned()),
                 "quit" => tx.quit(),
                 "autostart" => self.toggle_autostart(tx),
@@ -333,6 +340,38 @@ impl State {
                     s.on(event, &text, tx);
                 }
             });
+        });
+    }
+
+    /// Sends `due` at that time, in seconds since 1970. Another time takes the place of the last one, and none ends it.
+    fn wake_at(&mut self, at: &str) {
+        let waits = Arc::new(());
+        let is_wanted = Arc::downgrade(&waits);
+        self.waits = Some(waits);
+        let (Ok(at), Some(app)) = (at.parse::<u64>(), self.app.clone()) else { return };
+        std::thread::spawn(move || {
+            while is_wanted.strong_count() > 0 {
+                if now() >= at {
+                    return app.update(|s, tx| _ = s.on("due", "", tx));
+                }
+                // Not in one piece, which would leave out the time that the computer sleeps.
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+
+    /// On another thread, because the system can take a moment. If the user does not let bbar notify, its window says it.
+    fn notify(&self, title: &str, text: &str) {
+        let Some(app) = self.app.clone() else { return };
+        let notice = format!("{title}: {text}");
+        let notification = Notification::new(format!("{notice} {}", now()), title).body(text).sound(true).urgency(Urgency::TimeSensitive);
+        std::thread::spawn(move || {
+            if !rune_notify::post(&notification) {
+                app.update(move |s, tx| {
+                    s.show(tx);
+                    s.on("say", &notice, tx);
+                });
+            }
         });
     }
 

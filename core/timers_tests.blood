@@ -1,0 +1,64 @@
+namespace bbar
+
+/// What the first row offers on a Friday at 09:00 in Berlin, or `no` when it is no timer.
+priv fn offered(text: str) -> str {
+    let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place { zone: 3600, next_zone: 3600 }), FRIDAY)
+    let _ = provide { std.sys.MemFs } { s.on("typed", text, FRIDAY) }
+    if s.rows[0].kind == "new-timer" { "${s.rows[0].title}, ${s.rows[0].detail}" } else { "no" }
+}
+
+test "a timer is understood in the ways people type it" {
+    let cases = [
+        ("timer 10 min", "Timer for 10 minutes, until 09:10"), ("10 min tea", "Timer for 10 minutes: tea, until 09:10"), ("timer 25m", "Timer for 25 minutes, until 09:25"), ("wecker 5 min", "Timer for 5 minutes, until 09:05"),
+        ("timer 10", "Timer for 10 minutes, until 09:10"), ("Timer 1h30m Pizza Oven", "Timer for 1 hour 30 minutes: Pizza Oven, until 10:30"), ("timer 1 h 30 min 2 eggs", "Timer for 1 hour 30 minutes: 2 eggs, until 10:30"), ("90 sekunden Ei", "Timer for 1 minute 30 seconds: Ei, until 09:01"),
+        ("20min", "Timer for 20 minutes, until 09:20"), ("timer 20 h", "Timer for 20 hours, until 2027-01-16 05:00"),
+        ("alarm 14:30", "Alarm at 14:30, in 5 hours 30 minutes"), ("wecker 7:00 Uni", "Alarm at 2027-01-16 07:00: Uni, in 22 hours"), ("alarm 3 pm call", "Alarm at 15:00: call, in 6 hours"), ("alarm 9:00", "Alarm at 2027-01-16 09:00, in 1 day"),
+    ]
+    for c in cases { assert "${c.0}: ${offered(c.0)}" == "${c.0}: ${c.1}" }
+}
+
+test "other searches start no timer" {
+    for text in ["timer", "timer x", "timer 0", "timer 10x", "timer 999 h", "timer 1.5 h", "alarm", "alarm 7", "alarm 25:00", "alarm clock", "5 m", "3 h", "10 minecraft", "7-zip", "90 min in h", "90 min in", "10 minutes ago", "10 min * 3", "14:30", "mini", "min 10", "2 stundenplan", "10"] { assert "$text: ${offered(text)}" == "$text: no" }
+}
+
+test "an alarm rings when the clocks say so, also after they changed" {
+    // Sunday, 28 March 2027, 02:00 in Berlin becomes 03:00, and 31 October, 03:00 becomes 02:00.
+    let (spring, autumn): (u64, u64) = (1_806_195_600, 1_824_944_400)
+    let to_summer = Place { zone: 3600, next_zone: 7200 }
+    assert next_time(7 * 60, spring - 4 * 3600, to_summer) == spring + 4 * 3600
+    assert next_time(23 * 60, spring - 4 * 3600, to_summer) == spring - 3 * 3600
+    assert next_time(7 * 60, autumn - 4 * 3600, Place { zone: 7200, next_zone: 3600 }) == autumn + 5 * 3600
+}
+
+test "a timer ends with a notification, and says how late when the computer slept" {
+    let s = session()
+    assert play(mut s, [("typed", "10 min tea"), ("key", "enter")]) == "used\nhide\nwake\t${NOW + 600}\n"
+    let _ = play(mut s, [("hidden", ""), ("typed", "timer 5 min"), ("key", "enter"), ("hidden", "")])
+    provide { std.sys.MemFs } {
+        assert s.on("due", "", NOW + 299) == "wake\t${NOW + 300}\n"
+        assert s.on("due", "", NOW + 300) == "notify\tTimer\t5 minutes are over\nwake\t${NOW + 600}\n"
+        assert s.on("due", "", NOW + 600 + 7500) == "notify\ttea\tIt ended 2 hours 5 minutes ago, at 08:10\nwake\t\n"
+        assert s.on("due", "", NOW + 9000).is_empty()
+    }
+}
+
+test "running timers can be seen and stopped, and more can be added there" {
+    let s = session()
+    let _ = play(mut s, [("typed", "timer 20 min tea"), ("key", "enter"), ("hidden", ""), ("typed", "alarm 9:00"), ("key", "enter"), ("hidden", ""), ("typed", "timers"), ("key", "enter")])
+    assert ["${r.title}, ${r.detail}" for r in s.rows] == ["tea, until 08:20, 20 minutes left", "Alarm, until 09:00, 1 hour left"]
+    assert play(mut s, [("typed", "tea"), ("key", "enter")]) == "used\nwake\t${NOW + 3600}\n" && s.notice == "tea was stopped"
+    let _ = play(mut s, [("typed", "5")])
+    assert [r.kind.clone() for r in s.rows] == ["new-timer", "timer"]
+}
+
+test "timers survive a restart, and one that ended meanwhile is told at the start" {
+    provide { std.sys.MemFs } {
+        let first = Session.new(Bar.open("", Place {}), NOW)
+        for text in ["timer 10 min tea", "alarm 12:00"] { let _ = first.on("typed", text, NOW); let _ = first.on("key", "enter", NOW); let _ = first.on("hidden", "", NOW) }
+        for is_told in [true, false] {
+            let again = Session.new(Bar.open("", Place {}), NOW + 1200)
+            let effects = again.on("start", "", NOW + 1200)
+            assert effects.contains("notify\ttea\tIt ended 10 minutes ago, at 08:10\n") == is_told && effects.contains("wake\t${NOW + 4 * 3600}\n")
+        }
+    }
+}

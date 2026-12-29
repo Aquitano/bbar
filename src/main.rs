@@ -43,6 +43,16 @@ fn folder() -> PathBuf {
     folder
 }
 
+/// Lets bbar notify under its own name and icon. A Mac takes both from the bundle.
+fn register() {
+    let icon = folder().join("icon.png");
+    if !icon.exists() {
+        let _ = std::fs::write(&icon, include_bytes!("../assets/icon.png"));
+    }
+    // Without it the window says what a notification would.
+    let _ = rune_notify::register(&rune_notify::Identity::new(ID, "bbar").icon(icon));
+}
+
 fn tray(app: AppHandle<State>) -> Result<Tray, String> {
     let icon = TrayIcon::from_png_resized(include_bytes!("../assets/icon.png"), 32).map_err(|e| e.to_string())?;
     let menu = vec![TrayItem::action("open", "Open bbar"), TrayItem::Separator, TrayItem::action("quit", "Quit")];
@@ -86,6 +96,7 @@ fn main() {
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;
     }
+    register();
     let is_background = std::env::args().any(|arg| arg == BACKGROUND);
     let app = app();
     let handle = app.handle();
