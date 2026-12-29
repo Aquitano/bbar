@@ -1,10 +1,22 @@
 namespace bbar
 
-/// Sends events to a session that writes its file into memory, and returns the effects of the last one.
+/// Sends events to a session, and returns the effects of the last one, except for the files to save.
 priv fn play(mut s: Session, events: [(str, str)]) -> str {
     let last = ""
     for e in events { last = provide { std.sys.MemFs } { s.on(e.0, e.1, NOW) } }
-    last
+    without_saves(last)
+}
+
+priv fn without_saves(effects: str) -> str { std.text.join(["$line\n" for line in effects.lines() if !line.starts_with("save\t")], "") }
+
+/// Sends one event, and writes the files that the window writes in the background.
+priv fn send(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
+    let effects = s.on(event, text, now)
+    for line in effects.lines() {
+        let fields = line.split("\t")
+        if fields[0] == "save" { assert save_text(fields[1], unescape(fields[2])) }
+    }
+    without_saves(effects)
 }
 
 priv fn session() -> Session {
@@ -119,7 +131,7 @@ test "a web search keeps every letter" {
 test "an error with line breaks stays one line of the model" {
     let s = session()
     let _ = play(mut s, [("failed", "a\r\nb\tc")])
-    assert s.model().lines()[0].split("\t").len() == 9
+    assert s.model().lines()[0].split("\t").len() == 10
 }
 
 test "a short name wins, and an empty one goes away again" {
@@ -268,4 +280,43 @@ test "a row does not show a hotkey that another program has" {
     assert s.is_error && s.bar.usage.names.is_empty()
     let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+p"), ("start", ""), ("hotkey-taken", "ctrl+alt+o")])
     assert s.bar.usage.names.len() == 1
+}
+
+test "files that stay keep their places when an answer comes, and so does the chosen one" {
+    let s = session()
+    let _ = play(mut s, [("typed", "report"), ("files", "C:\\old report.txt\nC:\\my report.txt\nC:\\a report b.txt")])
+    let before = ids(s.rows, "Files")
+    // The best one takes the place of the one that is gone.
+    let _ = play(mut s, [("files", "C:\\report.txt\n${before[2]}\n${before[0]}")])
+    assert ids(s.rows, "Files") == [before[0].clone(), "C:\\report.txt", before[2].clone()]
+    // The next letter puts the best first again.
+    let _ = play(mut s, [("typed", "report.")])
+    assert ids(s.rows, "Files")[0] == "C:\\report.txt"
+    // Twelve better ones do not push out what Enter is about to open.
+    let _ = play(mut s, [("files", "C:\\x report.txt"), ("typed", "report"), ("key", "ctrl+k")])
+    let _ = play(mut s, [("files", std.text.join(["C:\\${i}\\report.txt" for i in 0..20], "\n"))])
+    assert s.panel.is_some() && s.rows[s.at].id == "C:\\x report.txt" && ids(s.rows, "Files").len() == 12
+}
+
+test "a row that the user moved back to stays the chosen one when a better one comes" {
+    let s = session()
+    let more = ("apps", "note\tOneNote\t\npad\tNotepad\t\nbest\tNote\t")
+    let _ = play(mut s, [("typed", "note"), ("key", "down"), ("key", "up")])
+    let chosen = s.rows[0].id.clone()
+    let _ = play(mut s, [more.clone()])
+    assert s.rows[0].id == "best" && s.rows[s.at].id == chosen
+    // Until then the best is the one that Enter opens.
+    let _ = play(mut s, [("apps", "note\tOneNote\t\npad\tNotepad\t"), ("typed", "note"), more])
+    assert s.at == 0 && s.rows[0].id == "best"
+}
+
+test "Ctrl and a number open that row, but not while the panel is open or a hotkey is asked for" {
+    let s = session()
+    let _ = play(mut s, [("typed", "note")])
+    let second = s.rows[1].title.clone()
+    assert play(mut s, [("key", "ctrl+2")]).ends_with("$second\n")
+    assert play(mut s, [("key", "ctrl+9")]) == "used\n"
+    assert play(mut s, [("key", "ctrl+k"), ("key", "ctrl+1")]).is_empty() && s.panel.is_some()
+    let _ = play(mut s, [("typed-action", "hotkey"), ("key", "enter")])
+    assert play(mut s, [("key", "ctrl+1")]) == "used\n" && s.is_recording() && s.is_error
 }

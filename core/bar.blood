@@ -168,19 +168,43 @@ pub fn habit(weight: f64) -> f64 { 48.0 * weight / (weight + 2.0) }
 pub fn Bar.fit(mut b: Bar, words: Vec<str>, name: str, others: str) -> Option<f64> {
     let sum = 0.0
     for word in words {
-        let length = word.len().to_f64()
         let points = match b.matcher.score_only(std.bytes.of_str(word), std.bytes.of_str(name)) {
-            .Some(score) => score.to_f64() / length
+            .Some(score) => score.to_f64() / word.len().to_f64()
             .None => 0.0
         }
-        // Letters that are far apart fit nearly every long name. vsc in Visual Studio Code gets 20, note in Change Hotkey 16.
-        let is_far = points < (if word.len() < 3 { 16.0 } else { 20.0 }) || b.settings.matching == .Exact && !std.text.lower(name).contains(word)
-        if is_far {
+        if b.is_far(points, word, name) {
             if has_word(others, word) { points = 13.0 } else if b.settings.matching == .Typos && has_typo(std.text.lower(name), word) { points = 12.0 } else { return .None }
         }
         sum += points * 4.0
     }
     .Some(sum / words.len().to_f64())
+}
+
+/// Whether the letters are too far apart to mean this name, where they would fit nearly every long one.
+/// vsc in Visual Studio Code gets 20 points, note in Change Hotkey 16.
+priv fn Bar.is_far(b: Bar, points: f64, word: str, name: str) -> bool {
+    points < (if word.len() < 3 { 16.0 } else { 20.0 }) || b.settings.matching == .Exact && !std.text.lower(name).contains(word)
+}
+
+/// The name with the byte 1 before and after the letters that fit the words, or nothing when none do.
+pub fn Bar.marked(mut b: Bar, words: Vec<str>, name: str) -> str {
+    let found: Vec<u64> = []
+    for word in words {
+        let places: Vec<u64> = []
+        let score = b.matcher.match_indices_folded_into(std.bytes.of_str(word), std.bytes.of_str(name), .Fold, mut places)
+        if score is .Some(points) && !b.is_far(points.to_f64() / word.len().to_f64(), word, name) { for at in places { found.push(at) } }
+    }
+    if found.is_empty() { return "" }
+    let out = std.bytes.Bytes.new()
+    let was_in = false
+    for i in 0..name.len() {
+        let is_in = found.contains(i)
+        if is_in != was_in { out.push_byte(1) }
+        out.push_byte(name.byte(i))
+        was_in = is_in
+    }
+    if was_in { out.push_byte(1) }
+    std.text.from_utf8_lossy(out)
 }
 
 /// Whether one of the words in `text` starts with `start`.

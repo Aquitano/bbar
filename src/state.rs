@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use blood_tree_engine::actions;
-use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
+use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, Modifier, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
 use rune_notify::{Notification, Urgency};
 
-use crate::core::{Core, Model, now};
+use crate::core::{self, Core, Model, Row, now};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
@@ -26,6 +27,8 @@ pub const PREVIEW: &str = "preview";
 const PAUSE: Duration = Duration::from_millis(10);
 /// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
 const FRESH: Duration = Duration::from_secs(60);
+/// How long Ctrl is held before the rows show their numbers, so that Ctrl+K does not make them flash.
+const HELD: Duration = Duration::from_millis(300);
 /// As long as Windows waits for the second click of two.
 const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
@@ -47,6 +50,8 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
+    /// Whether the window opened and has not looked yet for what changed while it was hidden.
+    pub is_outdated: bool,
     /// The window that was in front before bbar, which is where to paste.
     before: Option<isize>,
     /// Whether the core wants to know what is copied. It says so at the start.
@@ -58,12 +63,19 @@ pub struct State {
     shortcuts: HashMap<String, ShortcutId>,
     windows: Latest<String>,
     vault: Vault,
+    /// Writes the last file that changed, after those before it.
+    saving: Option<JoinHandle<()>>,
+    /// How often each file was saved. If a later save works, nobody has to know that this one did not.
+    saves: HashMap<String, u32>,
     typist: Option<Watcher>,
     /// The image beside the list, under the name of its file.
     picture: Option<(String, Option<Image>)>,
     pictures: Latest<Option<(u32, u32, Vec<u8>)>>,
     /// The number of the clipboard with a snippet on it, and what was there before.
     lent: Option<(u32, ClipboardContent)>,
+    /// When the rows show their numbers, while Ctrl is held for that, and whether they do.
+    numbers_due: Option<f64>,
+    pub has_numbers: bool,
     pub tray: Option<Tray>,
     /// Held while a thread waits for the next timer. Without it the thread ends.
     waits: Option<Arc<()>>,
@@ -100,6 +112,7 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
+            is_outdated: false,
             before: None,
             follows: false,
             pressed: None,
@@ -107,10 +120,14 @@ impl State {
             shortcuts: HashMap::new(),
             windows: Latest::default(),
             vault,
+            saving: None,
+            saves: HashMap::new(),
             typist: None,
             picture: None,
             pictures: Latest::default(),
             lent: None,
+            numbers_due: None,
+            has_numbers: false,
             tray: None,
             waits: None,
         }
@@ -149,6 +166,10 @@ impl State {
     /// Takes in what other threads have finished. Returns whether something looks different now.
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut is_new = self.shell.as_mut().is_some_and(Shell::poll);
+        if self.numbers_due.take_if(|due| *due <= tx.clock()).is_some() {
+            self.has_numbers = true;
+            is_new = true;
+        }
         let mut apps = self.apps.take();
         if apps.as_ref().is_some_and(String::is_empty) {
             // Windows could not tell. The last list stays, and the next time the window opens asks again.
@@ -231,6 +252,7 @@ impl State {
                         self.on("clips", &old, tx);
                     }
                 }
+                "save" => self.save(field(1).to_owned(), field(2).to_owned()),
                 "forget" => self.vault.forget(),
                 "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
                 "wake" => self.wake_at(field(1)),
@@ -252,9 +274,35 @@ impl State {
         is_used
     }
 
+    /// Writes a file on another thread, because the disk can take a second.
+    fn save(&mut self, file: String, text: String) {
+        let (before, app) = (self.saving.take(), self.app.clone());
+        let count = self.saves.entry(file.clone()).or_default();
+        *count += 1;
+        let count = *count;
+        self.saving = Some(std::thread::spawn(move || {
+            _ = before.map(JoinHandle::join);
+            if !core::save(&file, &text)
+                && let Some(app) = app
+            {
+                app.update(move |s, tx| {
+                    if s.saves.get(&file) == Some(&count) {
+                        s.on("failed", "This could not be saved, so bbar forgets it when it ends", tx);
+                    }
+                });
+            }
+        }));
+    }
+
+    /// Waits until everything is written.
+    pub fn finish_saving(&mut self) {
+        _ = self.saving.take().map(JoinHandle::join);
+    }
+
     /// Opens another core after a mistake stopped the last one, or the window would stay empty. All it needs is on the
     /// disk or can be read again. What was typed goes, because it may be what the mistake is about.
     fn start_again(&mut self, tx: &mut Tx) -> bool {
+        self.finish_saving();
         self.core = open(&self.folder, &mut self.vault);
         self.query = field();
         self.search.cancel();
@@ -270,6 +318,13 @@ impl State {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        // Any other key means that Ctrl was for that one. AltGr is Ctrl and then Alt.
+        let is_ctrl = matches!(event.key, Key::Modifier { modifier: Modifier::ControlLeft | Modifier::ControlRight, pressed: true });
+        self.has_numbers = false;
+        self.numbers_due = (is_ctrl && !self.model.is_panel_open).then(|| tx.clock() + HELD.as_secs_f64());
+        if let Some(due) = self.numbers_due {
+            tx.wake_at(due);
+        }
         let kind = if tx.key_repeat() { "held" } else { "key" };
         keys(event, tx).is_some_and(|keys| self.on(kind, &keys, tx))
     }
@@ -279,6 +334,11 @@ impl State {
         if self.pressed.replace(Instant::now()).is_none_or(|last| last.elapsed() > DOUBLE) {
             self.on(event, &index.to_string(), tx);
         }
+    }
+
+    /// The title of a row with the byte 1 around the letters that were typed, if it is there because of them.
+    pub fn marked(&self, row: &Row) -> Option<String> {
+        if matches!(row.kind.as_str(), "web" | "prompt") { None } else { self.core.marked(&row.title) }
     }
 
     /// Unique even if the same path comes twice.
@@ -549,6 +609,19 @@ impl State {
             self.before = others::in_front().filter(|&window| others::stays(window));
         }
         self.is_shown = true;
+        // The first frame shows what is known, and what may have changed since then comes after it.
+        self.is_outdated = true;
+        tx.instant();
+        tx.focus_when_shown(FIELD, false);
+        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
+        app.open();
+    }
+
+    /// Brings everything up to date that can change while the window is hidden.
+    pub fn look_again(&mut self, tx: &mut Tx) {
+        if !std::mem::take(&mut self.is_outdated) {
+            return;
+        }
         self.windows.request((), |()| others::list());
         // The user can change it in Task Manager.
         self.tell_autostart(tx);
@@ -558,15 +631,12 @@ impl State {
         if self.apps_read.is_none_or(|read| read.elapsed() > FRESH) {
             self.read_apps();
         }
-        tx.instant();
-        tx.focus_when_shown(FIELD, false);
-        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
-        app.open();
     }
 
     /// Hides the window and forgets what was typed, so that the next time starts clean.
     fn hide(&mut self, tx: &mut Tx) {
         self.is_shown = false;
+        (self.numbers_due, self.has_numbers) = (None, false);
         self.query = field();
         self.search.cancel();
         self.on("hidden", "", tx);
@@ -809,5 +879,26 @@ mod tests {
             bbar.update(|s, tx| s.press("press", vim, tx));
         }
         assert_eq!(bbar.state.model.rows[vim].right, "On");
+    }
+
+    #[test]
+    fn the_numbers_come_once_ctrl_is_held_and_not_for_a_chord() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        bbar.set_modifier_keys(true);
+        bbar.frame(0.0);
+        let ctrl = |pressed| Key::Modifier { modifier: Modifier::ControlLeft, pressed };
+        let mut after = |keys: &[Key], frames: usize| {
+            for key in keys {
+                bbar.key(KeyEvent { key: key.clone(), mods: rune::Mods::NONE });
+            }
+            for _ in 0..frames {
+                bbar.frame(0.01);
+            }
+            bbar.update(|s, tx| _ = s.poll(tx));
+            bbar.state.has_numbers
+        };
+        assert!(!after(&[ctrl(true)], 20) && after(&[], 20) && !after(&[ctrl(false)], 50));
+        assert!(!after(&[ctrl(true), Key::Command(',')], 50));
     }
 }
