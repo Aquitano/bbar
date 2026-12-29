@@ -40,8 +40,8 @@ const BACKGROUND: &str = "--background";
 const ID: &str = "dev.aquitano.bbar";
 
 pub fn login() -> LoginItemOptions {
-    // A Mac takes the arguments from this file, which tools/package-macos.sh writes.
-    LoginItemOptions::new().app_id(ID).display_name("bbar").arg(BACKGROUND).macos_agent_plist("dev.aquitano.bbar.plist")
+    // Windows uses the argument. macOS registers the app itself and sends a launch event.
+    LoginItemOptions::new().app_id(ID).display_name("bbar").arg(BACKGROUND)
 }
 
 /// What the user opened before and the settings live here.
@@ -131,7 +131,7 @@ fn main() {
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;
     }
-    // Registering the LaunchAgent runs it immediately, bypassing Launch Services' single-instance check.
+    // Direct executable launches bypass Launch Services' single-instance check.
     // Hold the data folder open and locked until exit. A missing folder still allows an in-memory session.
     #[cfg(target_os = "macos")]
     let instance = std::fs::File::open(folder()).ok();
@@ -143,9 +143,13 @@ fn main() {
         register();
     }
     let is_background = std::env::args().any(|arg| arg == BACKGROUND);
+    #[cfg(target_os = "macos")]
+    let login_launch = desktop::watch_launch();
     let app = app();
     let handle = app.handle();
     app.on_ready(move |_| {
+        #[cfg(target_os = "macos")]
+        let is_background = is_background || login_launch.get() == Some(&true);
         let app = handle.clone();
         handle.update(move |s, tx| {
             s.app = Some(app.clone());

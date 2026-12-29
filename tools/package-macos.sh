@@ -9,7 +9,7 @@ cargo build --release --locked
 
 app=dist/bbar.app
 rm -rf "$app" dist/bbar-macos.zip
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/bbar "$app/Contents/MacOS/"
 cp LICENSE THIRD-PARTY.txt "$app/Contents/Resources/"
 sips -s format icns assets/icon.png --out "$app/Contents/Resources/icon.icns" >/dev/null
@@ -29,19 +29,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>bbar asks Finder to show file info and empty the Trash, and System Events to lock, restart, shut down and log out.</string>
-</dict>
-</plist>
-PLIST
-# What starts bbar with the login, without its window.
-cat > "$app/Contents/Library/LaunchAgents/dev.aquitano.bbar.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.aquitano.bbar</string>
-  <key>BundleProgram</key><string>Contents/MacOS/bbar</string>
-  <key>ProgramArguments</key><array><string>bbar</string><string>--background</string></array>
-  <key>RunAtLoad</key><true/>
 </dict>
 </plist>
 PLIST
