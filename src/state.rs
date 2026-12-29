@@ -299,11 +299,15 @@ impl State {
     fn run_script(&self, [file, runner, output, title]: [String; 4]) {
         desktop::let_others_in_front();
         let Some(app) = self.app.clone() else { return };
+        let before = self.before;
         std::thread::spawn(move || {
             let result = scripts::run(Path::new(&file), &runner, !output.is_empty());
             app.update(move |s, tx| match result {
                 Ok(_) if output.is_empty() => {}
-                Ok(text) => _ = s.on("wrote", &format!("{output}\t{title}\n{text}"), tx),
+                Ok(text) => {
+                    s.before = before;
+                    s.on("wrote", &format!("{output}\t{title}\n{text}"), tx);
+                }
                 Err(error) => {
                     s.show(tx);
                     s.on("failed", &format!("{title} did not work. {error}"), tx);
@@ -350,6 +354,8 @@ impl State {
             },
             _ => ClipboardContent::new(text),
         };
+        // After a slow script the user can be somewhere else, and then the text only waits on the clipboard.
+        let is_paste = is_paste && (self.before.is_none() || others::is_ours_in_front() || others::in_front() == self.before);
         // It can be gone by now, as a menu or another launcher.
         let target = self.before.filter(|&window| others::is_there(window));
         let refusal = target.filter(|_| is_paste).and_then(others::refusal);
@@ -364,7 +370,10 @@ impl State {
             }
         });
         if let Some(refusal) = refusal {
+            let before = self.before;
             self.show(tx);
+            // Showing it over itself knows none, and the user may try again.
+            self.before = before;
             self.on("failed", &refusal, tx);
         }
     }
