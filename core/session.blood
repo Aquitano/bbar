@@ -54,7 +54,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `find` and a query: ask blood-tree. `stop`: its answer is not needed anymore
 /// - `clear`, `focus` and `query` or `actions`, `scroll`: what to do with the fields and lists
 /// - `copy` and a text, `show`, `hide`, `quit`, `autostart`, `blood-tree`
-/// - `put`, `paste` or `copy`, `text`, `files` or `image`, its file, and the text or the paths
+/// - `put`, `paste` or `copy`, `text`, `private`, `files` or `image`, its file, and the text or the paths
 /// - `window`, `switch` or `close`, and its number
 /// - `processes`: list what runs, and answer with `processes`. `end`, a file, a port or nothing, and a name: stop that first
 /// - `hotkey` and keys: listen for them, and answer with `hotkey-set` or `hotkey-taken`

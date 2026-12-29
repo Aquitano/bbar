@@ -1,0 +1,80 @@
+namespace bbar
+
+/// Monday, 28 December 2026, 15:00 in Vienna.
+priv fn cron(text: str) -> str { match cron_answer(text, MONDAY, 3600) { .Some(a) => "${a.shown} | ${a.more[0].1}", .None => "no" } }
+
+test "a cron line says in words what it does, and when it does it next" {
+    let cases = [
+        ("* * * * *", "Every minute | Monday, 28 December 2026, 15:01"), ("*/15 * * * *", "Every 15 minutes | Monday, 28 December 2026, 15:15"),
+        ("0 * * * *", "Every hour | Monday, 28 December 2026, 16:00"), ("5 */2 * * *", "Every 2 hours at minute 5 | Monday, 28 December 2026, 16:05"),
+        ("0 9 * * 1-5", "At 09:00, Monday to Friday | Tuesday, 29 December 2026, 09:00"), ("30 8,17 * * *", "At 08:30 and 17:30 every day | Monday, 28 December 2026, 17:30"),
+        ("0 9 * * FRI-SUN", "At 09:00, Friday to Sunday | Friday, 1 January 2027, 09:00"), ("0 0 * * 7", "At 00:00, Sunday | Sunday, 3 January 2027, 00:00"),
+        ("0 0 1,15 * *", "At 00:00, day 1 and 15 of the month | Friday, 1 January 2027, 00:00"), ("0 0 29 2 *", "At 00:00, day 29 of the month, in February | Tuesday, 29 February 2028, 00:00"),
+        // With both a day and a weekday one of them is enough.
+        ("0 12 13 * fri", "At 12:00, day 13 of the month or Friday | Friday, 1 January 2027, 12:00"), ("*/10 9-17 * jan *", "Every 10 minutes, hour 9 to 17, in January | Friday, 1 January 2027, 09:00"),
+        ("0 15 * * *", "At 15:00 every day | Tuesday, 29 December 2026, 15:00"),
+    ]
+    for c in cases { assert "${c.0}: ${cron(c.0)}" == "${c.0}: ${c.1}" }
+    for text in ["1 2 3 4 5", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "5-1 * * * *", "*/0 * * * *", "a * * * *", "*-5 * * * *", "0 0 31 2 *", "1- * * * *", "+1 * * * *", "* * * * x"] { assert "$text: ${cron(text)}" == "$text: no" }
+    assert answered("2 * 3 * 4") == "24"
+}
+
+/// The first line of the list, and what stands below it.
+priv fn below(text: str) -> Vec<str> {
+    let s = session()
+    let _ = play(mut s, [("typed", text.clone())])
+    ["${r.title}: ${r.detail}" for r in s.rows if r.kind == "answer" || r.kind == "fact"]
+}
+
+test "Base64 goes both ways, by what the text is" {
+    assert below("base64 hello") == ["hello: aGVsbG8="]
+    assert below("base64 aGVsbG8=") == ["aGVsbG8=: hello", "Encoded Again: YUdWc2JHOD0="]
+    assert below("Base64 w7wgPz4_") == ["w7wgPz4_: ü ?>?", "Encoded Again: dzd3Z1B6NF8="]
+    assert below("base64 test") == ["test: dGVzdA=="] && below("base64") .is_empty() && below("base64 ").is_empty()
+    // More than one line, and what would break a line of the list.
+    let s = session()
+    let _ = play(mut s, [("typed", "base64 YQliCmNcbg==")])
+    assert s.rows[0].detail == "a b c\\n" && play(mut s, [("key", "enter")]) == "used\nhide\nput\tcopy\ttext\t\ta\\tb\\nc\\\\n\n"
+}
+
+priv fn token(head: str, claims: str) -> str { "${std.enc.base64_str(std.bytes.of_str(head), .UrlNoPad)}.${std.enc.base64_str(std.bytes.of_str(claims), .UrlNoPad)}.c2ln" }
+
+test "a token shows what is in it and when it ends, and that nobody checked it" {
+    let rows = below(token("{\"alg\":\"HS256\"}", "{\"sub\":\"a\\tb\",\"exp\":${NOW + 5400},\"n\":{\"x\":[1]}}"))
+    assert rows == ["JWT HS256: Ends in 1 hour 30 minutes", "Header: {\"alg\":\"HS256\"}", "sub: a b", "exp: 2027-01-15 09:30", "n: {\"x\":[1]}"]
+    assert below(token("{\"alg\":\"none\"}", "{\"exp\":${NOW - 86400}}"))[0] == "JWT none: Ended 1 day ago"
+    assert below(token("{\"alg\":\"none\"}", "{\"exp\":99999999999999999,\"iat\":-5}"))[0] == "JWT none: No End"
+    let .Some(a) = token_answer(token("{\"a\":1}", "{}"), NOW, 0) else { assert false; return }
+    assert a.left == "Signature not checked"
+    for text in ["ey.ey.ey", "eyebrow.com.au", "eyJ.eyJ.", token("[]", "{}"), token("{\"a\":1}", "[1]"), token("{\"a\"", "{}"), "a.b.c"] { assert token_answer(text, NOW, 0).is_none() }
+}
+
+priv fn system_random() -> Vec<u8> needs { std.sys.Random } { std.sys.Random.bytes(1024) ?? [] }
+
+test "random things are new each time, stay while they are looked at, and a password stays private" {
+    provide { std.sys.Random.Live } { check_random() }
+}
+
+priv fn check_random() needs { std.sys.Random, std.test.Asserts } {
+    let s = session()
+    let seen: Vec<str> = []
+    for text in ["uuid", "password 20", "passwort 8", "password 64"] {
+        for _ in 0..20 {
+            s.bar.place.random = system_random()
+            let _ = play(mut s, [("typed", text.clone())])
+            let made = s.rows[0].id.clone()
+            // The windows are listed again while the list is open.
+            s.bar.place.random = system_random()
+            let _ = play(mut s, [("windows", "")])
+            assert s.rows[0].id == made && !seen.contains(made) && made.len() == (match text { "uuid" => 36, "password 20" => 20, "passwort 8" => 8, _ => 64 })
+            seen.push(move made)
+            let _ = play(mut s, [("hidden", "")])
+            assert s.bar.made.1.is_empty()
+        }
+    }
+    let _ = play(mut s, [("typed", "password 20")])
+    let made = s.rows[0].id.clone()
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nput\tcopy\tprivate\t\t$made\n" && play(mut s, [("key", "ctrl+enter")]) == "used\nhide\nput\tpaste\tprivate\t\t$made\n"
+    assert !s.model().contains("Copy Question")
+    for text in ["password", "password 7", "password 65", "password x", "1 password", "password manager", "uuid x", "guid"] { let _ = play(mut s, [("typed", text.clone())]); assert s.rows[0].kind != "answer" }
+}

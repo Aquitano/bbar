@@ -352,6 +352,7 @@ impl State {
                 Some(image) => ClipboardContent::default().with_image(image),
                 None => return,
             },
+            "private" => others::private(ClipboardContent::new(text)),
             _ => ClipboardContent::new(text),
         };
         // After a slow script the user can be somewhere else, and then the text only waits on the clipboard.
@@ -747,6 +748,16 @@ mod tests {
         assert!(bbar.state.model.is_error && !bbar.state.model.rows.is_empty());
         send(&mut bbar, &[("typed", "clipboard history"), ("key", "enter")]);
         assert_eq!(bbar.state.model.rows[0].title, "old");
+    }
+
+    #[test]
+    fn a_password_is_copied_for_no_history() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, clipboard) = bbar(folder.path());
+        send(&mut bbar, &[("typed", "password 20")]);
+        let password = bbar.state.model.rows[0].detail.clone();
+        send(&mut bbar, &[("key", "enter")]);
+        assert!(password.len() == 20 && clipboard.content() == Some(others::private(ClipboardContent::new(password))));
     }
 
     #[test]

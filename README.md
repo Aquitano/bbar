@@ -21,6 +21,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Quicklinks: `Create Quicklink` keeps an address such as `github.com/search?q={query}` under a keyword, and then `gh rust` searches there
 - Snippets: `"email` and a space write your address in any program, and `{date}` and `{time}` in a snippet become today and now
 - Answers to `12*7+3`, `20% off 150`, `15% tip on 80`, `50 usd in chf`, `business days until 24 dec` and `15:00 berlin in tokyo`
+- Answers for programmers: `uuid`, `password 20`, `base64 hello` and back, and what a cron line such as `0 9 * * 1-5` or a pasted JWT means. Passwords stay out of the clipboard history
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
 
 ## Download

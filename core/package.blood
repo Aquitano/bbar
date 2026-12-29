@@ -2,8 +2,8 @@ Package {
     name: "bbar"
     version: "0.1.0"
     toolchain: "0.0.25"
-    caps: [.Fs, .Clock]
-    test_caps: [.Env, .Fs, .Clock]
+    caps: [.Fs, .Clock, .Random]
+    test_caps: [.Env, .Fs, .Clock, .Random]
     ffi: Ffi { symbols: ["bb_*"] }
     deps: [Dep { name: "fuzzy", source: .Blood }, Dep { name: "lz4", source: .Blood }]
 }

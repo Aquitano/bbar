@@ -12,6 +12,8 @@ pub struct Bar {
     pub processes: Processes
     pub scripts: Scripts
     pub rates: Rates
+    /// What was typed last, and the random id or password for it.
+    pub made: (str, str)
     pub usage: Usage
     pub settings: Settings
     pub place: Place
@@ -34,6 +36,8 @@ pub struct Place {
     pub zone: i64 = 0
     /// When the last event came.
     pub now: u64 = 0
+    /// New random bytes from the system with every event. A plugin cannot ask for them itself.
+    pub random: Vec<u8> = []
 }
 
 /// Something with a name that can be opened.
@@ -91,7 +95,7 @@ pub fn Bar.open(folder: str, move place: Place) -> Bar needs { std.sys.Fs } {
 
 pub fn Bar.with(move usage: Usage, move place: Place) -> Bar {
     let b = Bar {
-        commands: [], apps: [], windows: [], clips: Clips.new(), snippets: Snippets.none(), links: Links.none(), bookmarks: Bookmarks.none(), processes: Processes.none(), scripts: Scripts.none(), rates: Rates.none(),
+        commands: [], apps: [], windows: [], clips: Clips.new(), snippets: Snippets.none(), links: Links.none(), bookmarks: Bookmarks.none(), processes: Processes.none(), scripts: Scripts.none(), rates: Rates.none(), made: ("", ""),
         usage: move usage, settings: Settings.new(), place: move place, matcher: fuzzy.Matcher.new(.Insensitive), effects: "", unsaved: [],
     }
     b.use_settings(Settings.new())

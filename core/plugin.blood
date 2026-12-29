@@ -74,7 +74,7 @@ pub fn run(verb: str, target: str, title: str) -> str { "hide\nrun\t$verb\t$targ
 /// Copies one line and closes the window.
 pub fn copy(line: str) -> str { "copy\t$line\nhide\n" }
 
-/// Closes the window and does `paste` or `copy` with a `text`, `files` with a path on each line, or an `image` and its file.
+/// Closes the window and does `paste` or `copy` with a `text`, a `private` one that no history may keep, `files` with a path on each line, or an `image` and its file.
 pub fn put(action: str, kind: str, file: str, text: str) -> str { "hide\nput\t$action\t$kind\t$file\t${escape(text)}\n" }
 
 /// Gets what is at an address, and brings it as an event with this name. Its text is empty when there was no answer.
