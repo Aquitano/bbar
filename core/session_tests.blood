@@ -64,7 +64,7 @@ test "an open panel keeps its row when the list changes, or closes with it" {
 test "Escape closes the panel, then clears, then hides" {
     let s = session()
     let _ = play(mut s, [("typed", "note"), ("key", "ctrl+k")])
-    assert s.model().contains("\naction\tRun as Administrator\tshield\tctrl+shift+enter\n")
+    assert s.model().contains("\naction\tCopy Name\tcopy\tctrl+shift+c\n")
     assert play(mut s, [("key", "escape")]) == "used\nfocus\tquery\n"
     assert play(mut s, [("key", "escape")]) == "used\nclear\nstop\nscroll\n"
     assert play(mut s, [("key", "escape")]) == "used\nhide\n"
@@ -97,7 +97,7 @@ test "a drive keeps its separator, and a folder in the bin does not" {
     for (id, path) in [("Z:\\", "Z:\\"), ("Z:\\zz\\", "Z:\\zz")] {
         for i in 0..s.rows.len() { if s.rows[i].id == id { s.at = i } }
         assert s.rows[s.at].id == id
-        assert play(mut s, [("key", "ctrl+k"), ("typed-action", "recycle"), ("key", "enter")]).contains("\ttrash\t$path\t")
+        assert play(mut s, [("key", "ctrl+k"), ("typed-action", on_mac("trash", "recycle")), ("key", "enter")]).contains("\ttrash\t$path\t")
     }
 }
 
@@ -105,7 +105,7 @@ test "keys on a file do what the panel says" {
     let s = session()
     let _ = play(mut s, [("typed", "report"), ("files", "C:\\a b\\report\\\n")])
     assert play(mut s, [("key", "ctrl+enter")]) == "used\nhide\nrun\treveal\tC:\\a b\\report\\\treport\n"
-    assert play(mut s, [("key", "ctrl+d")]) == "used\nhide\nrun\tusage\tC:\\a b\\report\\\treport\n"
+    if !std.os.macos() { assert play(mut s, [("key", "ctrl+d")]) == "used\nhide\nrun\tusage\tC:\\a b\\report\\\treport\n" }
     assert play(mut s, [("key", "ctrl+shift+c")]) == "used\ncopy\tC:\\a b\\report\nhide\n"
     assert play(mut s, [("key", "x")]).is_empty()
 }
@@ -117,7 +117,7 @@ test "a new hotkey needs Ctrl, Alt or Win" {
     assert play(mut s, [("key", "shift+a")]) == "used\n" && s.is_recording()
     assert play(mut s, [("key", "super+f2")]) == "used\nhotkey\tsuper+f2\n" && !s.is_recording()
     let _ = play(mut s, [("hotkey-taken", "super+f2")])
-    assert s.is_error && s.notice.starts_with("Another program already uses Win+F2")
+    assert s.is_error && s.notice.starts_with("Another program already uses ${label("super+f2")}")
     let _ = play(mut s, [("hotkey-set", "super+f2")])
     assert s.bar.usage.hotkey == "super+f2" && !s.is_error
 }
@@ -132,6 +132,8 @@ test "an error with line breaks stays one line of the model" {
     let s = session()
     let _ = play(mut s, [("failed", "a\r\nb\tc")])
     assert s.model().lines()[0].split("\t").len() == 10
+    // The window listens for these keys, and cannot read `⌥⇧Space`.
+    assert s.model().lines()[0].split("\t")[7] == "alt+shift+space"
 }
 
 test "a short name wins, and an empty one goes away again" {
@@ -247,10 +249,10 @@ test "keys that others need, or that something has, open nothing new" {
     let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter")])
     assert play(mut s, [("key", "ctrl+c")]) == "used\n" && s.is_recording() && s.is_error
     let _ = play(mut s, [("key", "ctrl+alt+o"), ("hidden", ""), ("typed", "change hotkey"), ("key", "enter")])
-    assert play(mut s, [("key", "ctrl+alt+o")]) == "used\n" && s.notice == "Ctrl+Alt+O already opens OneNote"
+    assert play(mut s, [("key", "ctrl+alt+o")]) == "used\n" && s.notice == "${label("ctrl+alt+o")} already opens OneNote"
     for keys in ["alt+f4", "ctrl+enter", "ctrl++"] { assert is_needed_elsewhere(keys) }
     for keys in ["alt+space", "ctrl+space", "ctrl+f5", "ctrl+alt+c", "ctrl+shift+v"] { assert !is_needed_elsewhere(keys) }
-    assert label("ctrl++") == "Ctrl++"
+    assert label("ctrl++") == on_mac("⌘+", "Ctrl++")
 }
 
 test "one Backspace too many does not lose the text of a snippet" {

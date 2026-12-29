@@ -23,6 +23,7 @@ test "a program is one row with all its processes, the largest first" {
     let s = looking()
     assert titles(s) == ["Node.js", "Code", "Port 445", "Port 3000", "Port 30001"]
     assert s.rows[0].detail == "node.exe · 2 processes · 1.5 GB" && s.rows[1].detail == "code.exe · 50 MB"
+    assert file_name("/usr/local/bin/node") == "node"
     let _ = play(mut s, [("typed", "node")])
     assert titles(s) == ["Node.js", "Port 3000"]
     let _ = play(mut s, [("typed", "port")])

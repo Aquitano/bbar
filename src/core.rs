@@ -257,7 +257,7 @@ mod tests {
         assert_eq!((model.rows[0].id.as_str(), model.main_action.as_str()), ("id1999", "Open Application"));
         core.on("key", "ctrl+k");
         let model = core.model().unwrap();
-        assert!(model.is_panel_open && model.actions.iter().any(|action| action.keys == "ctrl+shift+enter"));
+        assert!(model.is_panel_open && model.actions.iter().any(|action| action.keys == "ctrl+shift+c"));
     }
 
     #[test]
