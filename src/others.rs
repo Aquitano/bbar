@@ -160,16 +160,24 @@ pub fn is_ours_in_front() -> bool {
 /// The taskbar, what opens from it, and the Start menu. They are only in front on the way to something else.
 const PASSING: [&str; 5] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow"];
 
-/// The number of the window in front, if something can be pasted there.
+/// The number of the window in front, unless it is ours. There is none for the moment between two windows.
 pub fn in_front() -> Option<isize> {
     // SAFETY: the call takes nothing.
     let window = unsafe { GetForegroundWindow() };
+    (!window.is_invalid() && owner(window) != std::process::id()).then_some(window.0 as isize)
+}
+
+pub fn is_there(window: isize) -> bool {
+    // SAFETY: a window that is gone only makes the call fail.
+    unsafe { IsWindowVisible(HWND(window as *mut _)) }.as_bool()
+}
+
+/// Whether a window is one that people work in.
+pub fn stays(window: isize) -> bool {
     let mut class = [0; 64];
-    // SAFETY: the call writes no more than `class` holds.
-    let len = unsafe { GetClassNameW(window, &mut class) };
-    let is_passing = PASSING.contains(&String::from_utf16_lossy(&class[..len as usize]).as_str());
-    // There is none for the moment between two windows.
-    (!window.is_invalid() && !is_passing && owner(window) != std::process::id()).then_some(window.0 as isize)
+    // SAFETY: the call writes no more than `class` holds, and a window that is gone only makes it fail.
+    let len = unsafe { GetClassNameW(HWND(window as *mut _), &mut class) };
+    !PASSING.contains(&String::from_utf16_lossy(&class[..len as usize]).as_str())
 }
 
 /// How much a process may do: 0x2000 for most, and 0x3000 for an administrator.
@@ -187,6 +195,15 @@ fn rights(process: u32) -> Option<u32> {
         read.ok()?;
         Some(*GetSidSubAuthority((*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid, 0))
     }
+}
+
+/// Why Windows would drop the keys for a window without a word: its program has more rights than bbar.
+pub fn refusal(window: isize) -> Option<String> {
+    let window = HWND(window as *mut _);
+    (rights(owner(window)) > rights(std::process::id())).then(|| {
+        let name = program(window).map_or_else(|| "This program".to_owned(), |file| name(&file));
+        format!("{name} has administrator rights. Press Ctrl+V there yourself")
+    })
 }
 
 /// How much height the display with the mouse has for windows, in the same units as the layout, and its scale.
@@ -288,32 +305,25 @@ fn release_held() {
 
 /// Presses `Ctrl+V` once the window with this number is in front, or without a number the first one that is.
 /// If the user has gone somewhere else, nothing happens.
-pub fn paste(target: Option<isize>) -> Result<(), String> {
+pub fn paste(target: Option<isize>) {
     let start = Instant::now();
     let window = loop {
-        if let Some(window) = in_front().filter(|&window| target.is_none_or(|target| target == window)) {
+        if let Some(window) = in_front().filter(|&window| target.map_or_else(|| stays(window), |target| target == window)) {
             break window;
         }
         if start.elapsed() > Duration::from_secs(1) {
-            return Ok(());
+            return;
         }
         sleep(Duration::from_millis(5));
     };
     // The window gets the focus a moment before the field in it.
     sleep(Duration::from_millis(30));
     if in_front() != Some(window) {
-        return Ok(());
-    }
-    // Windows drops keys for a program with more rights, and does not say so.
-    let window = HWND(window as *mut _);
-    if rights(owner(window)) > rights(std::process::id()) {
-        let name = program(window).map_or_else(|| "This program".to_owned(), |file| name(&file));
-        return Err(format!("{name} has administrator rights. Press Ctrl+V there yourself"));
+        return;
     }
     release_held();
     let none = KEYBD_EVENT_FLAGS(0);
     send(&[key(VK_CONTROL, 0, none), key(VK_V, 0, none), key(VK_V, 0, KEYEVENTF_KEYUP), key(VK_CONTROL, 0, KEYEVENTF_KEYUP)]);
-    Ok(())
 }
 
 pub fn erase(letters: usize) {

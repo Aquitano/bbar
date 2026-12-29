@@ -340,13 +340,6 @@ impl State {
         });
     }
 
-    /// Remembers where to paste. While bbar is open, that stays.
-    fn remember_front(&mut self) {
-        if !self.is_shown {
-            self.before = others::in_front();
-        }
-    }
-
     /// Puts something on the clipboard, and pastes it into the window that was in front before.
     fn put(&mut self, is_paste: bool, kind: &str, file: &str, text: &str, tx: &mut Tx) {
         let content = match kind {
@@ -357,21 +350,23 @@ impl State {
             },
             _ => ClipboardContent::new(text),
         };
-        let target = self.before;
+        // It can be gone by now, as a menu or another launcher.
+        let target = self.before.filter(|&window| others::is_there(window));
+        let refusal = target.filter(|_| is_paste).and_then(others::refusal);
+        let is_paste = is_paste && refusal.is_none();
         if let Some(target) = target.filter(|_| is_paste && !self.is_shown && others::is_ours_in_front()) {
             // When a window hides, Windows picks the next one, and that can be another that always stays on top.
             others::switch(&target.to_string());
         }
-        tx.copy_rich_then(content, move |s: &mut State, result, _| {
-            let Some(app) = s.app.clone().filter(|_| is_paste && result.is_ok()) else { return };
-            std::thread::spawn(move || {
-                let Err(error) = others::paste(target) else { return };
-                app.update(move |s, tx| {
-                    s.show(tx);
-                    s.on("failed", &error, tx);
-                });
-            });
+        tx.copy_rich_then(content, move |_: &mut State, result, _| {
+            if is_paste && result.is_ok() {
+                std::thread::spawn(move || others::paste(target));
+            }
         });
+        if let Some(refusal) = refusal {
+            self.show(tx);
+            self.on("failed", &refusal, tx);
+        }
     }
 
     /// Pastes a text without leaving it on the clipboard or in the history.
@@ -384,8 +379,7 @@ impl State {
                 let number = others::clipboard_number();
                 s.lent = Some((number, before));
                 std::thread::spawn(move || {
-                    // It cannot fail here: a program with more rights hides its keys from the typist, too.
-                    let _ = others::paste(target);
+                    others::paste(target);
                     std::thread::sleep(LENT);
                     app.update(move |s, tx| s.give_back(number, tx));
                 });
@@ -454,7 +448,9 @@ impl State {
         let Some(app) = self.app.clone() else { return };
         let fired = keys.to_owned();
         let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| {
-            s.remember_front();
+            if !s.is_shown {
+                s.before = others::in_front();
+            }
             s.on("fired", &fired, tx);
         }).ok());
         match id {
@@ -500,7 +496,9 @@ impl State {
 
     pub fn show(&mut self, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
-        self.remember_front();
+        if !self.is_shown {
+            self.before = others::in_front().filter(|&window| others::stays(window));
+        }
         self.is_shown = true;
         self.windows.request((), |()| others::list());
         // The user can change it in Task Manager.
