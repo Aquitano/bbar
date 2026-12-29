@@ -227,7 +227,7 @@ impl State {
         self.read_picture();
         // A launcher that glides is a launcher that waits.
         tx.instant();
-        if self.model.is_panel_open && matches!(event, "key" | "typed-action" | "panel")
+        if self.model.is_panel_open && matches!(event, "key" | "held" | "typed-action" | "panel")
             && let Some(action) = self.model.actions.get(self.model.selected_action)
         {
             tx.scroll_into_view_in(PANEL_LIST, format!("action-{}", action.title));

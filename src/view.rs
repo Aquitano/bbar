@@ -296,7 +296,7 @@ fn panel(s: &State, t: &Theme) -> El {
     let title = s.model.rows.get(s.model.selected).map(|row| row.title.replace('\u{1}', "")).unwrap_or_default();
     let mut list = col().key(PANEL_LIST).role("listbox").label("Actions")
         .h(36.0 * s.model.actions.len().clamp(1, 9) as f32 + 12.0)
-        .scroll(ScrollSpec::default()).padding(6.0);
+        .scroll(ScrollSpec::default()).scroll_margin(6.0).padding(6.0);
     for (index, action) in s.model.actions.iter().enumerate() {
         let is_selected = index == s.model.selected_action;
         list = list.child(
