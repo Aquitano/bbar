@@ -80,7 +80,7 @@ priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     }
     let rows = [
         setting("General", "hotkey", "keyboard", "Open bbar", "from anywhere", label(b.usage.hotkey)),
-        setting("General", "autostart", "update", on_mac("Start at Login", "Start with Windows"), "", on_off(s.starts_itself)),
+        setting("General", "autostart", "update", login_title(), "", on_off(s.starts_itself)),
         setting("General", "vim", "terminal", "Vim Mode", "Esc, then j and k move, i types again", on_off(s.is_vim)),
         setting("Search", "matching", "search", "Matching", about, matching),
         setting("Search", "learn", "pulse", "Learn What You Open", "and show it first", on_off(s.learns)),

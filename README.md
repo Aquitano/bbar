@@ -35,7 +35,15 @@ irm https://raw.githubusercontent.com/Aquitano/bbar/main/install.ps1 | iex
 
 It needs no administrator rights. bbar then waits in the tray and starts with Windows, which you can turn off in Settings. You can also download [the installer](https://github.com/Aquitano/bbar/releases/latest/download/bbar-windows-x64-setup.exe), or a zip from the [latest release](https://github.com/Aquitano/bbar/releases/latest) that runs without installing.
 
-File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is included. Pick `Turn On File Search` once, and bbar starts it from then on. The programs are not signed, so Windows may warn when you download them with a browser: choose More info, then Run anyway. There is no Mac download yet. You can [build it yourself](#build-it-yourself).
+On an Apple-silicon Mac with macOS 13 or later, run this in Terminal. The same line installs updates later.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Aquitano/bbar/main/install.sh | sh
+```
+
+bbar starts at login. To paste, expand snippets, read window titles or close windows, allow bbar under System Settings > Privacy & Security > Accessibility.
+
+File search comes from [blood-tree](https://github.com/Aquitano/blood-tree) on Windows. Pick `Turn On File Search` once, and bbar starts it from then on. macOS searches files with Spotlight, so its `kind:` and `larger:` filters are unavailable. The programs are not signed, so your system may ask you to confirm the first launch.
 
 ## Vim mode
 

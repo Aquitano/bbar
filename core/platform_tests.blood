@@ -1,0 +1,9 @@
+namespace bbar
+
+test "platform labels stay in one place" {
+    assert reveal_title() == platform_text("Show in Finder", "Show in Explorer")
+    assert properties_title() == platform_text("Get Info", "Properties")
+    assert trash_title() == platform_text("Move to Trash", "Move to Recycle Bin")
+    assert login_title() == platform_text("Start at Login", "Start with Windows")
+    assert key_label("ctrl+alt+shift+x") == platform_text("⌘⌥⇧X", "Ctrl+Alt+Shift+X")
+}

@@ -97,7 +97,7 @@ test "a drive keeps its separator, and a folder in the bin does not" {
     for (id, path) in [("Z:\\", "Z:\\"), ("Z:\\zz\\", "Z:\\zz")] {
         for i in 0..s.rows.len() { if s.rows[i].id == id { s.at = i } }
         assert s.rows[s.at].id == id
-        assert play(mut s, [("key", "ctrl+k"), ("typed-action", on_mac("trash", "recycle")), ("key", "enter")]).contains("\ttrash\t$path\t")
+        assert play(mut s, [("key", "ctrl+k"), ("typed-action", platform_text("trash", "recycle")), ("key", "enter")]).contains("\ttrash\t$path\t")
     }
 }
 
@@ -105,7 +105,7 @@ test "keys on a file do what the panel says" {
     let s = session()
     let _ = play(mut s, [("typed", "report"), ("files", "C:\\a b\\report\\\n")])
     assert play(mut s, [("key", "ctrl+enter")]) == "used\nhide\nrun\treveal\tC:\\a b\\report\\\treport\n"
-    if !std.os.macos() { assert play(mut s, [("key", "ctrl+d")]) == "used\nhide\nrun\tusage\tC:\\a b\\report\\\treport\n" }
+    if !is_mac() { assert play(mut s, [("key", "ctrl+d")]) == "used\nhide\nrun\tusage\tC:\\a b\\report\\\treport\n" }
     assert play(mut s, [("key", "ctrl+shift+c")]) == "used\ncopy\tC:\\a b\\report\nhide\n"
     assert play(mut s, [("key", "x")]).is_empty()
 }
@@ -163,7 +163,7 @@ test "a hotkey opens its row from anywhere" {
     assert s.is_recording() && play(mut s, [("key", "o")]) == "used\n"
     assert play(mut s, [("key", "ctrl+alt+o")]) == "used\nlisten\tctrl+alt+o\n"
     assert play(mut s, [("fired", "ctrl+alt+o")]) == "hide\nrun\topen\tshell:AppsFolder\\note\tOneNote\n"
-    let search = on_mac("", "blood-tree\tquiet\n")
+    let search = platform_text("", "blood-tree\tquiet\n")
     assert play(mut s, [("start", "")]) == "listen\tctrl+alt+o\nlearn\t\nfollow\ton\n$search"
     assert play(mut s, [("fired", "ctrl+alt+x")]).is_empty()
 }
@@ -262,7 +262,7 @@ test "keys that others need, or that something has, open nothing new" {
     assert play(mut s, [("key", "ctrl+alt+o")]) == "used\n" && s.notice == "${label("ctrl+alt+o")} already opens OneNote"
     for keys in ["alt+f4", "ctrl+enter", "ctrl++"] { assert is_needed_elsewhere(keys) }
     for keys in ["alt+space", "ctrl+space", "ctrl+f5", "ctrl+alt+c", "ctrl+shift+v"] { assert !is_needed_elsewhere(keys) }
-    assert label("ctrl++") == on_mac("⌘+", "Ctrl++")
+    assert label("ctrl++") == key_label("ctrl++")
 }
 
 test "one Backspace too many does not lose the text of a snippet" {

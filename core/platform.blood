@@ -1,0 +1,45 @@
+/// Names and key labels that differ between the supported systems.
+///
+/// Platform-specific behavior stays in `src/`. The core only asks for a user-facing name or a
+/// capability here, so plugins do not scatter operating-system checks and strings through their rows.
+namespace bbar
+
+pub fn is_mac() -> bool { std.os.macos() }
+
+pub fn platform_text(mac: str, windows: str) -> str { if is_mac() { mac.clone() } else { windows.clone() } }
+
+pub fn reveal_title() -> str { platform_text("Show in Finder", "Show in Explorer") }
+pub fn properties_title() -> str { platform_text("Get Info", "Properties") }
+pub fn trash_title() -> str { platform_text("Move to Trash", "Move to Recycle Bin") }
+pub fn files_about() -> str { platform_text("through Spotlight", "through blood-tree") }
+pub fn login_title() -> str { platform_text("Start at Login", "Start with Windows") }
+
+pub fn system_title(id: str) -> str {
+    match id {
+        "empty-bin" => platform_text("Empty Trash", "Empty Recycle Bin")
+        "activity-monitor" => platform_text("Activity Monitor", "Task Manager")
+        "system-settings" => platform_text("System Settings", "Windows Settings")
+        "software-update" => platform_text("Software Update", "Windows Update")
+        "trash" => platform_text("Trash", "Recycle Bin")
+        _ => ""
+    }
+}
+
+pub fn key_name(key: str) -> str {
+    match key {
+        "ctrl" => platform_text("⌘", "Ctrl")
+        "alt" => platform_text("⌥", "Alt")
+        "shift" => platform_text("⇧", "Shift")
+        "super" => "Win"
+        "" => "+"
+        _ => "${std.text.upper(key[0..key.floor_char_boundary(1)])}${key[key.floor_char_boundary(1)..key.len()]}"
+    }
+}
+
+pub fn key_label(keys: str) -> str {
+    let parts: Vec<str> = []
+    for key in (if keys.ends_with("++") { keys[0..keys.len() - 1].clone() } else { keys.clone() }).split("+") {
+        parts.push(key_name(key))
+    }
+    std.text.join(parts, platform_text("", "+"))
+}

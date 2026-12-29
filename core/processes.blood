@@ -128,7 +128,7 @@ priv fn process_actions(row: Row) -> Vec<Action> {
     if row.kind != "program" && row.kind != "port" || row.left.is_empty() { return [] }
     [
         Action { id: "stop", title: "Stop Program", icon: "close", keys: "enter" },
-        Action { id: "reveal", title: on_mac("Show in Finder", "Show in Explorer"), icon: "folder", keys: "ctrl+enter" },
+        Action { id: "reveal", title: reveal_title(), icon: "folder", keys: "ctrl+enter" },
     ]
 }
 

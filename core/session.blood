@@ -747,17 +747,4 @@ priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
 }
 
 /// `Ctrl+Alt+Space` for `ctrl+alt+space`, and `⌘⌥Space` on a Mac, where Cmd does what Ctrl does elsewhere.
-pub fn label(keys: str) -> str {
-    let parts: Vec<str> = []
-    for key in (if keys.ends_with("++") { keys[0..keys.len() - 1].clone() } else { keys.clone() }).split("+") {
-        parts.push(match key {
-            "ctrl" => on_mac("⌘", "Ctrl")
-            "alt" => on_mac("⌥", "Alt")
-            "shift" => on_mac("⇧", "Shift")
-            "super" => "Win"
-            "" => "+"
-            _ => "${std.text.upper(key[0..key.floor_char_boundary(1)])}${key[key.floor_char_boundary(1)..key.len()]}"
-        })
-    }
-    std.text.join(parts, on_mac("", "+"))
-}
+pub fn label(keys: str) -> str { key_label(keys) }

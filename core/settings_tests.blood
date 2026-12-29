@@ -82,7 +82,7 @@ test "hotkeys and short names are together, and can be changed and removed" {
     give(mut s, "notepad", "short", "np")
     let _ = play(mut s, [("key", "ctrl+,")])
     go_to(mut s, "ctrl+alt+o")
-    assert s.rows[s.at].title == "OneNote" && s.rows[s.at].right == on_mac("⌘⌥O", "Ctrl+Alt+O")
+    assert s.rows[s.at].title == "OneNote" && s.rows[s.at].right == key_label("ctrl+alt+o")
     assert play(mut s, [("key", "enter"), ("key", "ctrl+alt+p")]) == "used\nunlisten\tctrl+alt+o\nlisten\tctrl+alt+p\n" && s.view_name == "settings"
     go_to(mut s, "ctrl+alt+p")
     assert play(mut s, [("key", "ctrl+shift+x")]).contains("unlisten\tctrl+alt+p\n")
@@ -129,13 +129,13 @@ test "a hotkey of a plugin that is off offers to turn it on" {
     let s = session()
     give(mut s, "create snippet", "hotkey", "ctrl+alt+n")
     give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
-    if !std.os.macos() { give(mut s, "disk", "hotkey", "ctrl+alt+d") }
+    if !is_mac() { give(mut s, "disk", "hotkey", "ctrl+alt+d") }
     let all = s.bar.settings.clone()
     all.off = ["snippets", "clips", "files"]
     s.bar.use_settings(all)
     offers(mut s, "ctrl+alt+n", "snippets")
     offers(mut s, "ctrl+alt+x", "clips")
-    if !std.os.macos() { offers(mut s, "ctrl+alt+d", "files") }
+    if !is_mac() { offers(mut s, "ctrl+alt+d", "files") }
 }
 
 test "nothing that is copied is read while the history is off" {
@@ -168,7 +168,7 @@ test "in Vim mode no key changes the text, and the sign for it is there only the
 test "a new hotkey shows at once, and what has no switch cannot be turned off" {
     let s = at_setting("hotkey")
     let _ = play(mut s, [("hotkey-set", "alt+shift+b")])
-    assert s.rows[s.at].right == on_mac("⌥⇧B", "Alt+Shift+B")
+    assert s.rows[s.at].right == key_label("alt+shift+b")
     let again = Settings.new()
     again.read("off\tsettings\noff\tapps\noff\tweb\n")
     assert again.off == ["web"]

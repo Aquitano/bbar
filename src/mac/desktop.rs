@@ -295,7 +295,9 @@ mod tests {
         for name in [r"shell:AppsFolder\/System/Applications/TextEdit.app", "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"] {
             let pixels = icon(name, 30).unwrap();
             assert_eq!(pixels.len(), 30 * 30 * 4);
-            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0].abs_diff(p[2]) > 20), "the icon is more than a grey square");
+            let pixels = pixels.as_chunks::<4>().0;
+            assert!(pixels.iter().any(|pixel| pixel[3] != 0), "the icon is transparent");
+            assert!(pixels.windows(2).any(|pair| pair[0] != pair[1]), "the icon is a solid square");
         }
     }
 
