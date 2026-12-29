@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use core_foundation::mach_port::{CFMachPort, CFMachPortRef};
@@ -208,8 +209,27 @@ impl Config {
 
 /// A safe, tab-separated view consumed by the Blood core.
 pub fn snapshot() -> String {
-    Config::load().snapshot()
+    let path = config_path();
+    let modified = path.metadata().and_then(|metadata| metadata.modified()).ok();
+    if let Some(snapshot) = SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|cache| {
+        cache.as_ref().filter(|cached| cached.path == path && cached.modified == modified).map(|cached| cached.text.clone())
+    }) {
+        return snapshot;
+    }
+    let text = Config::load().snapshot();
+    if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None)).lock() {
+        *cache = Some(CachedSnapshot { path, modified, text: text.clone() });
+    }
+    text
 }
+
+struct CachedSnapshot {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    text: String,
+}
+
+static SNAPSHOT_CACHE: OnceLock<Mutex<Option<CachedSnapshot>>> = OnceLock::new();
 
 /// Executes an app shortcut or restores a saved workspace.
 pub fn activate(kind: &str, letter: &str) -> Result<(), String> {

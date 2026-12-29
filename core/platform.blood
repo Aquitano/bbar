@@ -6,6 +6,11 @@ namespace bbar
 
 pub fn is_mac() -> bool { std.os.macos() }
 
+/// Native app shortcuts and workspace stages currently depend on macOS's
+/// application and window APIs. Keeping this capability here lets plugins
+/// ask one question without repeating operating-system checks.
+pub fn supports_workspaces() -> bool { is_mac() }
+
 pub fn platform_text(mac: str, windows: str) -> str { if is_mac() { mac.clone() } else { windows.clone() } }
 
 pub fn reveal_title() -> str { platform_text("Show in Finder", "Show in Explorer") }
