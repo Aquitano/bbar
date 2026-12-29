@@ -34,7 +34,8 @@ priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         if (fit.is_none() || b.usage.is_hidden(b.item(i).kind, b.item(i).id)) && !is_named { continue }
         let score = (fit ?? 0.0) + habit(b.usage.weight(b.item(i).id, a.now))
         name = std.text.lower(name)
-        if name == a.typed { score += 40.0 } else if name.starts_with(a.typed) { score += 16.0 }
+        // A whole name beats a prefix even with all 48 points for a habit.
+        if name == a.typed { score += 100.0 } else if name.starts_with(a.typed) { score += 16.0 }
         if b.usage.is_pick(a.typed, b.item(i).id) { score += 1000.0 }
         if is_named { score += 5000.0 }
         hits.push(Hit { at: i, score, length: name.len() })

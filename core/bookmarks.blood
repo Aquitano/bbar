@@ -163,6 +163,8 @@ priv fn bookmark_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         if b.usage.is_hidden("bookmark", b.bookmarks.list[i].id) { continue }
         let words = b.bookmarks.list[i].words.clone()
         if a.view.is_empty() {
+            // Its short name has already put it first in Results.
+            if b.usage.is_alias(a.typed, "bookmark", b.bookmarks.list[i].id) { continue }
             let is_whole = true
             for word in typed { if !has_word(words, word) { is_whole = false } }
             if !is_whole { continue }

@@ -353,13 +353,15 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
     s.say("", false)
     if s.panel.is_some() { s.close_panel(mut out) }
     s.query = text.clone()
+    // Drop the previous hits before making the list. One letter stops file search.
+    let typed = text.trim()
+    let wants_files = letters(typed) >= 2 && s.bar.settings.is_on("files")
+    if !wants_files { s.files = "" }
     s.start_over(now)
     out.push("scroll\n")
     if s.prompt.is_some() || !s.view_name.is_empty() { return }
-    let typed = text.trim()
     let is_answer = s.rows.get_view(0) is .Some(r) && r.kind == "answer"
-    // One letter fits half of all files.
-    if is_answer || letters(typed) < 2 || !s.bar.settings.is_on("files") {
+    if is_answer || !wants_files {
         s.files = ""
         out.push("stop\n")
     } else {
