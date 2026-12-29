@@ -36,7 +36,7 @@ priv fn timer_commands() -> Vec<Item> { [command("show:timers", "Timers", "Timer
 /// `due` comes when the first one ends. What ended while bbar was not running or the computer slept is told at once.
 priv fn on_timers(mut b: Bar, event: str, _: str, now: u64) {
     if event != "due" && event != "start" || b.timers.list.is_empty() { return }
-    for t in b.timers.list { if t.at <= now { b.effects.push("notify\t${t.title()}\t${t.ending(now, b.place.zone)}\n") } }
+    for t in b.timers.list { if t.at <= now { b.effects.push("notify\t${t.title()}\t${t.ending(now, b.place)}\n") } }
     b.timers.list.retain { t => t.at > now }
     b.keep_timers()
 }
@@ -52,16 +52,17 @@ priv fn Bar.keep_timers(mut b: Bar) {
 
 priv fn Timer.title(t: Timer) -> str { if !t.label.is_empty() { t.label.clone() } else if t.length > 0 { "Timer" } else { "Alarm" } }
 
-priv fn Timer.ending(t: Timer, now: u64, zone: i64) -> str {
+priv fn Timer.ending(t: Timer, now: u64, place: Place) -> str {
     let late = (now - t.at).to_i64()
-    if late >= 60 { return "It ended ${lasting(late)} ago, at ${moment(t.at, now, zone)}" }
-    if t.length > 0 { "${lasting(t.length)} are over" } else { "It is ${moment(t.at, now, zone)}" }
+    if late >= 60 { return "It ended ${lasting(late)} ago, at ${moment(t.at, now, place)}" }
+    if t.length > 0 { "${lasting(t.length)} are over" } else { "It is ${moment(t.at, now, place)}" }
 }
 
 /// The time, with the day if it is another one.
-priv fn moment(at: u64, now: u64, zone: i64) -> str {
+priv fn moment(at: u64, now: u64, place: Place) -> str {
+    let zone = if at.to_i64() + place.zone > next_change(now, place) { place.next_zone } else { place.zone }
     let shown = when(at, zone)
-    if day_of(at, zone) == day_of(now, zone) { shown.split(" ")[1].clone() } else { shown }
+    if day_of(at, zone) == day_of(now, place.zone) { shown.split(" ")[1].clone() } else { shown }
 }
 
 priv fn timer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
@@ -69,7 +70,7 @@ priv fn timer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     if a.typed.is_empty() && a.view.is_empty() || !a.is_for("timers") || a.is_answered { return [] }
     let out: Vec<Row> = []
     if wanted(a.text, a.view == "timers", a.now, b.place) is .Some(t) {
-        let end = moment(t.at, a.now, b.place.zone)
+        let end = moment(t.at, a.now, b.place)
         let left = lasting((t.at - a.now).to_i64())
         out.push(Row {
             section: "New", kind: "new-timer", icon: "clock", id: if t.length > 0 { "in ${t.length}" } else { "at ${t.at}" }, left: t.label.clone(),
@@ -80,7 +81,7 @@ priv fn timer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     let is_new = !out.is_empty()
     for t in b.timers.list {
         if !is_new && !std.text.lower(t.title()).contains(a.typed) { continue }
-        out.push(Row { section: "Running", kind: "timer", icon: "clock", id: "${t.at} ${t.label}", title: t.title(), detail: "until ${moment(t.at, a.now, b.place.zone)}, ${if t.at > a.now { lasting((t.at - a.now).to_i64()) } else { "0 seconds" }} left" })
+        out.push(Row { section: "Running", kind: "timer", icon: "clock", id: "${t.at} ${t.label}", title: t.title(), detail: "until ${moment(t.at, a.now, b.place)}, ${if t.at > a.now { lasting((t.at - a.now).to_i64()) } else { "0 seconds" }} left" })
     }
     out
 }
@@ -177,12 +178,13 @@ priv fn seconds_in(word: str) -> Option<i64> {
 
 /// When the clocks here show these minutes since midnight the next time.
 priv fn next_time(minutes: i64, now: u64, place: Place) -> u64 {
-    let here = now.to_i64() + place.zone
-    let midnight = day_of(now, place.zone) * 86400
-    let at = midnight + minutes * 60
-    if at <= here { at += 86400 }
-    // Clocks change between two and three in the night.
-    let change = midnight + 9000
-    if change <= here { change += 86400 }
-    (at - (if at > change { place.next_zone } else { place.zone })).to_u64()
+    let at = day_of(now, place.zone) * 86400 + minutes * 60
+    if at <= now.to_i64() + place.zone { at += 86400 }
+    (at - (if at > next_change(now, place) { place.next_zone } else { place.zone })).to_u64()
+}
+
+/// The next time on the clocks here when they could change, which they do between two and three in the night.
+priv fn next_change(now: u64, place: Place) -> i64 {
+    let change = day_of(now, place.zone) * 86400 + 9000
+    if change <= now.to_i64() + place.zone { change + 86400 } else { change }
 }

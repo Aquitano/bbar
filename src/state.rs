@@ -355,7 +355,7 @@ impl State {
                     return app.update(|s, tx| _ = s.on("due", "", tx));
                 }
                 // Not in one piece, which would leave out the time that the computer sleeps.
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(Duration::from_secs(at.saturating_sub(now()).min(5)).max(Duration::from_millis(100)));
             }
         });
     }

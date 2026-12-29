@@ -27,6 +27,7 @@ test "an alarm rings when the clocks say so, also after they changed" {
     let to_summer = Place { zone: 3600, next_zone: 7200 }
     assert next_time(7 * 60, spring - 4 * 3600, to_summer) == spring + 4 * 3600
     assert next_time(23 * 60, spring - 4 * 3600, to_summer) == spring - 3 * 3600
+    assert moment(spring + 4 * 3600, spring - 4 * 3600, to_summer) == "2027-03-28 07:00" && moment(spring - 3 * 3600, spring - 4 * 3600, to_summer) == "23:00"
     assert next_time(7 * 60, autumn - 4 * 3600, Place { zone: 7200, next_zone: 3600 }) == autumn + 5 * 3600
 }
 
