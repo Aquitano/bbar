@@ -26,50 +26,76 @@ OutputBaseFilename=bbar-windows-x64-setup
 CloseApplications=no
 
 [Tasks]
-Name: autostart; Description: "Start bbar with Windows"
+; An update leaves alone what the user chose in bbar since.
+Name: autostart; Description: "Start bbar with Windows"; Check: IsNew
 
 [Files]
 Source: "{#Folder}\*"; DestDir: "{app}"; Excludes: "\assets,\README.md"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\bbar"; Filename: "{app}\bbar.exe"
+Name: "{app}\bbar in the tray"; Filename: "{app}\bbar.exe"; Parameters: "--background"
 
 [Registry]
 ; The same value as the setting in bbar writes.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "dev.aquitano.bbar"; ValueData: """{app}\bbar.exe"" --background"; Tasks: autostart; Check: IsNew
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "dev.aquitano.bbar"; ValueData: """{app}\bbar.exe"" --background"; Tasks: autostart
 
 [Run]
-Filename: "{app}\bbar.exe"; Description: "Open bbar"; Flags: nowait postinstall skipifsilent
-; After an update without questions, such as one by winget, bbar goes on where it was: in the tray.
-Filename: "{app}\bbar.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\bbar.exe"; Description: "Open bbar"; Flags: nowait postinstall skipifsilent; Check: not IsAdmin
+; Without questions, such as by winget, bbar only goes to the tray. Explorer starts it without the rights of an administrator,
+; which everything that bbar opens would have, too.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\bbar in the tray.lnk"""; Flags: nowait; Check: WizardSilent or IsAdmin
 
 [Code]
 var
   IsUpdate: Boolean;
 
-{ An update leaves alone what the user chose in bbar since. }
+function InitializeSetup: Boolean;
+begin
+  IsUpdate := FileExists(ExpandConstant('{localappdata}\Programs\bbar\bbar.exe'));
+  Result := True;
+end;
+
 function IsNew: Boolean;
 begin
   Result := not IsUpdate;
 end;
 
-{ Stops the programs of this folder, and no others with the same name. }
-procedure StopPrograms;
+{ Whether a program is gone or does not run, because Windows lets nobody write to one that does. }
+function IsFree(Name: String): Boolean;
 var
-  Code: Integer;
-  Folder: String;
+  Stream: TFileStream;
 begin
-  Folder := ExpandConstant('{app}');
-  StringChangeEx(Folder, '''', '''''', True);
-  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -Command "Get-Process bbar, blood-tree -ErrorAction SilentlyContinue | ' +
-    'Where-Object Path -like ''' + Folder + '\*'' | ForEach-Object { Stop-Process $_ -Force; $_.WaitForExit(5000) }"',
-    '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Name := ExpandConstant('{app}\') + Name;
+  Result := not FileExists(Name);
+  if not Result then
+  try
+    Stream := TFileStream.Create(Name, fmOpenReadWrite or fmShareDenyNone);
+    Stream.Free;
+    Result := True;
+  except
+  end;
+end;
+
+{ Also stops those from the zip, or the old bbar would go on in place of the new one. }
+function StopPrograms: Boolean;
+var
+  Code, Tries: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM bbar.exe /IM blood-tree.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for Tries := 1 to 50 do
+  begin
+    Result := IsFree('bbar.exe') and IsFree('blood-tree.exe');
+    if Result then
+      Exit;
+    Sleep(100);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  IsUpdate := FileExists(ExpandConstant('{app}\bbar.exe'));
-  StopPrograms;
+  if not StopPrograms then
+    Result := 'bbar or blood-tree runs as administrator. Quit both from the tray, and try again.';
 end;
 
 { Windows would go on trying to start a program that is gone. A blood-tree somewhere else keeps its entry. }

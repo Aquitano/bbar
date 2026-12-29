@@ -24,7 +24,7 @@ if (-not (Test-Path "$folder\blood-tree.exe")) { throw 'blood-tree is missing.' 
 Remove-ItemProperty $start 'dev.aquitano.bbar'
 Invoke-Silent "$PSScriptRoot\..\target\bbar-windows-x64-setup.exe"
 if ((Get-Bbar) -eq $first) { throw 'The update left the old bbar running.' }
-if ((Get-ItemProperty $start).'dev.aquitano.bbar') { throw 'The update starts bbar with Windows again.' }
+if ((Get-ItemProperty $start -ErrorAction Ignore).'dev.aquitano.bbar') { throw 'The update starts bbar with Windows again.' }
 
 Invoke-Silent "$folder\unins000.exe"
 Start-Sleep 5
