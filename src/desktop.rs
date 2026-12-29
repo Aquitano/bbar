@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 
 use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Globalization::{CP_OEMCP, GetLocaleInfoEx, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL};
@@ -24,7 +25,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 const APPS: &str = r"shell:AppsFolder";
 
 /// For programs that would open a console.
-pub const NO_WINDOW: u32 = 0x0800_0000;
+const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Makes a window of ours open and close at once, where Windows would fade it.
 pub fn stop_fading(window: isize) {
@@ -125,94 +126,8 @@ pub fn icon(name: &str, side: u32) -> Option<Vec<u8>> {
         // SAFETY: `GetImage` made it for us, and nobody uses it anymore.
         unsafe { _ = DeleteObject(bitmap.into()) };
         let (width, height, pixels) = pixels?;
-        fit(width as usize, height as usize, &pixels, side as usize)
+        crate::icons::fit(width as usize, height as usize, &pixels, side as usize)
     })
-}
-
-/// No icon covers more of its square than this, so that a full square looks as large as a circle.
-const COVER: f32 = 0.8;
-/// An edge below this vanishes on a dark window, and this much light makes it stand out.
-const DARK_EDGE: f32 = 44.0;
-const RIM: u8 = 80;
-
-/// Cuts off the empty edge of a picture and scales the rest into the middle of a square of `side` pixels.
-fn fit(width: usize, height: usize, pixels: &[u8], side: usize) -> Option<Vec<u8>> {
-    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-    let mut covered = 0.0;
-    for (at, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
-        let (x, y) = (at % width, at / width);
-        covered += f32::from(p[3]) / 255.0;
-        if p[3] > 24 {
-            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
-        }
-    }
-    if right <= left {
-        return None;
-    }
-    let longest = (right - left).max(bottom - top) as f32;
-    let inner = side as f32 * (COVER * longest * longest / covered).sqrt().min(1.0);
-    // Whole pixels keep the edges sharp.
-    let size = |length: usize| ((length as f32 * inner / longest).round() as usize).clamp(1, side);
-    let (columns, rows) = (size(right - left), size(bottom - top));
-    let (across, down) = (shares(left, right, columns), shares(top, bottom, rows));
-    // Light adds up, but the numbers in a picture are not light.
-    let light: [f32; 256] = std::array::from_fn(|c| (c as f32 / 255.0).powf(2.2));
-    let mut out = vec![0; side * side * 4];
-    for (y, down) in down.iter().enumerate() {
-        for (x, across) in across.iter().enumerate() {
-            let mut sum = [0.0; 4];
-            for &(from_y, part_y) in down {
-                for &(from_x, part_x) in across {
-                    let at = (from_y * width + from_x) * 4;
-                    let alpha = f32::from(pixels[at + 3]) / 255.0 * part_x * part_y;
-                    for c in 0..3 {
-                        sum[c] += light[pixels[at + c] as usize] * alpha;
-                    }
-                    sum[3] += alpha;
-                }
-            }
-            if sum[3] > 0.0 {
-                let at = ((y + (side - rows) / 2) * side + x + (side - columns) / 2) * 4;
-                for c in 0..3 {
-                    out[at + c] = ((sum[c] / sum[3]).powf(1.0 / 2.2) * 255.0).round() as u8;
-                }
-                out[at + 3] = (sum[3] * 255.0).round() as u8;
-            }
-        }
-    }
-    rim(&mut out, side);
-    Some(out)
-}
-
-/// Gives a black icon a lighter edge, because it would vanish on a dark window.
-fn rim(pixels: &mut [u8], side: usize) {
-    let alpha: Vec<u8> = pixels.iter().skip(3).step_by(4).copied().collect();
-    let edge: Vec<usize> = (0..side * side)
-        .filter(|&at| {
-            let (x, y) = (at % side, at / side);
-            let is_inside = x > 0 && y > 0 && x + 1 < side && y + 1 < side && [at - 1, at + 1, at - side, at + side].iter().all(|&next| alpha[next] > 127);
-            alpha[at] > 127 && !is_inside
-        })
-        .collect();
-    let sum: u32 = edge.iter().map(|at| pixels[at * 4..at * 4 + 3].iter().map(|&c| u32::from(c)).sum::<u32>()).sum();
-    if (sum as f32) < DARK_EDGE * 3.0 * edge.len() as f32 {
-        for at in edge {
-            for c in &mut pixels[at * 4..at * 4 + 3] {
-                *c = c.saturating_add(RIM);
-            }
-        }
-    }
-}
-
-/// For each of `count` new pixels: the old ones under it, and how much of it each one makes up.
-fn shares(from: usize, to: usize, count: usize) -> Vec<Vec<(usize, f32)>> {
-    let step = (to - from) as f32 / count as f32;
-    (0..count)
-        .map(|index| {
-            let (start, end) = (from as f32 + index as f32 * step, from as f32 + (index + 1) as f32 * step);
-            (start as usize..(end.ceil() as usize).min(to)).map(|at| (at, (end.min(at as f32 + 1.0) - start.max(at as f32)).max(0.0) / step)).collect()
-        })
-        .collect()
 }
 
 fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
@@ -286,7 +201,7 @@ pub fn open_as_admin(target: &str) -> std::result::Result<(), String> {
 
 /// Does what an `os:` command stands for.
 pub fn system(command: &str) -> std::result::Result<(), String> {
-    let shutdown = |how: &[&str]| std::process::Command::new("shutdown").args(how).creation_flags(NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string());
+    let shutdown = |how: &[&str]| Command::new("shutdown").args(how).creation_flags(NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string());
     match command {
         // SAFETY: neither call takes memory of ours.
         "lock" => unsafe { LockWorkStation() }.map_err(|e| e.message()),
@@ -323,6 +238,17 @@ pub fn currency() -> String {
     String::from_utf16_lossy(&code[..(len.max(1) - 1) as usize]).trim().to_owned()
 }
 
+/// Gets a script ready to run without a console. Python would then write in an old code page, and fail on letters that it
+/// does not have.
+pub fn prepare(command: &mut Command) {
+    command.env("PYTHONIOENCODING", "utf-8").creation_flags(NO_WINDOW);
+}
+
+/// Ends a script with everything that it started.
+pub fn end(script: u32) {
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &script.to_string()]).creation_flags(NO_WINDOW).output();
+}
+
 /// What a program wrote. Old ones still use the letters of the console and not UTF-8.
 pub fn written(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
@@ -339,7 +265,7 @@ pub fn written(bytes: &[u8]) -> String {
 /// What is at an address, or nothing. The request says nothing about the user.
 pub fn get(address: &str) -> String {
     let curl = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\curl.exe");
-    let answer = std::process::Command::new(curl).args(["--silent", "--fail", "--max-time", "10", address]).creation_flags(NO_WINDOW).output();
+    let answer = Command::new(curl).args(["--silent", "--fail", "--max-time", "10", address]).creation_flags(NO_WINDOW).output();
     answer.ok().filter(|answer| answer.status.success()).map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned()).unwrap_or_default()
 }
 
