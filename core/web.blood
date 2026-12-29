@@ -1,4 +1,4 @@
-/// Web searches for whatever was typed.
+/// Web searches for whatever was typed, and quicklinks: the user's own addresses, where `gh rust` puts `rust` in the place of `{query}`.
 namespace bbar
 
 priv struct Site { title: str, name: str, icon: str, address: str }
@@ -9,19 +9,103 @@ priv const SITES: [Site; 3] = [
     Site { title: "Search the Web", name: "DuckDuckGo", icon: "search", address: "https://duckduckgo.com/?q=" },
 ]
 
-pub fn web() -> Plugin { Plugin { name: "web", title: "Web Search", about: "Google, YouTube and DuckDuckGo", icon: "globe", rows: web_rows, actions: web_actions, act: act_on_web, ..idle() } }
+priv const QUERY: str = "{query}"
 
-priv fn web_rows(mut _b: Bar, a: Ask) -> Vec<Row> {
+pub struct Link { pub keyword: str, pub address: str }
+
+pub struct Links { priv file: str, pub list: Vec<Link> }
+
+pub fn Links.none() -> Links { Links { file: "quicklinks.txt", list: [] } }
+
+pub fn Links.open(folder: str) -> Links needs { std.sys.Fs } {
+    let file = std.path.join(folder, "quicklinks.txt")
+    let text = open_text(mut file)
+    Links { file: move file, list: links_of(text) }
+}
+
+/// Reads a keyword and its address from each line.
+priv fn links_of(text: str) -> Vec<Link> {
+    let list: Vec<Link> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && address_of(parts[1]) is .Some(address) { list.push(Link { keyword: parts[0].clone(), address }) }
+    }
+    list
+}
+
+/// Changes one or adds it. Without an address it goes away.
+pub fn Bar.set_link(mut b: Bar, keyword: str, address: str) {
+    b.links.list.retain { l => l.keyword != keyword }
+    if !address.is_empty() { b.links.list.push(Link { keyword: keyword.clone(), address: address.clone() }) }
+    b.links.list.sort_by { x, y => x.keyword.cmp(y.keyword) }
+    let text = ""
+    for l in b.links.list { text.push("${l.keyword}\t${l.address}\n") }
+    b.unsaved.push((b.links.file.clone(), move text))
+}
+
+/// The whole address for what was typed, or `None` when it is none that a browser opens.
+pub fn address_of(typed: str) -> Option<str> {
+    let word = typed.trim().clone()
+    if !word.contains("://") { word = "https://$word" }
+    let low = std.text.lower(word)
+    let is_web = low.starts_with("https://") || low.starts_with("http://")
+    if is_web && std.text.split_whitespace(word).len() == 1 && !site_of(word).is_empty() { .Some(move word) } else { .None }
+}
+
+pub fn web() -> Plugin {
+    Plugin { name: "web", title: "Web Search", about: "Google, YouTube, DuckDuckGo and your quicklinks", icon: "globe", hint: "Search your quicklinks…", commands: web_commands, rows: web_rows, actions: web_actions, act: act_on_web, ..idle() }
+}
+
+priv fn web_commands() -> Vec<Item> {
+    [
+        command("show:web", "Search Quicklinks", "Web", "globe", "links bookmarks"),
+        command("ask:address", "Create Quicklink", "Web", "globe", "new add link search"),
+    ]
+}
+
+priv fn web_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if a.view == "web" { return [link_row(l, site_of(l.address), l.address) for l in b.links.list if l.keyword.contains(a.typed) || l.address.contains(a.typed)] }
     if !a.view.is_empty() || a.typed.is_empty() { return [] }
     let shown = a.text.trim().replace("\t", " ").replace("\n", " ")
     let out: Vec<Row> = []
+    let keyword = std.text.lower(shown.split(" ")[0])
+    let query = shown[shown.find(" ") ?? shown.len()..shown.len()].trim().clone()
+    for l in b.links.list {
+        // Without anything to search for, `gh` may be the start of something else.
+        if l.keyword != keyword || l.address.contains(QUERY) == query.is_empty() { continue }
+        let site = site_of(l.address)
+        out.push(link_row(l, if query.is_empty() { "Open $site" } else { "Search $site for “$query”" }, l.address.replace(QUERY, encode(query))))
+    }
     for site in SITES { out.push(Row { section: "Use “$shown” with", kind: "web", icon: site.icon.clone(), id: shown.clone(), title: site.title.clone(), detail: site.name.clone(), left: site.address.clone() }) }
     out
 }
 
-priv fn web_actions(row: Row) -> Vec<Action> { if row.kind == "web" { [Action { id: "open", title: "Search the Web", icon: "globe", keys: "enter" }] } else { [] } }
+priv fn link_row(l: Link, title: str, address: str) -> Row {
+    Row { section: "Quicklinks", kind: "link", icon: "globe", id: l.keyword.clone(), title: title.clone(), detail: l.address.clone(), left: address.clone(), tag: l.keyword.clone() }
+}
 
-priv fn act_on_web(mut _b: Bar, row: Row, action: str) -> str { run(action, "${row.left}${encode(row.id)}", row.title) }
+priv fn web_actions(row: Row) -> Vec<Action> {
+    match row.kind {
+        "web" => [Action { id: "open", title: "Search the Web", icon: "globe", keys: "enter" }]
+        "link" => [
+            Action { id: "open", title: "Open in Browser", icon: "globe", keys: "enter" },
+            Action { id: "copy", title: "Copy Address", icon: "copy", keys: "ctrl+shift+c" },
+            // Without keys, because nothing brings it back.
+            Action { id: "delete-link", title: "Delete Quicklink", icon: "trash", keys: "" },
+        ]
+        _ => []
+    }
+}
+
+priv fn act_on_web(mut b: Bar, row: Row, action: str) -> str {
+    if action == "delete-link" {
+        b.set_link(row.id, "")
+        return "refresh\n"
+    }
+    if action == "copy" { return copy(row.left) }
+    // In the view there is nothing to search for yet.
+    run(action, if row.kind == "link" { row.left.replace(QUERY, "") } else { "${row.left}${encode(row.id)}" }, row.title)
+}
 
 /// Percent-encodes everything that an address could take for its own.
 priv fn encode(text: str) -> str {
