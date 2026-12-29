@@ -170,7 +170,7 @@ test "a pinned entry outlives the week, and goes once it is unpinned" {
     let s = session()
     let _ = play(mut s, [("clip", "image\tPaint\nab12 8 × 6"), ("clip", "text\tEditor\nnew"), ("typed", "clipboard history"), ("key", "enter"), ("key", "down")])
     let kept = play(mut s, [("key", "ctrl+p")])
-    assert kept.contains("8 × 6\\tpinned\\n") && s.rows[0].section == "Pinned" && s.at == 0 && s.model().contains("Image 8 × 6")
+    assert kept.contains("8 × 6\\tpinned\\n") && s.rows[0].title == "new" && s.rows[1].section == "Pinned" && s.at == 1 && s.model().contains("Image 8 × 6")
     let late = NOW + 8 * 86400
     provide { std.sys.MemFs } {
         let effects = s.on("hidden", "", late)

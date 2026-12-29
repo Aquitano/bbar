@@ -112,13 +112,15 @@ pub fn Clips.find(c: Clips, id: str) -> Option<Clip> {
     .None
 }
 
-/// Everything with all of the words in it, and what is pinned first. `image`, `link` and the program count as words, too.
+/// Everything with all of the words in it: the last copy, so that Enter pastes it, then what is pinned, then the rest. `image`, `link` and the program count as words, too.
 pub fn Clips.rows(c: Clips, typed: str, now: u64, zone: i64) -> Vec<Row> {
     let words = std.text.split_whitespace(typed)
     let today = day_of(now, zone)
     let out: Vec<Row> = []
     let list = [clip.clone() for clip in c.list if clip.is_pinned]
-    for clip in c.list { if !clip.is_pinned { list.push(clip.clone()) } }
+    let is_apart = !list.is_empty() && !c.list[0].is_pinned
+    if is_apart { let _ = try list.insert(0, c.list[0].clone()) }
+    for i in 0..c.list.len() { if !c.list[i].is_pinned && !(is_apart && i == 0) { list.push(c.list[i].clone()) } }
     for clip in list {
         if out.len() >= MOST_SHOWN { break }
         if !words.is_empty() {
@@ -129,7 +131,7 @@ pub fn Clips.rows(c: Clips, typed: str, now: u64, zone: i64) -> Vec<Row> {
             if !is_fit { continue }
         }
         let day = day_of(clip.at, zone)
-        let section = if clip.is_pinned { PINNED } else if day >= today { "Today" } else if day + 1 == today { "Yesterday" } else { long_date(std.time.civil_from_days(day)) }
+        let section = if clip.is_pinned { PINNED } else if is_apart && clip.serial == c.list[0].serial { "Last Copy" } else if day >= today { "Today" } else if day + 1 == today { "Yesterday" } else { long_date(std.time.civil_from_days(day)) }
         out.push(Row { section: move section, kind: "clip", icon: "clip-${clip.kind}", id: "${clip.serial}", title: clip.title(), detail: "", left: if clip.kind == "color" { first_line(clip.text) } else { "" } })
     }
     out
