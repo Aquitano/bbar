@@ -1,4 +1,4 @@
-//! What the user copied, encrypted so that only their own Windows account can read it.
+//! What the user copied, encrypted so that only their own account can read it.
 
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use crate::keychain::{crypt, has_key};
 use rune::ClipboardImage;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
+#[cfg(windows)]
 use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
 
 /// A day more than the core keeps anything that is not pinned.
@@ -35,7 +39,7 @@ pub enum Job {
 
 /// Why a file that is there cannot be read.
 enum Unread {
-    /// Only for now, because another program is using it.
+    /// Only for now, because another program is using it or the Keychain is locked.
     Blocked,
     /// Damaged, or closed to this user.
     Broken,
@@ -176,9 +180,18 @@ pub fn name(image: &ClipboardImage) -> String {
 pub fn preview(file: &Path) -> Option<(u32, u32, Vec<u8>)> {
     /// Twice the space, for displays that draw with 200 %.
     const MOST: u32 = 900;
-    let image = image(file)?.to_rgba()?;
+    // On a Mac Rune only reads images of up to 1024 pixels, and most screenshots are larger.
+    #[cfg(target_os = "macos")]
+    return crate::desktop::picture(image(file)?.png(), MOST);
+    #[cfg(windows)]
+    return shrink(&image(file)?, MOST);
+}
+
+#[cfg(windows)]
+fn shrink(image: &ClipboardImage, most: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let image = image.to_rgba()?;
     let (width, height) = image.dimensions();
-    let by = width.max(height).div_ceil(MOST);
+    let by = width.max(height).div_ceil(most);
     if by <= 1 {
         return Some((width, height, image.into_raw()));
     }
@@ -220,14 +233,22 @@ fn write(file: &Path, bytes: &[u8]) -> bool {
 /// What is in a file, or nothing when there is none.
 fn read(file: &Path) -> Result<Option<Vec<u8>>, Unread> {
     match std::fs::read(file) {
-        Ok(bytes) => crypt(&bytes, false).map(Some).ok_or(Unread::Broken),
+        // Without the key nobody can say whether the file is damaged.
+        Ok(bytes) => crypt(&bytes, false).map(Some).ok_or(if has_key() { Unread::Broken } else { Unread::Blocked }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) if matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION)) => Err(Unread::Blocked),
         Err(_) => Err(Unread::Broken),
     }
 }
 
+/// Windows gives out its key for as long as the user is logged in.
+#[cfg(windows)]
+fn has_key() -> bool {
+    true
+}
+
 /// Encrypts or decrypts with the key that Windows keeps for this user.
+#[cfg(windows)]
 fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
     let from = CRYPT_INTEGER_BLOB { cbData: bytes.len().try_into().ok()?, pbData: bytes.as_ptr().cast_mut() };
     let mut to = CRYPT_INTEGER_BLOB::default();
@@ -247,6 +268,23 @@ fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_locked_keychain_does_not_cost_the_history() {
+        use crate::keychain::IS_LOCKED;
+        let folder = tempfile::tempdir().unwrap();
+        drop(Vault::open(folder.path()));
+        let (file, broken) = (folder.path().join("clips").join(HISTORY), folder.path().join("clips").join(BROKEN));
+        assert!(write(&file, b"old"));
+        let before = std::fs::read(&file).unwrap();
+        IS_LOCKED.set(true);
+        let mut vault = Vault::open(folder.path());
+        assert!(vault.history().is_empty() && vault.keep("new".to_owned()).is_none());
+        assert!(std::fs::read(&file).unwrap() == before && !broken.exists());
+        IS_LOCKED.set(false);
+        assert_eq!(vault.keep("new".to_owned()).as_deref(), Some("old"));
+    }
 
     fn content(file: &Path) -> Vec<u8> {
         read(file).ok().flatten().unwrap()

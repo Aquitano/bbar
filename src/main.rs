@@ -1,19 +1,27 @@
 //! bbar: opens apps, files and commands from the keyboard.
 //!
-//! Blood decides what to show (`core/`), blood-tree finds the files, and this crate draws the window with Rune.
+//! Blood decides what to show (`core/`), blood-tree or Spotlight finds the files, and this crate draws the window with Rune.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
+#[cfg_attr(target_os = "macos", path = "mac/desktop.rs")]
 mod desktop;
+#[cfg_attr(target_os = "macos", path = "mac/files.rs")]
 mod files;
 mod icons;
+#[cfg(target_os = "macos")]
+#[path = "mac/keychain.rs"]
+mod keychain;
+#[cfg_attr(target_os = "macos", path = "mac/others.rs")]
 mod others;
 mod preview;
+#[cfg_attr(target_os = "macos", path = "mac/processes.rs")]
 mod processes;
 mod scripts;
 mod state;
 mod theme;
+#[cfg_attr(target_os = "macos", path = "mac/typist.rs")]
 mod typist;
 mod vault;
 mod view;
@@ -21,6 +29,7 @@ mod view;
 use std::path::PathBuf;
 
 use rune::login_item::LoginItemOptions;
+#[cfg(windows)]
 use rune::raw_window_handle::RawWindowHandle;
 use rune::{App, AppHandle, AppSpec, CpuFirst, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowOptions};
 
@@ -31,7 +40,8 @@ const BACKGROUND: &str = "--background";
 const ID: &str = "dev.aquitano.bbar";
 
 pub fn login() -> LoginItemOptions {
-    LoginItemOptions::new().app_id(ID).display_name("bbar").arg(BACKGROUND)
+    // A Mac takes the arguments from this file, which tools/package-macos.sh writes.
+    LoginItemOptions::new().app_id(ID).display_name("bbar").arg(BACKGROUND).macos_agent_plist("dev.aquitano.bbar.plist")
 }
 
 /// What the user opened before and the settings live here.
@@ -72,19 +82,12 @@ fn app() -> App<State> {
         poll: Some(|s: &mut State, _, tx| s.poll(tx)),
         ..AppSpec::new("bbar", (theme::WIDTH, theme::HEIGHT), || State::new(&folder()), view::view)
     })
-    .window_options(WindowOptions::default().borderless(true).resizable(false).visible(false).always_on_top(true).windows(|w| w.undecorated_shadow(true).skip_taskbar(true)))
+    .window_options(window_options())
     // The processor draws this window as fast, and the graphics driver alone would take 100 MB.
     .cpu_first(CpuFirst::Only)
     .keep_running()
     // Ctrl alone shows the numbers of the rows.
     .modifier_keys()
-    .on_window(|window| {
-        let _ = window.with_raw_handle(|handle| {
-            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
-                desktop::stop_fading(handle.hwnd.get());
-            }
-        });
-    })
     .on_clipboard_change(State::on_clipboard)
     .on_quit(|s, _| s.finish_saving())
     .on_focus(|s, is_focused, tx| s.on_focus(is_focused, tx))
@@ -92,13 +95,35 @@ fn app() -> App<State> {
         s.show(tx);
         true
     });
+    #[cfg(windows)]
+    let app = app.on_window(|window| {
+        let _ = window.with_raw_handle(|handle| {
+            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                desktop::stop_fading(handle.hwnd.get());
+            }
+        });
+    });
+    // No Dock icon, and the program in front keeps the keys when bbar starts.
+    #[cfg(target_os = "macos")]
+    let app = app.accessory();
     let handle = app.handle();
     // Rune's `after_presented` would do, but it only answers the first time that the window opens.
     app.on_frame_drawn(move |window| {
         if window.state.is_outdated {
-            handle.update(|s, tx| s.look_again(tx));
+            handle.update(|s, _| s.look_again());
         }
     })
+}
+
+#[cfg(windows)]
+fn window_options() -> WindowOptions {
+    WindowOptions::default().borderless(true).resizable(false).visible(false).always_on_top(true).windows(|w| w.undecorated_shadow(true).skip_taskbar(true))
+}
+
+/// A window that takes the keys while the program behind it stays the one in front.
+#[cfg(target_os = "macos")]
+fn window_options() -> WindowOptions {
+    WindowOptions::launcher_panel().always_on_top(true).macos(|m| m.shadow(true))
 }
 
 fn main() {
@@ -106,7 +131,9 @@ fn main() {
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;
     }
-    register();
+    if cfg!(windows) {
+        register();
+    }
     let is_background = std::env::args().any(|arg| arg == BACKGROUND);
     let app = app();
     let handle = app.handle();
@@ -123,7 +150,7 @@ fn main() {
                 s.show(tx);
             }
             if !is_free {
-                s.on("hotkey-taken", &keys.to_lowercase(), tx);
+                s.on("hotkey-taken", &keys, tx);
             }
         });
     })

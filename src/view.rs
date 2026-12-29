@@ -256,10 +256,13 @@ fn cap(content: El, t: &Theme) -> El {
     row().h(KEY).min_w(KEY).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
 }
 
-/// `ctrl+k` as keys to press.
+/// `ctrl+k` as keys to press. On a Mac the core's `ctrl` is Cmd.
 fn keys(chord: &str, colour: Color, t: &Theme) -> El {
     let caps = chord.split('+').filter(|key| !key.is_empty()).map(|key| match key {
         "enter" => cap(icon(&RETURN, 13.0).color(colour), t),
+        "ctrl" if cfg!(target_os = "macos") => cap(text("⌘").font(KEYCAP).color(colour), t),
+        "alt" if cfg!(target_os = "macos") => cap(text("⌥").font(KEYCAP).color(colour), t),
+        "shift" if cfg!(target_os = "macos") => cap(text("⇧").font(KEYCAP).color(colour), t),
         _ => cap(text(Chord::parse(key).map_or_else(|_| capital(key), |chord| chord.label())).font(KEYCAP).color(colour), t),
     });
     row().gap(3.0).children(caps)

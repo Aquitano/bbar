@@ -3,14 +3,19 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use blood_tree_engine::actions;
+use rune::login_item::LoginItemStatus;
 use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, Modifier, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
 use rune_notify::{Notification, Urgency};
 
 use crate::core::{self, Core, Model, Row, now};
+#[cfg(target_os = "macos")]
+use crate::desktop as actions;
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
@@ -29,6 +34,8 @@ const PAUSE: Duration = Duration::from_millis(10);
 const FRESH: Duration = Duration::from_secs(60);
 /// How long Ctrl is held before the rows show their numbers, so that Ctrl+K does not make them flash.
 const HELD: Duration = Duration::from_millis(300);
+/// What the core calls `ctrl`.
+const CTRL: [Modifier; 2] = if cfg!(target_os = "macos") { [Modifier::SuperLeft, Modifier::SuperRight] } else { [Modifier::ControlLeft, Modifier::ControlRight] };
 /// As long as Windows waits for the second click of two.
 const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
@@ -37,6 +44,13 @@ const MARGIN: f32 = 170.0;
 const LENT: Duration = Duration::from_secs(1);
 /// Longer snippets are pasted, because some programs drop keys that come too fast.
 const LONGEST_TYPED: usize = 200;
+
+/// Whether the window is open. The threads that follow the keyboard and paste have to know, too.
+static IS_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn is_shown() -> bool {
+    IS_SHOWN.load(Ordering::Relaxed)
+}
 
 pub struct State {
     folder: PathBuf,
@@ -49,7 +63,6 @@ pub struct State {
     search: Latest<String>,
     apps: Latest<String>,
     apps_read: Option<Instant>,
-    is_shown: bool,
     /// Whether the window opened and has not looked yet for what changed while it was hidden.
     pub is_outdated: bool,
     /// The window that was in front before bbar, which is where to paste.
@@ -111,7 +124,6 @@ impl State {
             search: Latest::default().debounce(PAUSE),
             apps: Latest::default(),
             apps_read: None,
-            is_shown: false,
             is_outdated: false,
             before: None,
             follows: false,
@@ -319,7 +331,7 @@ impl State {
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         // Any other key means that Ctrl was for that one. AltGr is Ctrl and then Alt.
-        let is_ctrl = matches!(event.key, Key::Modifier { modifier: Modifier::ControlLeft | Modifier::ControlRight, pressed: true });
+        let is_ctrl = matches!(event.key, Key::Modifier { modifier, pressed: true } if CTRL.contains(&modifier));
         self.has_numbers = false;
         self.numbers_due = (is_ctrl && !self.model.is_panel_open).then(|| tx.clock() + HELD.as_secs_f64());
         if let Some(due) = self.numbers_due {
@@ -348,8 +360,8 @@ impl State {
 
     /// Works on another thread, because Windows can take seconds. The window only comes back when it fails.
     fn run(&mut self, action: String, target: String, title: String) {
-        // The window with the properties closes with the thread that opened it.
-        let is_window = action == "properties";
+        // The window with the properties closes with the thread that opened it. On a Mac it belongs to Finder.
+        let is_window = cfg!(windows) && action == "properties";
         desktop::let_others_in_front();
         let Some(app) = self.app.clone() else { return };
         let work = move |app: AppHandle<State>| {
@@ -396,7 +408,7 @@ impl State {
             app.update(move |s, tx| {
                 s.on("processes", &list, tx);
                 // Once the window is hidden, it would be about something long forgotten.
-                if let Some((event, text)) = result.filter(|_| s.is_shown) {
+                if let Some((event, text)) = result.filter(|_| is_shown()) {
                     s.on(event, &text, tx);
                 }
             });
@@ -460,7 +472,7 @@ impl State {
         let target = self.before.filter(|&window| others::is_there(window));
         let refusal = target.filter(|_| is_paste).and_then(others::refusal);
         let is_paste = is_paste && refusal.is_none();
-        if let Some(target) = target.filter(|_| is_paste && !self.is_shown && others::is_ours_in_front()) {
+        if let Some(target) = target.filter(|_| is_paste && !is_shown() && others::is_ours_in_front()) {
             // When a window hides, Windows picks the next one, and that can be another that always stays on top.
             others::switch(&target.to_string());
         }
@@ -480,6 +492,11 @@ impl State {
 
     /// Pastes a text without leaving it on the clipboard or in the history.
     fn lend(&mut self, text: String, target: Option<isize>, tx: &mut Tx) {
+        if let Some(refusal) = target.and_then(others::refusal) {
+            self.show(tx);
+            self.on("failed", &refusal, tx);
+            return;
+        }
         tx.read_clipboard(move |s: &mut State, now, tx| {
             // A second snippet right after the first one finds that one on the clipboard.
             let before = s.lent.take().filter(|(number, _)| *number == others::clipboard_number()).map_or_else(|| now.clone(), |(_, before)| before);
@@ -556,8 +573,8 @@ impl State {
     fn listen_for(&mut self, keys: &str, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
         let fired = keys.to_owned();
-        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| {
-            if !s.is_shown {
+        let id = system_keys(keys).parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| {
+            if !is_shown() {
                 s.before = others::in_front();
             }
             s.on("fired", &fired, tx);
@@ -568,17 +585,14 @@ impl State {
         }
     }
 
-    fn tell_autostart(&mut self, tx: &mut Tx) {
-        self.on("autostart", starts_itself(), tx);
-    }
-
     fn toggle_autostart(&mut self, tx: &mut Tx) {
-        let is_on = rune::login_item::status().is_enabled();
-        let done = if is_on { rune::login_item::disable() } else { rune::login_item::enable_with(&crate::login()) };
-        self.tell_autostart(tx);
+        let is_on = starts_itself() == "1";
+        let done = if is_on { rune::login_item::disable_with(&crate::login()) } else { rune::login_item::enable_with(&crate::login()) };
+        self.on("autostart", starts_itself(), tx);
         match done {
-            Ok(_) => self.on("say", if is_on { "bbar no longer starts with Windows" } else { "bbar now starts with Windows" }, tx),
-            Err(error) => self.on("failed", &format!("Windows did not change this. {error}"), tx),
+            Ok(LoginItemStatus::RequiresApproval) => self.on("failed", "First allow bbar in the system's list of programs that start with the login", tx),
+            Ok(_) => self.on("say", if is_on { "bbar no longer starts by itself" } else { "bbar now starts by itself" }, tx),
+            Err(error) => self.on("failed", &format!("That did not change. {error}"), tx),
         };
     }
 
@@ -598,17 +612,17 @@ impl State {
         if let Some(old) = self.hotkey.take() {
             let _ = app.unregister_shortcut(old);
         }
-        let Ok(shortcut) = keys.to_lowercase().replace("win+", "super+").parse() else { return false };
-        self.hotkey = app.register_shortcut(shortcut, |s: &mut State, tx| if s.is_shown { s.hide(tx) } else { s.show(tx) }).ok();
+        let Ok(shortcut) = system_keys(keys).parse() else { return false };
+        self.hotkey = app.register_shortcut(shortcut, |s: &mut State, tx| if is_shown() { s.hide(tx) } else { s.show(tx) }).ok();
         self.hotkey.is_some()
     }
 
     pub fn show(&mut self, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
-        if !self.is_shown {
+        if !is_shown() {
             self.before = others::in_front().filter(|&window| others::stays(window));
         }
-        self.is_shown = true;
+        IS_SHOWN.store(true, Ordering::Relaxed);
         // The first frame shows what is known, and what may have changed since then comes after it.
         self.is_outdated = true;
         tx.instant();
@@ -618,13 +632,18 @@ impl State {
     }
 
     /// Brings everything up to date that can change while the window is hidden.
-    pub fn look_again(&mut self, tx: &mut Tx) {
+    pub fn look_again(&mut self) {
         if !std::mem::take(&mut self.is_outdated) {
             return;
         }
         self.windows.request((), |()| others::list());
-        // The user can change it in Task Manager.
-        self.tell_autostart(tx);
+        // The user can change it in the settings of the system, which can take a moment to say so.
+        if let Some(app) = self.app.clone() {
+            std::thread::spawn(move || {
+                let answer = starts_itself();
+                app.update(move |s, tx| _ = s.on("autostart", answer, tx));
+            });
+        }
         if let Some(typist) = &self.typist {
             typist.hook_again();
         }
@@ -635,7 +654,7 @@ impl State {
 
     /// Hides the window and forgets what was typed, so that the next time starts clean.
     fn hide(&mut self, tx: &mut Tx) {
-        self.is_shown = false;
+        IS_SHOWN.store(false, Ordering::Relaxed);
         (self.numbers_due, self.has_numbers) = (None, false);
         self.query = field();
         self.search.cancel();
@@ -649,14 +668,14 @@ impl State {
     }
 
     pub fn on_focus(&mut self, is_focused: bool, tx: &mut Tx) {
-        if !is_focused && self.is_shown {
+        if !is_focused && is_shown() {
             self.hide(tx);
         }
     }
 }
 
 fn starts_itself() -> &'static str {
-    if rune::login_item::status().is_enabled() { "1" } else { "0" }
+    if rune::login_item::status_with(&crate::login()).is_enabled() { "1" } else { "0" }
 }
 
 /// Does what a `run` effect says.
@@ -678,6 +697,11 @@ fn perform(action: &str, target: &str) -> Result<(), String> {
     done.map_err(|error| error.to_string())
 }
 
+/// The keys as the system has them. What the core calls `ctrl` is Cmd on a Mac.
+fn system_keys(keys: &str) -> String {
+    if cfg!(target_os = "macos") { keys.replace("ctrl+", "cmd+") } else { keys.to_owned() }
+}
+
 /// What is held and then the key, as the core and the hotkey have it: `ctrl+shift+c`.
 fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
     let key = match &event.key {
@@ -697,7 +721,8 @@ fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
         _ => return None,
     };
     let mods = event.mods;
-    let held = [("ctrl+", mods.ctrl || mods.cmd), ("alt+", mods.alt), ("super+", mods.logo), ("shift+", mods.shift)];
+    // On a Mac both `cmd` and `logo` are Cmd.
+    let held = [("ctrl+", mods.ctrl || mods.cmd), ("alt+", mods.alt), ("super+", mods.logo && !cfg!(target_os = "macos")), ("shift+", mods.shift)];
     Some(held.iter().filter(|(_, is_held)| *is_held).map(|(name, _)| *name).chain([key.as_str()]).collect())
 }
 
@@ -755,11 +780,13 @@ mod tests {
     }
 
     /// Keeps everyone else from reading the file, as a backup or a virus scanner can.
+    #[cfg(windows)]
     fn block(file: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt;
         std::fs::File::options().read(true).share_mode(0).open(file).unwrap()
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_history_that_cannot_be_read_at_the_start_is_not_lost() {
         let folder = tempfile::tempdir().unwrap();
@@ -801,6 +828,7 @@ mod tests {
         assert!(is_kept(folder.path(), str::is_empty));
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_history_that_was_cleared_unread_does_not_come_back() {
         let folder = tempfile::tempdir().unwrap();
@@ -818,6 +846,7 @@ mod tests {
         assert!(is_kept(folder.path(), |history| history.contains("new") && !history.contains("old")));
     }
 
+    #[cfg(windows)]
     #[test]
     fn deleting_the_only_copy_does_not_touch_a_history_that_nobody_read() {
         let delete = [("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+shift+x")];
@@ -887,7 +916,7 @@ mod tests {
         let (mut bbar, _) = bbar(folder.path());
         bbar.set_modifier_keys(true);
         bbar.frame(0.0);
-        let ctrl = |pressed| Key::Modifier { modifier: Modifier::ControlLeft, pressed };
+        let ctrl = |pressed| Key::Modifier { modifier: CTRL[0], pressed };
         let mut after = |keys: &[Key], frames: usize| {
             for key in keys {
                 bbar.key(KeyEvent { key: key.clone(), mods: rune::Mods::NONE });
