@@ -10,6 +10,7 @@ mod ffi {
         pub fn bb_on(handle: u64, event: *const u8, event_len: usize, text: *const u8, text_len: usize, now: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_effects(handle: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_model(handle: u64, out: *mut u8, out_len: usize) -> u64;
+        pub fn bb_marked(handle: u64, title: *const u8, title_len: usize, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_save(file: *const u8, file_len: usize, text: *const u8, text_len: usize) -> u32;
         pub fn bb_close(handle: u64);
         pub fn bb_typist_open() -> u64;
@@ -118,6 +119,16 @@ impl Core {
         // SAFETY: as in `on`.
         let len = unsafe { ffi::bb_model(self.handle, self.buffer.as_mut_ptr(), self.buffer.len()) };
         (len > 0).then(|| parse(self.text(len, ffi::bb_model)))
+    }
+
+    /// A title with the byte 1 around the letters that were typed, if there are any.
+    pub fn marked(&self, title: &str) -> Option<String> {
+        // At most every letter has one before and after it.
+        let mut marked = vec![0; title.len() * 2 + 2];
+        // SAFETY: as in `on`.
+        let len = unsafe { ffi::bb_marked(self.handle, title.as_ptr(), title.len(), marked.as_mut_ptr(), marked.len()) } as usize;
+        marked.truncate(len);
+        String::from_utf8(marked).ok().filter(|marked| !marked.is_empty())
     }
 }
 

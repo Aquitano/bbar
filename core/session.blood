@@ -173,6 +173,12 @@ pub fn Session.model(s: Session) -> str {
     out
 }
 
+/// The title of a row with the byte 1 around the letters that were typed, or nothing when there are none.
+pub fn Session.marked(mut s: Session, title: str) -> str {
+    if s.query.is_empty() || s.prompt.is_some() { return "" }
+    s.bar.marked(std.text.split_whitespace(std.text.lower(s.query)), title)
+}
+
 priv fn Session.hint(s: Session) -> str {
     let .Some(p) = s.prompt else { return hint_of(s.view_name) }
     match p.what {

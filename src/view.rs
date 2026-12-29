@@ -129,7 +129,7 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
         .center_y()
         .child(picture(s, item, scale, t))
         // The name comes first, and the path takes what is left.
-        .child(text(item.title.clone()).font(if is_file { DETAIL } else { TITLE }).color(t.text).truncate().shrink_by(0.0).max_w(if is_narrow { NARROW_NAME } else { NAME_WIDTH }))
+        .child(title(s, item, t).font(if is_file { DETAIL } else { TITLE }).truncate().shrink_by(0.0).max_w(if is_narrow { NARROW_NAME } else { NAME_WIDTH }))
         .children((!item.tag.is_empty()).then(|| cap(text(item.tag.clone()).font(KEYCAP).color(weak), t)))
         // The end of a path says more than its middle.
         .child(if is_file { detail.truncate_middle() } else { detail.truncate() })
@@ -139,6 +139,28 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
             ("setting" | "name", value) if !value.is_empty() => cap(text(value.to_owned()).font(KEYCAP).color(weak), t),
             _ => text(kind).font(KIND).color(faint),
         })
+}
+
+/// The letters that were typed stand out from the others.
+fn title(s: &State, item: &Row, t: &Theme) -> El {
+    match s.marked(item) {
+        Some(marked) => parts(&marked, t.weak_selected, t.text),
+        None => text(item.title.clone()).color(t.text),
+    }
+}
+
+/// A text where what stands between two bytes 1 has another colour.
+fn parts(marked: &str, colour: Color, inside: Color) -> El {
+    let mut plain = String::new();
+    let mut spans = Vec::new();
+    for (index, part) in marked.split('\u{1}').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if index % 2 == 1 {
+            spans.push(Span::new(start, plain.len()).color(inside));
+        }
+    }
+    rich(plain, spans).color(colour)
 }
 
 fn switch(is_on: bool, t: &Theme) -> El {
@@ -186,16 +208,7 @@ fn answer(item: &Row, t: &Theme) -> El {
 
 /// The core puts the byte 1 around what is only there to connect the numbers.
 fn question(marked: &str, t: &Theme) -> El {
-    let mut plain = String::new();
-    let mut spans = Vec::new();
-    for (index, part) in marked.split('\u{1}').enumerate() {
-        let start = plain.len();
-        plain.push_str(part);
-        if index % 2 == 1 {
-            spans.push(Span::new(start, plain.len()).color(t.weak_selected));
-        }
-    }
-    rich(plain, spans).font(ANSWER).color(t.text).truncate()
+    parts(marked, t.text, t.weak_selected).font(ANSWER).truncate()
 }
 
 fn footer(s: &State, t: &Theme) -> El {

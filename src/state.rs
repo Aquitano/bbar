@@ -10,7 +10,7 @@ use blood_tree_engine::actions;
 use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
 use rune_notify::{Notification, Urgency};
 
-use crate::core::{self, Core, Model, now};
+use crate::core::{self, Core, Model, Row, now};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
@@ -306,6 +306,11 @@ impl State {
         if self.pressed.replace(Instant::now()).is_none_or(|last| last.elapsed() > DOUBLE) {
             self.on(event, &index.to_string(), tx);
         }
+    }
+
+    /// The title of a row with the byte 1 around the letters that were typed, if it is there because of them.
+    pub fn marked(&self, row: &Row) -> Option<String> {
+        if matches!(row.kind.as_str(), "web" | "prompt") { None } else { self.core.marked(&row.title) }
     }
 
     /// Unique even if the same path comes twice.
