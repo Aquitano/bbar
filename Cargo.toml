@@ -6,12 +6,12 @@ publish = false
 description = "bbar"
 
 [dependencies]
-blood-tree-engine = { path = "../blood-tree/engine" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
+blood-tree-engine = { path = "../blood-tree/engine" }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -34,6 +34,17 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+aes-gcm = "0.10"
+core-foundation = "0.10"
+core-graphics = "0.24"
+foreign-types = "0.5"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSBitmapImageRep", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSRunningApplication", "NSScreen", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSString", "NSURL"] }
+security-framework = "3"
 
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }
