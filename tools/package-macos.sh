@@ -8,8 +8,8 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 cargo build --release --locked
 
 app=dist/bbar.app
-rm -rf "$app" dist/bbar-macos.zip
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+rm -rf "$app" dist/bbar-macos.zip*
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
 cp target/release/bbar "$app/Contents/MacOS/"
 cp LICENSE THIRD-PARTY.txt "$app/Contents/Resources/"
 sips -s format icns assets/icon.png --out "$app/Contents/Resources/icon.icns" >/dev/null
@@ -40,5 +40,5 @@ if ! security find-identity -p codesigning | grep -q "\"$identity\""; then
   identity=-
 fi
 codesign --force --sign "$identity" "$app"
-(cd dist && zip -qry bbar-macos.zip bbar.app)
+(cd dist && zip -qry bbar-macos.zip bbar.app && shasum -a 256 bbar-macos.zip > bbar-macos.zip.sha256)
 echo "Built dist/bbar.app and dist/bbar-macos.zip"

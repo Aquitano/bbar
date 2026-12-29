@@ -85,11 +85,16 @@ jobs:
       - run: mise run dist:mac
       # On Windows these run before a release, but only this is a Mac.
       - run: mise run lint && mise run test
+      - name: Install it and update it
+        run: |
+          (cd dist && exec python3 -m http.server 8791 --bind 127.0.0.1) &
+          sleep 2
+          for _ in 1 2; do BBAR_FROM=http://127.0.0.1:8791 sh install.sh; sleep 5; pgrep -x bbar; done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: bbar-macos
-          path: bbar/dist/bbar-macos.zip
+          path: bbar/dist/bbar-macos.zip*
           if-no-files-found: error
 
   release:
