@@ -103,6 +103,9 @@ pub static MARK: Icon = Icon { name: "bbar-mark", view: 24.0, body: r#"<path d="
 pub static SEARCH: Icon =
     Icon { name: "bbar-find", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M15.900 15.900L20.5 20.500"/></g>"# };
 
+pub static BACK: Icon =
+    Icon { name: "bbar-back", view: 24.0, body: r#"<path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>"# };
+
 pub static RETURN: Icon =
     Icon { name: "bbar-return", view: 24.0, body: r#"<path d="M19 6v5a3 3 0 0 1-3 3H6M10 9.500L5.5 14l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"# };
 

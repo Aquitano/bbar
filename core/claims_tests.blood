@@ -39,7 +39,7 @@ priv fn event_of(mut t: std.Tape) -> (str, str) {
 priv fn wrong_with(s: Session, is_narrowed: bool) -> str {
     let lines = s.model().split("\n")
     let head = lines[0].split("\t")
-    if head.len() != 10 { return "the first line has other fields" }
+    if head.len() != 11 { return "the first line has other fields" }
     let rows: u64 = 0
     let actions: Vec<str> = []
     for i in 1..lines.len() - 1 {
