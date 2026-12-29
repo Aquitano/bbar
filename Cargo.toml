@@ -37,13 +37,15 @@ windows = { version = "0.62", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 aes-gcm = "0.10"
+block2 = "0.6"
 core-foundation = "0.10"
 core-graphics = "0.24"
 foreign-types = "0.5"
 libc = "0.2"
 objc2 = "0.6"
+objc2-core-services = { version = "0.3", default-features = false, features = ["AE", "AERegistry"] }
 objc2-app-kit = { version = "0.3", features = ["NSBitmapImageRep", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSRunningApplication", "NSScreen", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSNotification", "NSString", "NSURL", "objc2-core-services"] }
 security-framework = "3"
 
 [build-dependencies]

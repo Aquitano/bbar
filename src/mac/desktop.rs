@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, OnceLock};
 
 use objc2::AnyThread;
 use objc2::rc::autoreleasepool;
@@ -12,6 +13,31 @@ use objc2_foundation::{NSData, NSFileManager, NSLocale, NSPoint, NSRect, NSSize,
 
 /// The core opens an app by this name and its id, as Windows' shell does. Here the id is the path.
 const APPS: &str = r"shell:AppsFolder\";
+
+/// AppKit only exposes the opening Apple event while it delivers the launch notification.
+pub fn watch_launch() -> Arc<OnceLock<bool>> {
+    use objc2_app_kit::NSApplicationDidFinishLaunchingNotification;
+    use objc2_core_services::{keyAELaunchedAsLogInItem, keyAEPropData};
+    use objc2_foundation::{NSAppleEventManager, NSNotificationCenter};
+
+    let login = Arc::new(OnceLock::new());
+    let result = login.clone();
+    let observe = block2::RcBlock::new(move |_| {
+        let at_login = NSAppleEventManager::sharedAppleEventManager()
+            .currentAppleEvent()
+            .and_then(|event| event.paramDescriptorForKeyword(keyAEPropData))
+            .is_some_and(|value| value.enumCodeValue() == keyAELaunchedAsLogInItem);
+        let _ = result.set(at_login);
+    });
+    // SAFETY: the default center retains the block for the lifetime of the app. The only
+    // captured value is thread-safe. A nil queue reads the event synchronously on delivery.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidFinishLaunchingNotification), None, None, &observe,
+        );
+    }
+    login
+}
 
 /// Every app in the usual folders: a line of path, name and the same path.
 pub fn apps() -> String {
