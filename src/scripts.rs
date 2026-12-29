@@ -1,13 +1,12 @@
 //! Runs the user's own commands.
 
 use std::io::Read;
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use crate::desktop::{self, NO_WINDOW};
+use crate::desktop;
 
 /// How long the user waits for what a script writes. One that writes nothing for bbar may take as long as it likes.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -32,9 +31,8 @@ fn run_within(patience: Duration, file: &Path, runner: &str, is_awaited: bool) -
     if let Some(folder) = file.parent() {
         command.current_dir(folder);
     }
-    // Without a console Python would write in an old code page, and fail on letters that it does not have.
-    command.env("PYTHONIOENCODING", "utf-8");
-    command.creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(if is_awaited { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
+    desktop::prepare(&mut command);
+    command.stdin(Stdio::null()).stdout(if is_awaited { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let (written, complaint) = (child.stdout.take().map(collect), child.stderr.take().map(collect));
     let status = if is_awaited { wait(&mut child, patience)? } else { child.wait().map_err(|error| error.to_string())? };
@@ -67,7 +65,7 @@ fn wait(child: &mut Child, patience: Duration) -> Result<std::process::ExitStatu
         }
         if start.elapsed() > patience {
             // With everything that it started, or that would go on without anyone knowing.
-            let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(NO_WINDOW).output();
+            desktop::end(child.id());
             let _ = child.kill();
             return Err(format!("It took longer than {} seconds", patience.as_secs()));
         }
@@ -104,6 +102,7 @@ fn all_of(parts: Receiver<Vec<u8>>) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     const POWERSHELL: &str = "powershell -NoProfile -ExecutionPolicy Bypass -File";
 
     fn try_script(name: &str, text: &str, runner: &str, patience: u64) -> Result<String, String> {
@@ -113,6 +112,16 @@ mod tests {
         run_within(Duration::from_secs(patience), &file, runner, true)
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_script_gives_what_it_wrote_or_says_why_not() {
+        assert_eq!(try_script("a b.sh", "echo one\necho two", "/bin/sh", 20).unwrap(), "one\ntwo");
+        assert_eq!(try_script("a.sh", "echo not today >&2\nexit 3", "/bin/sh", 20).unwrap_err(), "not today");
+        assert!(try_script("a.py", "", "bbar-has-no-such-program", 20).is_err());
+        assert!(try_script("a.sh", "head -c 5000000 /dev/zero", "/bin/sh", 20).unwrap_err().contains("more than 4 MB"));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn a_script_gives_what_it_wrote_or_says_why_not() {
         assert_eq!(try_script("a b.cmd", "@echo one\r\n@echo two\r\n", "", 20).unwrap(), "one\r\ntwo");
@@ -134,7 +143,8 @@ mod tests {
     #[test]
     fn a_script_that_takes_too_long_ends_with_all_it_started() {
         let start = Instant::now();
-        assert!(try_script("a.cmd", "@ping -n 60 127.0.0.1 >nul\r\n", "", 1).unwrap_err().contains("longer than 1 second"));
+        let (name, text, runner) = if cfg!(windows) { ("a.cmd", "@ping -n 60 127.0.0.1 >nul\r\n", "") } else { ("a.sh", "sleep 60\n", "/bin/sh") };
+        assert!(try_script(name, text, runner, 1).unwrap_err().contains("longer than 1 second"));
         assert!(start.elapsed() < Duration::from_secs(15));
     }
 }
