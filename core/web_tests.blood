@@ -34,6 +34,8 @@ test "quicklinks are kept, changed and deleted, and only web addresses become on
         let s = Session.new(Bar.open("", Place {}), NOW)
         for l in [("a.example/{query}", "a"), ("b.example", "b"), ("c.example/{query}", "a")] { let _ = after(mut s, making(l.0, l.1)) }
         assert [l.address.clone() for l in Links.open("").list] == ["https://c.example/{query}", "https://b.example"]
+        let _ = after(mut s, [("hidden", ""), ("typed", "search quicklinks"), ("key", "enter"), ("typed", "c.ex"), ("key", "enter")])
+        assert s.notice == "Type a and what to search for"
         let _ = after(mut s, [("hidden", ""), ("typed", "search quicklinks"), ("key", "enter"), ("typed", "c.ex"), ("key", "ctrl+k"), ("typed-action", "delete"), ("key", "enter")])
         assert [l.keyword.clone() for l in Links.open("").list] == ["b"]
     }

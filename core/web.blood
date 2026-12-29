@@ -64,7 +64,7 @@ priv fn web_commands() -> Vec<Item> {
 }
 
 priv fn web_rows(mut b: Bar, a: Ask) -> Vec<Row> {
-    if a.view == "web" { return [link_row(l, site_of(l.address), l.address) for l in b.links.list if l.keyword.contains(a.typed) || l.address.contains(a.typed)] }
+    if a.view == "web" { return [link_row(l, site_of(l.address), l.address) for l in b.links.list if l.keyword.contains(a.typed) || std.text.lower(l.address).contains(a.typed)] }
     if !a.view.is_empty() || a.typed.is_empty() { return [] }
     let shown = a.text.trim().replace("\t", " ").replace("\n", " ")
     let out: Vec<Row> = []
@@ -103,8 +103,9 @@ priv fn act_on_web(mut b: Bar, row: Row, action: str) -> str {
         return "refresh\n"
     }
     if action == "copy" { return copy(row.left) }
-    // In the view there is nothing to search for yet.
-    run(action, if row.kind == "link" { row.left.replace(QUERY, "") } else { "${row.left}${encode(row.id)}" }, row.title)
+    // In the view there is nothing to search for yet, and an address like `{query}.example` leads nowhere without it.
+    if row.kind == "link" && row.left.contains(QUERY) { return "say\tType ${row.id} and what to search for\n" }
+    run(action, if row.kind == "link" { row.left.clone() } else { "${row.left}${encode(row.id)}" }, row.title)
 }
 
 /// Percent-encodes everything that an address could take for its own.
