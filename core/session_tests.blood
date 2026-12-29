@@ -9,6 +9,16 @@ priv fn play(mut s: Session, events: [(str, str)]) -> str {
 
 priv fn without_saves(effects: str) -> str { std.text.join(["$line\n" for line in effects.lines() if !line.starts_with("save\t")], "") }
 
+/// Sends one event, and writes the files that the window writes in the background.
+priv fn send(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
+    let effects = s.on(event, text, now)
+    for line in effects.lines() {
+        let fields = line.split("\t")
+        if fields[0] == "save" { assert save_text(fields[1], unescape(fields[2])) }
+    }
+    without_saves(effects)
+}
+
 priv fn session() -> Session {
     let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place {}), NOW)
     let _ = play(mut s, [("apps", "code\tVisual Studio Code\tC:\\code.exe\npad\tNotepad\t\nnote\tOneNote\t")])

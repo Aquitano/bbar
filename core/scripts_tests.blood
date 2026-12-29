@@ -12,8 +12,8 @@ priv fn with_scripts(files: [(str, str)]) -> Session needs { std.sys.Fs } {
 
 priv fn after(mut s: Session, events: [(str, str)]) -> str needs { std.sys.Fs } {
     let last = ""
-    for e in events { last = s.on(e.0, e.1, NOW) }
-    without_saves(last)
+    for e in events { last = send(mut s, e.0, e.1, NOW) }
+    last
 }
 
 test "the lines at the top say what a script is, whatever starts a comment there" {
