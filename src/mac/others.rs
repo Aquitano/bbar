@@ -120,13 +120,16 @@ fn on_screen() -> Vec<(i32, i32, String)> {
 /// Every window on the screen, from front to back: its number, its title, its program and the file of that.
 pub fn list() -> String {
     let mut list = String::new();
-    let mut titles = std::collections::HashMap::new();
+    let mut programs = std::collections::HashMap::new();
+    let can_read_titles = is_trusted(false);
     for (number, owner, name) in on_screen() {
-        // Only Accessibility says the titles, or else the right to record the screen, which is too much for this.
-        let titles = titles.entry(owner).or_insert_with(|| Element::program(owner).windows());
-        let title = titles.iter().find(|(its, _)| *its == number).and_then(|(_, window)| window.get("AXTitle")?.downcast::<CFString>());
+        let Some((file, windows)) = programs.entry(owner).or_insert_with(|| {
+            let file = processes::file_of(owner)?;
+            let windows = if can_read_titles { Element::program(owner).windows() } else { Vec::new() };
+            Some((file, windows))
+        }) else { continue };
+        let title = windows.iter().find(|(its, _)| *its == number).and_then(|(_, window)| window.get("AXTitle")?.downcast::<CFString>());
         let title = title.map(|title| title.to_string()).filter(|title| !title.trim().is_empty()).unwrap_or_else(|| name.clone());
-        let Some(file) = processes::file_of(owner) else { continue };
         let [title, name] = [title, name].map(|text| text.replace(['\t', '\n', '\r'], " "));
         list.push_str(&format!("{number}\t{title}\t{name}\t{file}\n"));
     }
@@ -160,14 +163,16 @@ pub fn switch(number: &str) {
 }
 
 /// Asks the window to close, as its own button does. It may ask the user back.
-pub fn close(number: &str) {
-    if is_trusted(true) {
-        with_window(number, |_, _, window| {
-            if let Some(button) = window.and_then(|window| window.get("AXCloseButton")) {
-                Element(button).perform("AXPress");
-            }
-        });
+pub fn close(number: &str) -> Result<(), &'static str> {
+    if !is_trusted(true) {
+        return Err(ALLOW_ACCESS);
     }
+    with_window(number, |_, _, window| {
+        if let Some(button) = window.and_then(|window| window.get("AXCloseButton")) {
+            Element(button).perform("AXPress");
+        }
+    });
+    Ok(())
 }
 
 /// The window of bbar takes the keys, but the program behind it stays the one in front.
@@ -175,18 +180,29 @@ pub fn is_ours_in_front() -> bool {
     state::is_shown()
 }
 
-/// The process of the program in front, which is never bbar.
-pub fn in_front() -> Option<isize> {
-    let front = NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
-    (front != std::process::id() as i32).then_some(front as isize)
+/// A script can finish after the user has moved to another document in the same app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    process: i32,
+    window: i32,
 }
 
-pub fn is_there(program: isize) -> bool {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(program as i32).is_some()
+pub fn in_front() -> Option<Target> {
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
+    if front == std::process::id() as i32 {
+        return None;
+    }
+    // WindowServer already orders the windows. Asking the other app here can block opening bbar.
+    let (window, _, _) = on_screen().into_iter().find(|&(_, owner, _)| owner == front)?;
+    Some(Target { process: front, window })
+}
+
+pub fn is_there(target: Target) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(target.process).is_some()
 }
 
 /// Whether a program is one that people work in. Windows has its taskbar in front at times.
-pub fn stays(_: isize) -> bool {
+pub fn stays(_: Target) -> bool {
     true
 }
 
@@ -260,12 +276,14 @@ pub fn can_paste() -> bool {
 
 /// Why macOS would drop the keys, for every program alike. It also asks the user, or bbar would not be in the list of its
 /// settings.
-pub fn refusal(_: isize) -> Option<String> {
+pub fn refusal(_: Target) -> Option<String> {
     // The second one can stay at no until bbar starts again.
     // SAFETY: the call takes nothing.
     let may = is_trusted(true) && unsafe { CGPreflightPostEventAccess() };
-    (!may).then(|| "Allow bbar in System Settings > Privacy & Security > Accessibility. If it is on there already, start bbar again".to_owned())
+    (!may).then(|| ALLOW_ACCESS.to_owned())
 }
+
+const ALLOW_ACCESS: &str = "Allow bbar in System Settings > Privacy & Security > Accessibility. If it is on there already, start bbar again";
 
 fn is_trusted(asks: bool) -> bool {
     let options = CFDictionary::from_CFType_pairs(&[(CFString::new("AXTrustedCheckOptionPrompt"), CFBoolean::from(asks))]);
@@ -288,11 +306,13 @@ fn press(key: u16, held: CGEventFlags, text: &str) {
 }
 
 /// Presses `Cmd+V` once the window of bbar has let go of the keys. If the user has gone somewhere else, nothing happens.
-pub fn paste(target: Option<isize>) {
+pub fn paste(target: Option<Target>) {
+    // If the original app quit, keep the copy on the clipboard for the user.
+    let Some(target) = target else { return };
     for _ in 0..200 {
         if !is_ours_in_front() {
             sleep(Duration::from_millis(70));
-            if target.is_none() || in_front() == target {
+            if !is_ours_in_front() && in_front() == Some(target) {
                 press(V, CGEventFlags::CGEventFlagCommand, "");
             }
             return;

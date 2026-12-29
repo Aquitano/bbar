@@ -16,6 +16,7 @@ static SPOTLIGHT: Mutex<()> = Mutex::new(());
 
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
+    static kMDItemPath: CFStringRef;
     fn MDQueryCreate(allocator: *const c_void, query: CFStringRef, values: CFArrayRef, order: CFArrayRef) -> CFTypeRef;
     fn MDQuerySetSortOptionFlagsForAttribute(query: CFTypeRef, name: CFStringRef, options: u32) -> u8;
     fn MDQuerySetMaxCount(query: CFTypeRef, most: isize);
@@ -48,7 +49,14 @@ pub fn find(query: &str) -> String {
         MDQuerySetMaxCount(query, MOST);
         if MDQueryExecute(query, WAIT) != 0 {
             for index in 0..MDQueryGetResultCount(query) {
-                list.extend(path_of(MDQueryGetResultAtIndex(query, index)));
+                let Some(path) = path_of(MDQueryGetResultAtIndex(query, index)) else { continue };
+                // Spotlight can still know a file that is gone.
+                let Ok(info) = Path::new(&path).metadata() else { continue };
+                list.push_str(&path);
+                if info.is_dir() {
+                    list.push('/');
+                }
+                list.push('\n');
             }
         }
     }
@@ -60,13 +68,11 @@ pub fn find(query: &str) -> String {
 unsafe fn path_of(item: CFTypeRef) -> Option<String> {
     // SAFETY: the name outlives the call, and what is copied belongs to the caller.
     let path = unsafe {
-        let path = MDItemCopyAttribute(item, CFString::new("kMDItemPath").as_concrete_TypeRef());
+        let path = MDItemCopyAttribute(item, kMDItemPath);
         (!path.is_null()).then(|| CFType::wrap_under_create_rule(path))
     };
-    let path = path?.downcast::<CFString>()?.to_string();
-    // Spotlight can still know a file that is gone.
-    let end = if Path::new(&path).metadata().ok()?.is_dir() { "/\n" } else { "\n" };
-    (!path.contains(['\t', '\n'])).then(|| path + end)
+    let path = path?.downcast_into::<CFString>()?.to_string();
+    (!path.contains(['\t', '\n', '\r'])).then_some(path)
 }
 
 /// Every typed word has to start a word of the name. With `w` Spotlight finds those in its index, also behind a dash. A

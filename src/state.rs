@@ -21,6 +21,11 @@ use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
 use crate::{desktop, files, others, processes, scripts, theme};
 
+#[cfg(target_os = "macos")]
+use others::Target;
+#[cfg(windows)]
+type Target = isize;
+
 /// The keys of the search field, the list, and the field and list of the action panel.
 pub const FIELD: &str = "query";
 pub const LIST: &str = "list";
@@ -66,7 +71,7 @@ pub struct State {
     /// Whether the window opened and has not looked yet for what changed while it was hidden.
     pub is_outdated: bool,
     /// The window that was in front before bbar, which is where to paste.
-    before: Option<isize>,
+    before: Option<Target>,
     /// Whether the core wants to know what is copied. It says so at the start.
     follows: bool,
     /// When something was clicked last.
@@ -243,7 +248,15 @@ impl State {
                 "show" => self.show(tx),
                 "hide" => self.hide(tx),
                 "put" => self.put(field(1) == "paste", field(2), field(3), field(4), tx),
-                "window" if field(1) == "close" => others::close(field(2)),
+                "window" if field(1) == "close" => {
+                    #[cfg(windows)]
+                    others::close(field(2));
+                    #[cfg(target_os = "macos")]
+                    if let Err(error) = others::close(field(2)) {
+                        self.windows.request((), |()| others::list());
+                        self.on("failed", error, tx);
+                    }
+                }
                 "window" => others::switch(field(2)),
                 "listen" => self.listen_for(field(1), tx),
                 "unlisten" => {
@@ -472,6 +485,7 @@ impl State {
         let target = self.before.filter(|&window| others::is_there(window));
         let refusal = target.filter(|_| is_paste).and_then(others::refusal);
         let is_paste = is_paste && refusal.is_none();
+        #[cfg(windows)]
         if let Some(target) = target.filter(|_| is_paste && !is_shown() && others::is_ours_in_front()) {
             // When a window hides, Windows picks the next one, and that can be another that always stays on top.
             others::switch(&target.to_string());
@@ -491,7 +505,7 @@ impl State {
     }
 
     /// Pastes a text without leaving it on the clipboard or in the history.
-    fn lend(&mut self, text: String, target: Option<isize>, tx: &mut Tx) {
+    fn lend(&mut self, text: String, target: Option<Target>, tx: &mut Tx) {
         if let Some(refusal) = target.and_then(others::refusal) {
             self.show(tx);
             self.on("failed", &refusal, tx);
@@ -722,7 +736,13 @@ fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
     };
     let mods = event.mods;
     // On a Mac both `cmd` and `logo` are Cmd.
-    let held = [("ctrl+", mods.ctrl || mods.cmd), ("alt+", mods.alt), ("super+", mods.logo && !cfg!(target_os = "macos")), ("shift+", mods.shift)];
+    let held = [
+        ("control+", cfg!(target_os = "macos") && mods.ctrl),
+        ("ctrl+", mods.cmd || (cfg!(windows) && mods.ctrl)),
+        ("alt+", mods.alt),
+        ("super+", mods.logo && !cfg!(target_os = "macos")),
+        ("shift+", mods.shift),
+    ];
     Some(held.iter().filter(|(_, is_held)| *is_held).map(|(name, _)| *name).chain([key.as_str()]).collect())
 }
 

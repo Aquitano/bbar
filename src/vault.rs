@@ -72,7 +72,7 @@ impl Vault {
                 for job in next.into_iter().chain(work.try_iter()) {
                     match job {
                         Job::Keep(text) => history = Some(text),
-                        Job::Forget => (history, is_forgotten) = (Some(String::new()), true),
+                        Job::Forget => (history, is_forgotten) = (None, true),
                         Job::Image(name, image, is_there) => {
                             // Even if it is there, because its age counts from the last copy.
                             if write(&place.join(name), image.png()) {
@@ -82,14 +82,14 @@ impl Vault {
                         Job::Drop(name) => _ = std::fs::remove_file(place.join(name)),
                     }
                 }
-                let Some(text) = &history else { continue };
-                let is_written = write(&place.join(HISTORY), text.as_bytes());
-                if is_forgotten && (is_written || !place.join(HISTORY).exists()) {
-                    _ = std::fs::remove_file(place.join(BROKEN));
-                    is_forgotten = false;
+                // Clearing must work even when the Keychain cannot encrypt a replacement.
+                if is_forgotten {
+                    is_forgotten = [HISTORY, BROKEN].into_iter().any(|name| {
+                        std::fs::remove_file(place.join(name)).is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound)
+                    });
                 }
-                if !is_forgotten {
-                    history = None;
+                if !is_forgotten && let Some(text) = history.take() {
+                    write(&place.join(HISTORY), text.as_bytes());
                 }
             }
         });
@@ -268,6 +268,24 @@ fn crypt(bytes: &[u8], is_new: bool) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clearing_unread_history_removes_the_file() {
+        use crate::keychain::IS_LOCKED;
+        let folder = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(folder.path());
+        let file = vault.file(HISTORY);
+        assert!(write(&file, b"old"));
+        IS_LOCKED.set(true);
+        assert!(vault.history().is_empty());
+        vault.forget();
+        assert!((0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            !file.exists()
+        }));
+        IS_LOCKED.set(false);
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
