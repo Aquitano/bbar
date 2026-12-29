@@ -123,7 +123,7 @@ fn window_options() -> WindowOptions {
 /// A window that takes the keys while the program behind it stays the one in front.
 #[cfg(target_os = "macos")]
 fn window_options() -> WindowOptions {
-    WindowOptions::launcher_panel().always_on_top(true).macos(|m| m.shadow(true))
+    WindowOptions::launcher_panel().always_on_top(true).macos(|m| m.shadow(true).corner_radius(16.0))
 }
 
 fn main() {

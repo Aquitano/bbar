@@ -50,6 +50,8 @@ pub struct Theme {
     pub panel: Color,
     pub footer: Color,
     pub text: Color,
+    pub accent: Color,
+    pub pressed: Color,
     /// Still 4.5:1 on every background here.
     pub weak: Color,
     /// The same on a selected row, which is lighter.
@@ -59,7 +61,7 @@ pub struct Theme {
     /// Over the list while the panel is open.
     pub shade: Color,
     pub line: Color,
-    /// Around a key and the panel, which have no other edge.
+    /// Around the action panel.
     pub edge: Color,
     pub selected: Color,
     pub hover: Color,
@@ -76,9 +78,11 @@ pub fn theme(is_dark: bool) -> Theme {
             panel: Color::srgb(0x2A2A2A),
             footer: Color::srgb(0x212121),
             text: Color::srgb(0xF5F5F5),
+            accent: Color::srgb(0x81B9FF),
+            pressed: Color::WHITE.alpha(0.22),
             weak: Color::srgb(0xA3A3A3),
             weak_selected: Color::srgb(0xC0C0C0),
-            faint: Color::srgb(0x929292),
+            faint: Color::srgb(0xAAAAAF),
             shade: Color::BLACK.alpha(0.4),
             line: Color::WHITE.alpha(0.10),
             edge: Color::WHITE.alpha(0.18),
@@ -94,9 +98,11 @@ pub fn theme(is_dark: bool) -> Theme {
             panel: Color::srgb(0xFFFFFF),
             footer: Color::srgb(0xF4F4F4),
             text: Color::srgb(0x1A1A1A),
+            accent: Color::srgb(0x1964C5),
+            pressed: Color::BLACK.alpha(0.14),
             weak: Color::srgb(0x636363),
             weak_selected: Color::srgb(0x575757),
-            faint: Color::srgb(0x727272),
+            faint: Color::srgb(0x656569),
             shade: Color::BLACK.alpha(0.10),
             line: Color::BLACK.alpha(0.10),
             edge: Color::BLACK.alpha(0.16),

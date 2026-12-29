@@ -101,6 +101,14 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         }
         "fired" => s.fire(mut out, text, now)
         "key" => s.key(mut out, text, now)
+        "back" => {
+            // The button leaves a nested view even when the search field still contains text.
+            if s.prompt.is_some() || !s.view_name.is_empty() {
+                s.query = ""
+                s.is_direct = false
+                s.go_back(mut out, now)
+            }
+        }
         "held" => s.hold(mut out, text, now)
         "press" => {
             let at = std.num.parse_u64(text) ?? 0
@@ -159,7 +167,8 @@ pub fn Session.model(s: Session) -> str {
     let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
     let flag = if s.is_error { "1" } else { "0" }
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\n"
+    let back = if s.prompt.is_some() || !s.view_name.is_empty() { "1" } else { "0" }
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\t$back\n"
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }

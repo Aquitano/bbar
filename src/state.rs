@@ -227,6 +227,11 @@ impl State {
         self.read_picture();
         // A launcher that glides is a launcher that waits.
         tx.instant();
+        if self.model.is_panel_open && matches!(event, "key" | "typed-action" | "panel")
+            && let Some(action) = self.model.actions.get(self.model.selected_action)
+        {
+            tx.scroll_into_view_in(PANEL_LIST, format!("action-{}", action.title));
+        }
         let mut is_used = false;
         for effect in &effects {
             let field = |at: usize| effect.get(at).map_or("", String::as_str);

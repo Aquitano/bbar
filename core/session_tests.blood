@@ -110,6 +110,14 @@ test "keys on a file do what the panel says" {
     assert play(mut s, [("key", "x")]).is_empty()
 }
 
+test "the back button leaves a filtered view in one click" {
+    let s = session()
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "login")])
+    assert s.view_name == "settings" && s.model().lines()[0].ends_with("\t1")
+    assert play(mut s, [("back", "")]) == "clear\nstop\nscroll\n"
+    assert s.query.is_empty() && s.view_name.is_empty() && !s.model().lines()[0].ends_with("\t1")
+}
+
 test "a new hotkey needs Ctrl, Alt or Win" {
     let s = session()
     let _ = play(mut s, [("typed", "change hotkey")])
@@ -132,7 +140,7 @@ test "a web search keeps every letter" {
 test "an error with line breaks stays one line of the model" {
     let s = session()
     let _ = play(mut s, [("failed", "a\r\nb\tc")])
-    assert s.model().lines()[0].split("\t").len() == 10
+    assert s.model().lines()[0].split("\t").len() == 11
     // The window listens for these keys, and cannot read `⌥⇧Space`.
     assert s.model().lines()[0].split("\t")[7] == "alt+shift+space"
 }
