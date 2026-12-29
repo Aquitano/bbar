@@ -66,7 +66,7 @@ fn tray(app: AppHandle<State>) -> Result<Tray, String> {
 }
 
 fn app() -> App<State> {
-    App::new(AppSpec {
+    let app = App::new(AppSpec {
         min_size: Some((theme::WIDTH, theme::HEIGHT)),
         setup: Some(State::start),
         poll: Some(|s: &mut State, _, tx| s.poll(tx)),
@@ -76,6 +76,8 @@ fn app() -> App<State> {
     // The processor draws this window as fast, and the graphics driver alone would take 100 MB.
     .cpu_first(CpuFirst::Only)
     .keep_running()
+    // Ctrl alone shows the numbers of the rows.
+    .modifier_keys()
     .on_window(|window| {
         let _ = window.with_raw_handle(|handle| {
             if let RawWindowHandle::Win32(handle) = handle.as_raw() {
@@ -84,10 +86,18 @@ fn app() -> App<State> {
         });
     })
     .on_clipboard_change(State::on_clipboard)
+    .on_quit(|s, _| s.finish_saving())
     .on_focus(|s, is_focused, tx| s.on_focus(is_focused, tx))
     .on_reopen(|s, _, tx| {
         s.show(tx);
         true
+    });
+    let handle = app.handle();
+    // Rune's `after_presented` would do, but it only answers the first time that the window opens.
+    app.on_frame_drawn(move |window| {
+        if window.state.is_outdated {
+            handle.update(|s, tx| s.look_again(tx));
+        }
     })
 }
 

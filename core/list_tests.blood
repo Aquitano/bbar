@@ -137,3 +137,12 @@ test "what is hidden stays out everywhere, and the next one takes its place" {
     let again = Usage.parse("unused", b.usage.text())
     assert again.is_hidden("store", "pad") && again.is_hidden("file", before[0]) && again.text() == b.usage.text()
 }
+
+test "the letters that found a name stand out, and no others" {
+    let b = bar(true)
+    let marked = b.marked(["vsc"], "Visual Studio Code")
+    assert marked == "\u{1}V\u{1}isual \u{1}S\u{1}tudio \u{1}C\u{1}ode"
+    assert b.marked(["code", "vis"], "Visual Studio Code") == "\u{1}Vis\u{1}ual Studio \u{1}Code\u{1}"
+    assert b.marked(["üb"], "Übersicht") == "\u{1}Üb\u{1}ersicht"
+    assert b.marked(["note"], "Change Hotkey") == ""
+}

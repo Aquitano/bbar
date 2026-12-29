@@ -37,10 +37,10 @@ test "a timer ends with a notification, and says how late when the computer slep
     assert play(mut s, [("typed", "10 min tea"), ("key", "enter")]) == "used\nhide\nwake\t${NOW + 600}\n"
     let _ = play(mut s, [("hidden", ""), ("typed", "timer 5 min"), ("key", "enter"), ("hidden", "")])
     provide { std.sys.MemFs } {
-        assert s.on("due", "", NOW + 299) == "wake\t${NOW + 300}\n"
-        assert s.on("due", "", NOW + 300) == "notify\tTimer\t5 minutes are over\nwake\t${NOW + 600}\n"
-        assert s.on("due", "", NOW + 600 + 7500) == "notify\ttea\tIt ended 2 hours 5 minutes ago, at 08:10\nwake\t\n"
-        assert s.on("due", "", NOW + 9000).is_empty()
+        assert send(mut s, "due", "", NOW + 299) == "wake\t${NOW + 300}\n"
+        assert send(mut s, "due", "", NOW + 300) == "notify\tTimer\t5 minutes are over\nwake\t${NOW + 600}\n"
+        assert send(mut s, "due", "", NOW + 600 + 7500) == "notify\ttea\tIt ended 2 hours 5 minutes ago, at 08:10\nwake\t\n"
+        assert send(mut s, "due", "", NOW + 9000).is_empty()
     }
 }
 
@@ -56,10 +56,10 @@ test "running timers can be seen and stopped, and more can be added there" {
 test "timers survive a restart, and one that ended meanwhile is told at the start" {
     provide { std.sys.MemFs } {
         let first = Session.new(Bar.open("", Place {}), NOW)
-        for text in ["timer 10 min tea", "alarm 12:00"] { let _ = first.on("typed", text, NOW); let _ = first.on("key", "enter", NOW); let _ = first.on("hidden", "", NOW) }
+        for text in ["timer 10 min tea", "alarm 12:00"] { let _ = send(mut first, "typed", text, NOW); let _ = send(mut first, "key", "enter", NOW); let _ = send(mut first, "hidden", "", NOW) }
         for is_told in [true, false] {
             let again = Session.new(Bar.open("", Place {}), NOW + 1200)
-            let effects = again.on("start", "", NOW + 1200)
+            let effects = send(mut again, "start", "", NOW + 1200)
             assert effects.contains("notify\ttea\tIt ended 10 minutes ago, at 08:10\n") == is_told && effects.contains("wake\t${NOW + 4 * 3600}\n")
         }
     }

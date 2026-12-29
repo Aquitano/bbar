@@ -29,6 +29,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(col().w(NARROW).min_w(NARROW).h_full().child(list(s, is_dark, scale)))
                 .child(el().w(1.0).h_full().fill(t.line))
                 .child(preview(s, shown, &t)),
+            None if !s.model.nothing.is_empty() => el().w_full().grow(1.0).center().px(PAD * 4.0).pb(SECTION_HEIGHT).child(text(s.model.nothing.clone()).font(DETAIL).color(t.weak).truncate()),
             None => list(s, is_dark, scale),
         })
         .child(line())
@@ -89,9 +90,11 @@ fn height(s: &State, index: usize) -> f32 {
 fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
     let Some(item) = s.model.rows.get(index) else { return el() };
     let is_selected = index == s.model.selected;
+    // What Ctrl opens the row with.
+    let number = (s.has_numbers && index < 9).then(|| cap(text((index + 1).to_string()).font(KEYCAP).color(t.text), t));
     // An answer is a card, selected or not. As large as it is, it needs less light than a row.
     let (rest, selected) = if item.kind == "answer" { (t.hover, t.cap) } else { (Color::TRANSPARENT, t.selected) };
-    let body = if item.kind == "answer" { answer(item, t) } else { line(s, item, scale, is_selected, t) }
+    let body = if item.kind == "answer" { answer(item, t).children(number.map(|number| number.pin(None, Some(PAD), Some(PAD), None))) } else { line(s, item, scale, is_selected, number, t) }
         .role("option")
         .label(item.title.replace('\u{1}', ""))
         .a11y_selected(is_selected)
@@ -105,7 +108,7 @@ fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
     col().w_full().children(heading).child(body)
 }
 
-fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
+fn line(s: &State, item: &Row, scale: f32, is_selected: bool, number: Option<El>, t: &Theme) -> El {
     let kind = match item.kind.as_str() {
         "app" | "store" => "Application",
         "command" | "script" | "web" => "Command",
@@ -129,16 +132,42 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
         .center_y()
         .child(picture(s, item, scale, t))
         // The name comes first, and the path takes what is left.
-        .child(text(item.title.clone()).font(if is_file { DETAIL } else { TITLE }).color(t.text).truncate().shrink_by(0.0).max_w(if is_narrow { NARROW_NAME } else { NAME_WIDTH }))
+        .child(title(s, item, t).font(if is_file { DETAIL } else { TITLE }).truncate().shrink_by(0.0).max_w(match (is_narrow, &number) {
+            (true, None) => NARROW_NAME,
+            (true, Some(_)) => NARROW_NAME - KEY - 2.0 * GAP,
+            (false, _) => NAME_WIDTH,
+        }))
         .children((!item.tag.is_empty()).then(|| cap(text(item.tag.clone()).font(KEYCAP).color(weak), t)))
         // The end of a path says more than its middle.
         .child(if is_file { detail.truncate_middle() } else { detail.truncate() })
-        .child(match (item.kind.as_str(), item.right.as_str()) {
+        .child(number.unwrap_or_else(|| match (item.kind.as_str(), item.right.as_str()) {
             ("setting", "On") => switch(true, t),
             ("setting", "Off") => switch(false, t),
             ("setting" | "name", value) if !value.is_empty() => cap(text(value.to_owned()).font(KEYCAP).color(weak), t),
             _ => text(kind).font(KIND).color(faint),
-        })
+        }))
+}
+
+/// The letters that were typed stand out from the others.
+fn title(s: &State, item: &Row, t: &Theme) -> El {
+    match s.marked(item) {
+        Some(marked) => parts(&marked, t.weak_selected, t.text),
+        None => text(item.title.clone()).color(t.text),
+    }
+}
+
+/// A text where what stands between two bytes 1 has another colour.
+fn parts(marked: &str, colour: Color, inside: Color) -> El {
+    let mut plain = String::new();
+    let mut spans = Vec::new();
+    for (index, part) in marked.split('\u{1}').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if index % 2 == 1 {
+            spans.push(Span::new(start, plain.len()).color(inside));
+        }
+    }
+    rich(plain, spans).color(colour)
 }
 
 fn switch(is_on: bool, t: &Theme) -> El {
@@ -186,16 +215,7 @@ fn answer(item: &Row, t: &Theme) -> El {
 
 /// The core puts the byte 1 around what is only there to connect the numbers.
 fn question(marked: &str, t: &Theme) -> El {
-    let mut plain = String::new();
-    let mut spans = Vec::new();
-    for (index, part) in marked.split('\u{1}').enumerate() {
-        let start = plain.len();
-        plain.push_str(part);
-        if index % 2 == 1 {
-            spans.push(Span::new(start, plain.len()).color(t.weak_selected));
-        }
-    }
-    rich(plain, spans).font(ANSWER).color(t.text).truncate()
+    parts(marked, t.text, t.weak_selected).font(ANSWER).truncate()
 }
 
 fn footer(s: &State, t: &Theme) -> El {
@@ -210,12 +230,13 @@ fn footer(s: &State, t: &Theme) -> El {
             .child(text(first.clone()).font(SMALL).color(t.text))
             .child(cap(icon(&RETURN, 13.0).color(t.weak), t))
     });
-    let more = button("open-actions", "Actions")
+    // Where Enter does nothing, there are no other actions either.
+    let more = (!first.is_empty()).then(|| button("open-actions", "Actions")
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.on("panel", "", tx);
         })
         .child(text("Actions").font(SMALL).color(t.weak))
-        .child(keys("ctrl+k", t.weak, t));
+        .child(keys("ctrl+k", t.weak, t)));
     row()
         .h(FOOTER_HEIGHT)
         .fill(t.footer)
@@ -227,12 +248,12 @@ fn footer(s: &State, t: &Theme) -> El {
         .children((!s.model.mode.is_empty()).then(|| cap(text(s.model.mode.clone()).font(KEYCAP).color(t.text), t).ml(PAD - 4.0)))
         .child(notice.ml(PAD - 4.0).grow(1.0).truncate())
         .children(main)
-        .child(el().w(1.0).h(14.0).fill(t.line))
-        .child(more)
+        .children(more.is_some().then(|| el().w(1.0).h(14.0).fill(t.line)))
+        .children(more)
 }
 
 fn cap(content: El, t: &Theme) -> El {
-    row().h(20.0).min_w(20.0).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
+    row().h(KEY).min_w(KEY).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
 }
 
 /// `ctrl+k` as keys to press.

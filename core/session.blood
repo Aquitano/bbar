@@ -28,6 +28,8 @@ pub struct Session {
     priv files: str
     pub rows: Vec<Row>
     pub at: u64
+    /// Whether the user moved in this list, also when that led back to the first row.
+    priv has_moved: bool
     priv panel: Option<Panel>
     pub notice: str
     pub is_error: bool
@@ -43,7 +45,7 @@ pub struct Session {
 }
 
 pub fn Session.new(move bar: Bar, now: u64) -> Session {
-    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
+    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, has_moved: false, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
     s.make(now)
     s
 }
@@ -61,6 +63,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `listen` or `unlisten` and keys: the same for the hotkey of a row, where `fired` tells that it was pressed
 /// - `follow`, `on` or `off`: whether to tell what is copied
 /// - `learn` and the snippets to expand, `keep` and the clipboard history to encrypt
+/// - `save`, a file and its text: write that in the background with `save_text`, and answer with `failed`
 /// - `forget`: empty the clipboard history on the disk, too, even if it could not be read
 /// - `drop` and a file: an image that nobody needs anymore
 /// - `wake` and a time in seconds, or nothing: send `due` then, and not at the time that was said before
@@ -70,13 +73,14 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `script`, a file, the program that runs it or nothing, `copy`, `paste`, `show` or nothing, and its title: run that in
 ///   the background, and answer with `failed`, or with `wrote` when what it writes is for something
 ///
-/// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
+/// The texts of `put`, `learn`, `keep` and `save` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     let out = ""
     s.bar.place.now = now
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
-    // They come each time the window opens, which is often enough to see whether the browsers changed theirs.
-    if event == "windows" && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
+    // They come each time the window opens, which is often enough to see whether the browsers changed theirs. The first
+    // time takes longest, so it is before the window opens.
+    if (event == "windows" || event == "start") && had_bookmarks { s.bar.bookmarks.read(s.bar.place.home) }
     // A hotkey can run a script that changed since the window was open.
     if (event == "windows" || event == "start" || event == "fired") && s.bar.scripts.read() {
         let same = s.bar.settings.clone()
@@ -89,7 +93,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     match event {
         "start" => { for n in s.bar.usage.names { if n.is_key { out.push("listen\t${n.word}\n") } } }
         "typed" => s.type_query(mut out, text, now)
-        "files" => { s.files = text.clone(); s.refresh(mut out, now) }
+        "files" => {
+            let before = [r.clone() for r in s.rows if r.section == "Files"]
+            s.files = text.clone()
+            s.remake(mut out, before, now)
+        }
         "fired" => s.fire(mut out, text, now)
         "key" => s.key(mut out, text, now)
         "held" => s.hold(mut out, text, now)
@@ -138,18 +146,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         s.refresh(mut out, now)
     }
     if !s.bar.settings.is_vim { s.is_normal = false }
-    s.save()
+    for file in s.bar.unsaved { out.push("save\t${file.0}\t${escape(file.1)}\n") }
+    s.bar.unsaved.clear()
     out.push(s.bar.effects)
     s.bar.effects = ""
     out
-}
-
-/// Writes what the event changed. Plugins only say that it has to be done.
-priv fn Session.save(mut s: Session) needs { std.sys.Fs } {
-    let is_saved = true
-    for file in s.bar.unsaved { is_saved = save_text(file.0, file.1) && is_saved }
-    s.bar.unsaved.clear()
-    if !is_saved { s.say("This could not be saved, so bbar forgets it when it ends", true) }
 }
 
 /// The first line is what the window has to know, then come the rows, the actions and what stands beside the list.
@@ -157,7 +158,7 @@ pub fn Session.model(s: Session) -> str {
     let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
     let flag = if s.is_error { "1" } else { "0" }
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\n"
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\n"
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
@@ -172,6 +173,19 @@ pub fn Session.model(s: Session) -> str {
         }
     }
     out
+}
+
+/// What stands in place of an empty list. Some lists only come a moment after their view, so those say nothing yet.
+priv fn Session.nothing(s: Session) -> str {
+    if !s.rows.is_empty() || s.prompt.is_some() { return "" }
+    let typed = first_line(s.query)
+    if !typed.is_empty() { "Nothing fits “$typed”" } else if s.view_name == "clips" { "What you copy shows up here" } else { "" }
+}
+
+/// The title of a row with the byte 1 around the letters that were typed, or nothing when there are none.
+pub fn Session.marked(mut s: Session, title: str) -> str {
+    if s.query.is_empty() || s.prompt.is_some() { return "" }
+    s.bar.marked(std.text.split_whitespace(std.text.lower(s.query)), title)
 }
 
 priv fn Session.hint(s: Session) -> str {
@@ -200,6 +214,13 @@ priv fn Session.say(mut s: Session, text: str, is_error: bool) {
 
 priv fn Session.make(mut s: Session, now: u64) {
     if s.prompt is .Some(p) { s.rows = prompt_rows(p, s.query, s.bar.snippets) } else { s.rows = s.bar.list(s.query, s.view_name, s.files, now) }
+}
+
+/// Makes a list that the user has not moved in yet.
+priv fn Session.start_over(mut s: Session, now: u64) {
+    s.at = 0
+    s.has_moved = false
+    s.make(now)
 }
 
 /// While something is asked for, the list only has what Enter will do with it.
@@ -239,24 +260,54 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
 priv fn empty_row(p: Prompt) -> Row { Row { section: match p.what { "alias" => "Short Name", "address" | "link" => "Quicklink", _ => "Snippet" }, kind: "prompt", icon: match p.what { "alias" => "keyboard", "address" | "link" => "globe", _ => "snippet" }, id: "", title: "", detail: "" } }
 
 /// Makes the list again, and keeps the row that the user moved to or opened the panel for.
-priv fn Session.refresh(mut s: Session, mut out: str, now: u64) {
-    let is_chosen = (s.at > 0 || s.panel.is_some()) && s.at < s.rows.len()
+priv fn Session.refresh(mut s: Session, mut out: str, now: u64) { s.remake(mut out, [], now) }
+
+/// `before` are the files that keep their places if they are still there.
+priv fn Session.remake(mut s: Session, mut out: str, before: Vec<Row>, now: u64) {
+    let is_chosen = (s.at > 0 || s.has_moved || s.panel.is_some()) && s.at < s.rows.len()
     // A typed path is a file and several web searches with the same id.
     let (kind, id, left) = if is_chosen { (s.rows[s.at].kind.clone(), s.rows[s.at].id.clone(), s.rows[s.at].left.clone()) } else { ("", "", "") }
-    let before = s.at
+    let last = s.at
     s.make(now)
+    if !before.is_empty() { settle(mut s.rows, before, id) }
     s.at = 0
     if !is_chosen { return }
     for i in 0..s.rows.len() {
         if s.rows[i].kind == kind && s.rows[i].id == id && s.rows[i].left == left {
             s.at = i
-            if i != before { out.push("scroll\n") }
+            if i != last { out.push("scroll\n") }
             return
         }
     }
     // The next row takes the place of one that is gone, but the actions belonged to that one.
-    s.at = std.num.min(before, if s.rows.is_empty() { 0 } else { s.rows.len() - 1 })
+    s.at = std.num.min(last, if s.rows.is_empty() { 0 } else { s.rows.len() - 1 })
     if s.panel.is_some() { s.close_panel(mut out) }
+}
+
+/// Puts the files that were there `before` back in their places, and the new ones into the others, the best first.
+/// The answer comes a moment after the letter, when the user already reads the list.
+priv fn settle(mut rows: Vec<Row>, before: Vec<Row>, chosen: str) {
+    let files = [r.clone() for r in rows if r.section == "Files"]
+    if files.is_empty() { return }
+    // Better files push out the last ones, but not the one that Enter is about to open.
+    if index_of(before, chosen) is .Some(at) && index_of(files, chosen).is_none() { files[files.len() - 1] = before[at].clone() }
+    let new = [f.clone() for f in files if (index_of(before, f.id) ?? files.len()) >= files.len()]
+    let start: u64 = 0
+    while rows[start].section != "Files" { start += 1 }
+    let next: u64 = 0
+    for i in 0..files.len() {
+        if i < before.len() && index_of(files, before[i].id).is_some() {
+            rows[start + i] = before[i].clone()
+        } else if next < new.len() {
+            rows[start + i] = new[next].clone()
+            next += 1
+        }
+    }
+}
+
+priv fn index_of(rows: Vec<Row>, id: str) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].id == id { return .Some(i) } }
+    .None
 }
 
 /// Takes back the first Enter of two.
@@ -270,8 +321,7 @@ priv fn Session.enter(mut s: Session, view_name: str, now: u64) {
     s.prompt = .None
     s.query = ""
     s.files = ""
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
 }
 
 /// Opens a view for the user. That of a plugin that is off offers to turn it on.
@@ -285,8 +335,7 @@ priv fn Session.ask(mut s: Session, mut out: str, what: str, row: Row, now: u64)
     if (what == "text" || what == "keyword" || what == "rename") && !s.bar.settings.is_on("snippets") { return s.show_view(mut out, "snippets", now) }
     s.prompt = .Some(Prompt { what: what.clone(), row: row.clone() })
     s.query = ""
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
     out.push("clear\nstop\n")
 }
 
@@ -294,8 +343,7 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
     s.say("", false)
     if s.panel.is_some() { s.close_panel(mut out) }
     s.query = text.clone()
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
     out.push("scroll\n")
     if s.prompt.is_some() || !s.view_name.is_empty() { return }
     let typed = text.trim()
@@ -330,6 +378,7 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
     if next is .Some(at) {
         s.calm()
         s.at = std.num.min(at, last)
+        s.has_moved = true
         out.push("used\nscroll\n")
     } else if keys == "ctrl+," {
         out.push("used\n")
@@ -337,6 +386,9 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
     } else if keys == "ctrl+k" {
         out.push("used\n")
         if s.prompt.is_none() { s.open_panel(mut out) }
+    } else if slot_of(keys) is .Some(slot) {
+        out.push("used\n")
+        if slot <= s.rows.len() { s.at = slot - 1; s.act_first(mut out, now) }
     } else if keys == "escape" || keys == "backspace" && s.query.is_empty() && !s.has_draft() && (s.prompt.is_some() || !s.view_name.is_empty()) {
         out.push("used\n")
         s.go_back(mut out, now)
@@ -346,6 +398,12 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
             if a.keys == keys { out.push("used\n"); s.act(mut out, a.id, now); return }
         }
     }
+}
+
+/// Which row `ctrl+1` to `ctrl+9` open.
+priv fn slot_of(keys: str) -> Option<u64> {
+    if keys.len() != 6 || !keys.starts_with("ctrl+") || keys.byte(5) < '1' || keys.byte(5) > '9' { return .None }
+    .Some((keys.byte(5) - '0').to_u64())
 }
 
 /// The key that does the same without Vim, or nothing when that was all.
@@ -394,7 +452,7 @@ priv fn Session.vim(mut s: Session, mut out: str, keys: str, now: u64) -> str {
         "up" | "down" | "pageup" | "pagedown" | "enter" | "escape" => keys.clone()
         // Everything else would change the text. AltGr is Ctrl and Alt, and types signs such as @.
         _ => {
-            let is_ours = keys.starts_with("alt+") || keys == "ctrl+k" || keys == "ctrl+,"
+            let is_ours = keys.starts_with("alt+") || keys == "ctrl+k" || keys == "ctrl+," || slot_of(keys).is_some()
             if s.at < s.rows.len() { for a in s.actions_for(s.rows[s.at]) { if a.keys == keys { is_ours = true } } }
             if is_ours { keys.clone() } else { "" }
         }
@@ -423,8 +481,7 @@ priv fn Session.go_back(mut s: Session, mut out: str, now: u64) {
     if !s.query.is_empty() {
         s.query = ""
         s.files = ""
-        s.at = 0
-        s.make(now)
+        s.start_over(now)
     } else if s.prompt.is_some() {
         let view_name = s.view_name.clone()
         s.enter(view_name, now)

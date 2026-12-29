@@ -10,6 +10,8 @@ mod ffi {
         pub fn bb_on(handle: u64, event: *const u8, event_len: usize, text: *const u8, text_len: usize, now: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_effects(handle: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_model(handle: u64, out: *mut u8, out_len: usize) -> u64;
+        pub fn bb_marked(handle: u64, title: *const u8, title_len: usize, out: *mut u8, out_len: usize) -> u64;
+        pub fn bb_save(file: *const u8, file_len: usize, text: *const u8, text_len: usize) -> u32;
         pub fn bb_close(handle: u64);
         pub fn bb_typist_open() -> u64;
         pub fn bb_typist_learn(handle: u64, text: *const u8, text_len: usize);
@@ -64,6 +66,8 @@ pub struct Model {
     pub hotkey: String,
     /// Shown at the bottom while letters are not typed.
     pub mode: String,
+    /// What stands in place of an empty list.
+    pub nothing: String,
     pub rows: Vec<Row>,
     pub actions: Vec<Action>,
     pub preview: Option<Preview>,
@@ -106,7 +110,7 @@ impl Core {
         // SAFETY: as in `open`, and the buffer has room for as many bytes as it says. Blood checks the handle.
         let len = unsafe { ffi::bb_on(self.handle, event.as_ptr(), event.len(), text.as_ptr(), text.len(), now(), self.buffer.as_mut_ptr(), self.buffer.len()) };
         let mut effects: Vec<Vec<String>> = self.text(len, ffi::bb_effects).lines().map(|line| line.split('\t').map(str::to_owned).collect()).collect();
-        for text in effects.iter_mut().filter(|effect| matches!(effect[0].as_str(), "put" | "learn" | "keep")).filter_map(|effect| effect.last_mut()) {
+        for text in effects.iter_mut().filter(|effect| matches!(effect[0].as_str(), "put" | "learn" | "keep" | "save")).filter_map(|effect| effect.last_mut()) {
             *text = unescape(text);
         }
         effects
@@ -118,6 +122,22 @@ impl Core {
         let len = unsafe { ffi::bb_model(self.handle, self.buffer.as_mut_ptr(), self.buffer.len()) };
         (len > 0).then(|| parse(self.text(len, ffi::bb_model)))
     }
+
+    /// A title with the byte 1 around the letters that were typed, if there are any.
+    pub fn marked(&self, title: &str) -> Option<String> {
+        // At most every letter has one before and after it.
+        let mut marked = vec![0; title.len() * 2 + 2];
+        // SAFETY: as in `on`.
+        let len = unsafe { ffi::bb_marked(self.handle, title.as_ptr(), title.len(), marked.as_mut_ptr(), marked.len()) } as usize;
+        marked.truncate(len);
+        String::from_utf8(marked).ok().filter(|marked| !marked.is_empty())
+    }
+}
+
+/// Writes a file as the core wants it, which can take a second. Returns whether that worked.
+pub fn save(file: &str, text: &str) -> bool {
+    // SAFETY: as in `Core::open`, and the call uses no handle.
+    unsafe { ffi::bb_save(file.as_ptr(), file.len(), text.as_ptr(), text.len()) == 1 }
 }
 
 #[cfg(test)]
@@ -150,6 +170,7 @@ fn parse(text: &str) -> Model {
         main_action: next(),
         hotkey: next(),
         mode: next(),
+        nothing: next(),
         ..Model::default()
     };
     for line in lines {
@@ -254,7 +275,9 @@ mod tests {
             let mut core = Core::open(folder.path(), "EUR", false);
             core.on("apps", "a\tAlpha\t\nb\tBeta\t\n");
             core.on("typed", "beta");
-            assert_eq!(core.on("key", "enter")[2], ["run", "open", "shell:AppsFolder\\b", "Beta"]);
+            let effects = core.on("key", "enter");
+            assert_eq!(effects[2], ["run", "open", "shell:AppsFolder\\b", "Beta"]);
+            assert!(effects[3][0] == "save" && save(&effects[3][1], &effects[3][2]));
         }
         let mut core = Core::open(folder.path(), "EUR", false);
         core.on("apps", "a\tAlpha\t\nb\tBeta\t\n");
