@@ -158,7 +158,7 @@ pub fn Session.model(s: Session) -> str {
     let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
     let flag = if s.is_error { "1" } else { "0" }
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\n"
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\n"
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
@@ -735,15 +735,18 @@ priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
     out.push("clear\nstop\nscroll\n")
 }
 
-/// `Ctrl+Alt+Space` for `ctrl+alt+space`.
+/// `Ctrl+Alt+Space` for `ctrl+alt+space`, and `⌘⌥Space` on a Mac, where Cmd does what Ctrl does elsewhere.
 pub fn label(keys: str) -> str {
     let parts: Vec<str> = []
     for key in (if keys.ends_with("++") { keys[0..keys.len() - 1].clone() } else { keys.clone() }).split("+") {
         parts.push(match key {
+            "ctrl" => on_mac("⌘", "Ctrl")
+            "alt" => on_mac("⌥", "Alt")
+            "shift" => on_mac("⇧", "Shift")
             "super" => "Win"
             "" => "+"
             _ => "${std.text.upper(key[0..key.floor_char_boundary(1)])}${key[key.floor_char_boundary(1)..key.len()]}"
         })
     }
-    std.text.join(parts, "+")
+    std.text.join(parts, on_mac("", "+"))
 }

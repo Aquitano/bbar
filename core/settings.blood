@@ -80,7 +80,7 @@ priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     }
     let rows = [
         setting("General", "hotkey", "keyboard", "Open bbar", "from anywhere", label(b.usage.hotkey)),
-        setting("General", "autostart", "update", "Start with Windows", "", on_off(s.starts_itself)),
+        setting("General", "autostart", "update", on_mac("Start at Login", "Start with Windows"), "", on_off(s.starts_itself)),
         setting("General", "vim", "terminal", "Vim Mode", "Esc, then j and k move, i types again", on_off(s.is_vim)),
         setting("Search", "matching", "search", "Matching", about, matching),
         setting("Search", "learn", "pulse", "Learn What You Open", "and show it first", on_off(s.learns)),
@@ -89,7 +89,7 @@ priv fn setting_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     for n in b.usage.names {
         rows.push(Row { section: "Hotkeys and Short Names", kind: "name", icon: if n.is_key { "keyboard" } else { "text" }, id: n.word.clone(), title: n.title.clone(), detail: if n.is_key { "Hotkey" } else { "Short Name" }, left: if n.is_key { "keys" } else { "alias" }, right: if n.is_key { label(n.word) } else { n.word.clone() } })
     }
-    rows.push(setting("Hotkeys and Short Names", "add", "open", if b.usage.names.is_empty() { "Add One" } else { "Add Another" }, "with Ctrl+K on any app, file or command", ""))
+    rows.push(setting("Hotkeys and Short Names", "add", "open", if b.usage.names.is_empty() { "Add One" } else { "Add Another" }, "with ${label("ctrl+k")} on any app, file or command", ""))
     for h in b.usage.hidden {
         // Many files have the same name.
         let place = match h.kind { "file" | "folder" => short(b.place.home, split_path(h.id).1), "bookmark" => h.id.clone(), _ => "" }

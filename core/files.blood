@@ -8,10 +8,11 @@ priv const START: str = "bbar:files"
 priv const DISK: str = "bbar:disk"
 
 pub fn files() -> Plugin {
-    Plugin { name: "files", title: "Files", about: "through blood-tree", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, ..idle() }
+    Plugin { name: "files", title: "Files", about: on_mac("through Spotlight", "through blood-tree"), icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, ..idle() }
 }
 
 priv fn file_commands() -> Vec<Item> {
+    if std.os.macos() { return [] }
     [command(DISK, "Show What Uses Your Disk", "blood-tree", "tree", "disk usage space treemap storage")]
 }
 
@@ -58,14 +59,14 @@ priv fn file_actions(row: Row) -> Vec<Action> {
     if kind != "file" && kind != "folder" { return [] }
     let list = [
         Action { id: "open", title: if kind == "file" { "Open File" } else { "Open Folder" }, icon: "open", keys: "enter" },
-        Action { id: "reveal", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" },
+        Action { id: "reveal", title: on_mac("Show in Finder", "Show in Explorer"), icon: "folder", keys: "ctrl+enter" },
     ]
-    if kind == "folder" { list.push(Action { id: "usage", title: "Show What Uses the Space", icon: "tree", keys: "ctrl+d" }) }
+    if kind == "folder" && !std.os.macos() { list.push(Action { id: "usage", title: "Show What Uses the Space", icon: "tree", keys: "ctrl+d" }) }
     list.push(Action { id: "terminal", title: "Open Terminal Here", icon: "terminal", keys: "ctrl+t" })
     list.push(Action { id: "copy", title: "Copy Path", icon: "copy", keys: "ctrl+shift+c" })
-    list.push(Action { id: "properties", title: "Properties", icon: "gear", keys: "alt+enter" })
+    list.push(Action { id: "properties", title: on_mac("Get Info", "Properties"), icon: "gear", keys: "alt+enter" })
     // Without keys, so that nobody does this by accident.
-    list.push(Action { id: "trash", title: "Move to Recycle Bin", icon: "trash", keys: "" })
+    list.push(Action { id: "trash", title: on_mac("Move to Trash", "Move to Recycle Bin"), icon: "trash", keys: "" })
     list
 }
 
@@ -108,7 +109,7 @@ pub fn split_path(path: str) -> (str, str) {
 priv fn is_deep(folder: str) -> bool {
     let f = "${std.text.lower(folder).replace("\\", "/")}/"
     // A folder whose name starts with a dot belongs to a program, too.
-    for part in ["/.", "/node_modules/", "/appdata/", "/$$recycle.bin/", "/windows/", "/programdata/", "/target/", "/site-packages/", "/temp/"] {
+    for part in ["/.", "/node_modules/", "/appdata/", "/$$recycle.bin/", "/windows/", "/programdata/", "/target/", "/site-packages/", "/temp/", "/library/"] {
         if f.contains(part) { return true }
     }
     false

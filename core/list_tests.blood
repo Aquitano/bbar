@@ -97,7 +97,7 @@ test "usage survives being saved and read" {
     u.name("ctrl+alt+f", true, row)
     assert Usage.parse("unused", u.text()).tag_of("app", "ff") == "f"
     u.name("", false, row)
-    assert u.tag_of("app", "ff") == "Ctrl+Alt+F"
+    assert u.tag_of("app", "ff") == label("ctrl+alt+f")
 }
 
 test "usage is written to its folder" {

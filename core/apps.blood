@@ -77,12 +77,10 @@ priv fn Bar.item(b: Bar, at: u64) -> view Item { if at < b.apps.len() { b.apps[a
 priv fn app_actions(row: Row) -> Vec<Action> {
     let kind = row.kind.clone()
     if kind != "app" && kind != "store" { return [] }
-    let list = [
-        Action { id: "open", title: "Open Application", icon: "open", keys: "enter" },
-        Action { id: "admin", title: "Run as Administrator", icon: "shield", keys: "ctrl+shift+enter" },
-    ]
+    let list = [Action { id: "open", title: "Open Application", icon: "open", keys: "enter" }]
+    if !std.os.macos() { list.push(Action { id: "admin", title: "Run as Administrator", icon: "shield", keys: "ctrl+shift+enter" }) }
     // Store apps have no program file that Explorer could show.
-    if kind == "app" { list.push(Action { id: "reveal-app", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" }) }
+    if kind == "app" { list.push(Action { id: "reveal-app", title: on_mac("Show in Finder", "Show in Explorer"), icon: "folder", keys: "ctrl+enter" }) }
     list.push(Action { id: "copy", title: "Copy Name", icon: "copy", keys: "ctrl+shift+c" })
     list
 }
