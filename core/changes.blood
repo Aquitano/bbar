@@ -1,0 +1,82 @@
+/// Ways to change a copied text before it is pasted.
+namespace bbar
+
+/// Comes before the name of a change, as a command and as an action.
+pub const CHANGE: str = "change:"
+
+pub struct Change { pub name: str, pub title: str, pub words: str }
+
+pub const CHANGES: [Change; 7] = [
+    Change { name: "json", title: "Paste Formatted JSON", words: "format pretty indent formatieren" },
+    Change { name: "json-line", title: "Paste JSON on One Line", words: "minify compact" },
+    Change { name: "clean", title: "Paste Link without Tracking", words: "clean url utm remove parameters" },
+    Change { name: "upper", title: "Paste in Upper Case", words: "capital uppercase grossbuchstaben großbuchstaben" },
+    Change { name: "lower", title: "Paste in Lower Case", words: "small lowercase kleinbuchstaben" },
+    Change { name: "join", title: "Paste Lines as One", words: "join one line zeilen verbinden" },
+    Change { name: "trim", title: "Paste without Outer Spaces", words: "trim strip leerzeichen" },
+]
+
+/// The names of the changes that are worth offering for a text of the history.
+pub fn changes_for(kind: str, text: str) -> str {
+    if kind == "link" { return if without_tracking(text) == text { "" } else { "clean" } }
+    if kind != "text" { return "" }
+    if pretty(text).is_some() { return "json json-line" }
+    let inner = text.trim()
+    "upper lower${if inner.contains("\n") { " join" } else { "" }}${if inner.len() < text.len() { " trim" } else { "" }}"
+}
+
+/// `None` when the text is not what this is for.
+pub fn changed(name: str, text: str) -> Option<str> {
+    match name {
+        "json" => pretty(text)
+        "json-line" => if pretty(text).is_some() { .Some(on_one_line(text)) } else { .None }
+        "clean" => if is_link(text.trim()) { .Some(without_tracking(text.trim())) } else { .None }
+        "upper" => .Some(std.text.upper(text))
+        "lower" => .Some(std.text.lower(text))
+        "join" => .Some(std.text.join([line.trim() for line in text.lines() if !line.trim().is_empty()], " "))
+        "trim" => .Some(text.trim())
+        _ => .None
+    }
+}
+
+/// `None` when this is no JSON. A number or a word alone would be some, too, but nobody means that.
+priv fn pretty(text: str) -> Option<str> {
+    let t = text.trim()
+    if !(t.starts_with("{") && t.ends_with("}") || t.starts_with("[") && t.ends_with("]")) { return .None }
+    (try std.json.format_pretty(t)).ok()
+}
+
+/// Every space of a JSON text that is not in quotes goes, and all else stays as it was written.
+priv fn on_one_line(json: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let (is_quoted, is_escaped) = (false, false)
+    for i in 0..json.len() {
+        let b = json.byte(i)
+        if !is_quoted && b <= ' ' { continue }
+        if b == '"' && !is_escaped { is_quoted = !is_quoted }
+        is_escaped = b == '\\' && !is_escaped
+        out.push_byte(b)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn without_tracking(link: str) -> str {
+    // What comes after # belongs to the page itself.
+    let end = link.find("#") ?? link.len()
+    let start = link.find("?") ?? end
+    if start >= end { return link.clone() }
+    let site = site_of(std.text.lower(link))
+    let parts = link[start + 1..end].clone().split("&")
+    let kept = [part.clone() for part in parts if !is_tracking(site, std.text.lower(part.split("=")[0]))]
+    "${link[0..start]}${if kept.is_empty() { "" } else { "?" }}${std.text.join(kept, "&")}${link[end..link.len()]}"
+}
+
+/// Only names that no page reads for itself. `ref` or `source` can be anything.
+priv fn is_tracking(site: str, name: str) -> bool {
+    match name {
+        "fbclid" | "gclid" | "dclid" | "gbraid" | "wbraid" | "gad_source" | "gad_campaignid" | "msclkid" | "yclid" | "ttclid" | "twclid" | "li_fat_id" | "igsh" | "igshid" | "mc_cid" | "mc_eid" | "_hsenc" | "_hsmi" => true
+        // Elsewhere this can be a page's own.
+        "si" => match site { "youtube.com" | "music.youtube.com" | "youtu.be" | "open.spotify.com" => true, _ => false }
+        _ => name.starts_with("utm_")
+    }
+}

@@ -24,6 +24,8 @@ pub struct Clip {
     pub at: u64
     /// The user wants to keep it, however old it gets.
     pub is_pinned: bool = false
+    /// The names of the changes that fit it, found once and not for every letter that is typed.
+    pub changes: str
 }
 
 pub struct Clips { pub list: Vec<Clip>, priv next: u64 }
@@ -45,7 +47,7 @@ pub fn Clips.load(mut c: Clips, text: str) {
             if is_pinned { c.list[i].is_pinned = true }
         }
         if is_there { continue }
-        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, text: move what, is_pinned })
+        c.list.push(Clip { serial: c.next, kind: parts[0].clone(), app: parts[1].clone(), at: std.num.parse_u64(parts[2]) ?? 0, changes: changes_for(parts[0], what), text: move what, is_pinned })
         c.next += 1
     }
 }
@@ -65,7 +67,7 @@ pub fn Clips.add(mut c: Clips, kind: str, app: str, text: str, now: u64) -> bool
     // What bbar pastes comes back as a copy, and would seem to come from the program that got it.
     for clip in c.list { if clip.kind == what && clip.text == text { from = clip.app.clone(); is_pinned = clip.is_pinned } }
     c.list.retain { clip => clip.kind != what || clip.text != text }
-    let _ = try c.list.insert(0, Clip { serial: c.next, kind: move what, text: text.clone(), app: move from, at: now, is_pinned })
+    let _ = try c.list.insert(0, Clip { serial: c.next, changes: changes_for(what, text), kind: move what, text: text.clone(), app: move from, at: now, is_pinned })
     c.next += 1
     true
 }
@@ -132,12 +134,12 @@ pub fn Clips.rows(c: Clips, typed: str, now: u64, zone: i64) -> Vec<Row> {
         }
         let day = day_of(clip.at, zone)
         let section = if clip.is_pinned { PINNED } else if is_apart && clip.serial == c.list[0].serial { "Last Copy" } else if day >= today { "Today" } else if day + 1 == today { "Yesterday" } else { long_date(std.time.civil_from_days(day)) }
-        out.push(Row { section: move section, kind: "clip", icon: "clip-${clip.kind}", id: "${clip.serial}", title: clip.title(), detail: "", left: if clip.kind == "color" { first_line(clip.text) } else { "" } })
+        out.push(Row { section: move section, kind: "clip", icon: "clip-${clip.kind}", id: "${clip.serial}", title: clip.title(), detail: "", left: if clip.kind == "color" { first_line(clip.text) } else { "" }, right: clip.changes.clone() })
     }
     out
 }
 
-priv fn is_link(text: str) -> bool {
+pub fn is_link(text: str) -> bool {
     (text.starts_with("https://") || text.starts_with("http://")) && std.text.split_whitespace(text).len() == 1
 }
 
@@ -183,10 +185,12 @@ priv fn Bar.keep_clips(mut b: Bar) { b.effects.push("keep\t${escape(b.clips.text
 priv const CLEAR: str = "bbar:clear-clips"
 
 priv fn clip_commands() -> Vec<Item> {
-    [
+    let list = [
         command("show:clips", "Clipboard History", "Clipboard", "clipboard", "copy paste zwischenablage verlauf"),
         Item { is_final: true, ..command(CLEAR, "Clear Clipboard History", "Clipboard", "trash", "delete copy paste zwischenablage") },
     ]
+    for c in CHANGES { list.push(command("$CHANGE${c.name}", c.title, "Last Copy", "clipboard", c.words)) }
+    list
 }
 
 /// Only in its own view, because a history among the apps shows private things to whoever looks on.
@@ -194,10 +198,12 @@ priv fn clip_rows(mut b: Bar, a: Ask) -> Vec<Row> { if a.view == "clips" { b.cli
 
 priv fn clip_actions(row: Row) -> Vec<Action> {
     let kind = row.kind.clone()
+    if kind == "command" && row.id.starts_with(CHANGE) { return [Action { id: "open", title: "Paste", icon: "clipboard", keys: "enter" }, Action { id: "copy", title: "Copy", icon: "copy", keys: "ctrl+enter" }] }
     if kind != "clip" { return [] }
     let list = [Action { id: "paste", title: "Paste", icon: "clipboard", keys: "enter" }, Action { id: "copy", title: "Copy", icon: "copy", keys: "ctrl+enter" }]
     if row.icon == "clip-link" { list.push(Action { id: "open", title: "Open Link", icon: "globe", keys: "ctrl+o" }) }
     if row.icon != "clip-image" && row.icon != "clip-files" { list.push(Action { id: "ask:keyword", title: "Save as Snippet…", icon: "snippet", keys: "ctrl+s" }) }
+    for c in CHANGES { if row.right.split(" ").contains(c.name) { list.push(Action { id: "$CHANGE${c.name}", title: c.title.clone(), icon: "text", keys: "" }) } }
     list.push(Action { id: "pin", title: if row.section == PINNED { "Unpin" } else { "Pin" }, icon: "bookmark", keys: "ctrl+p" })
     list.push(Action { id: "delete", title: "Delete from History", icon: "trash", keys: "ctrl+shift+x" })
     list
@@ -210,7 +216,14 @@ priv fn act_on_clip(mut b: Bar, row: Row, action: str) -> str {
         b.effects.push("forget\n")
         return "say\tThe clipboard history is empty now\nrefresh\n"
     }
+    if row.id.starts_with(CHANGE) {
+        let last: Option<str> = if b.clips.list.is_empty() || b.clips.list[0].kind == "image" || b.clips.list[0].kind == "files" { .None } else { changed(row.id[CHANGE.len()..row.id.len()], b.clips.list[0].text) }
+        // A hotkey can ask for it while the window is hidden.
+        let .Some(text) = last else { return "show\nsay\tThe last copy is nothing for “${row.title}”\n" }
+        return put(if action == "copy" { "copy" } else { "paste" }, "text", "", text)
+    }
     let .Some(clip) = b.clips.find(row.id) else { return "" }
+    if action.starts_with(CHANGE) { return put("paste", "text", "", changed(action[CHANGE.len()..action.len()], clip.text) ?? clip.text) }
     if action == "delete" {
         b.clips.list.retain { c => c.serial != clip.serial }
         b.keep_clips()
