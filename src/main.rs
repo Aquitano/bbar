@@ -21,6 +21,7 @@ mod view;
 use std::path::PathBuf;
 
 use rune::login_item::LoginItemOptions;
+use rune::raw_window_handle::RawWindowHandle;
 use rune::{App, AppHandle, AppSpec, CpuFirst, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, WindowOptions};
 
 use state::State;
@@ -65,6 +66,13 @@ fn app() -> App<State> {
     // The processor draws this window as fast, and the graphics driver alone would take 100 MB.
     .cpu_first(CpuFirst::Only)
     .keep_running()
+    .on_window(|window| {
+        let _ = window.with_raw_handle(|handle| {
+            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                desktop::stop_fading(handle.hwnd.get());
+            }
+        });
+    })
     .on_clipboard_change(State::on_clipboard)
     .on_focus(|s, is_focused, tx| s.on_focus(is_focused, tx))
     .on_reopen(|s, _, tx| {
