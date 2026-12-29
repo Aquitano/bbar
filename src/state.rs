@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use blood_tree_engine::actions;
 use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
 use rune_notify::{Notification, Urgency};
 
-use crate::core::{Core, Model, now};
+use crate::core::{self, Core, Model, now};
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
@@ -58,6 +59,8 @@ pub struct State {
     shortcuts: HashMap<String, ShortcutId>,
     windows: Latest<String>,
     vault: Vault,
+    /// Writes the last file that changed, after those before it.
+    saving: Option<JoinHandle<()>>,
     typist: Option<Watcher>,
     /// The image beside the list, under the name of its file.
     picture: Option<(String, Option<Image>)>,
@@ -107,6 +110,7 @@ impl State {
             shortcuts: HashMap::new(),
             windows: Latest::default(),
             vault,
+            saving: None,
             typist: None,
             picture: None,
             pictures: Latest::default(),
@@ -231,6 +235,7 @@ impl State {
                         self.on("clips", &old, tx);
                     }
                 }
+                "save" => self.save(field(1).to_owned(), field(2).to_owned()),
                 "forget" => self.vault.forget(),
                 "drop" => self.vault.send(Job::Drop(field(1).to_owned())),
                 "wake" => self.wake_at(field(1)),
@@ -252,9 +257,28 @@ impl State {
         is_used
     }
 
+    /// Writes a file on another thread, because the disk can take a second.
+    fn save(&mut self, file: String, text: String) {
+        let (before, app) = (self.saving.take(), self.app.clone());
+        self.saving = Some(std::thread::spawn(move || {
+            _ = before.map(JoinHandle::join);
+            if !core::save(&file, &text)
+                && let Some(app) = app
+            {
+                app.update(|s, tx| _ = s.on("failed", "This could not be saved, so bbar forgets it when it ends", tx));
+            }
+        }));
+    }
+
+    /// Waits until everything is written.
+    pub fn finish_saving(&mut self) {
+        _ = self.saving.take().map(JoinHandle::join);
+    }
+
     /// Opens another core after a mistake stopped the last one, or the window would stay empty. All it needs is on the
     /// disk or can be read again. What was typed goes, because it may be what the mistake is about.
     fn start_again(&mut self, tx: &mut Tx) -> bool {
+        self.finish_saving();
         self.core = open(&self.folder, &mut self.vault);
         self.query = field();
         self.search.cancel();

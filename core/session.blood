@@ -61,6 +61,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `listen` or `unlisten` and keys: the same for the hotkey of a row, where `fired` tells that it was pressed
 /// - `follow`, `on` or `off`: whether to tell what is copied
 /// - `learn` and the snippets to expand, `keep` and the clipboard history to encrypt
+/// - `save`, a file and its text: write that in the background with `save_text`, and answer with `failed`
 /// - `forget`: empty the clipboard history on the disk, too, even if it could not be read
 /// - `drop` and a file: an image that nobody needs anymore
 /// - `wake` and a time in seconds, or nothing: send `due` then, and not at the time that was said before
@@ -70,7 +71,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `script`, a file, the program that runs it or nothing, `copy`, `paste`, `show` or nothing, and its title: run that in
 ///   the background, and answer with `failed`, or with `wrote` when what it writes is for something
 ///
-/// The texts of `put`, `learn` and `keep` went through `escape`, because they can have more than one line.
+/// The texts of `put`, `learn`, `keep` and `save` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     let out = ""
     s.bar.place.now = now
@@ -138,18 +139,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         s.refresh(mut out, now)
     }
     if !s.bar.settings.is_vim { s.is_normal = false }
-    s.save()
+    for file in s.bar.unsaved { out.push("save\t${file.0}\t${escape(file.1)}\n") }
+    s.bar.unsaved.clear()
     out.push(s.bar.effects)
     s.bar.effects = ""
     out
-}
-
-/// Writes what the event changed. Plugins only say that it has to be done.
-priv fn Session.save(mut s: Session) needs { std.sys.Fs } {
-    let is_saved = true
-    for file in s.bar.unsaved { is_saved = save_text(file.0, file.1) && is_saved }
-    s.bar.unsaved.clear()
-    if !is_saved { s.say("This could not be saved, so bbar forgets it when it ends", true) }
 }
 
 /// The first line is what the window has to know, then come the rows, the actions and what stands beside the list.

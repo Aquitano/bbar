@@ -84,6 +84,7 @@ fn app() -> App<State> {
         });
     })
     .on_clipboard_change(State::on_clipboard)
+    .on_quit(|s, _| s.finish_saving())
     .on_focus(|s, is_focused, tx| s.on_focus(is_focused, tx))
     .on_reopen(|s, _, tx| {
         s.show(tx);

@@ -1,11 +1,13 @@
 namespace bbar
 
-/// Sends events to a session that writes its file into memory, and returns the effects of the last one.
+/// Sends events to a session, and returns the effects of the last one, except for the files to save.
 priv fn play(mut s: Session, events: [(str, str)]) -> str {
     let last = ""
     for e in events { last = provide { std.sys.MemFs } { s.on(e.0, e.1, NOW) } }
-    last
+    without_saves(last)
 }
+
+priv fn without_saves(effects: str) -> str { std.text.join(["$line\n" for line in effects.lines() if !line.starts_with("save\t")], "") }
 
 priv fn session() -> Session {
     let s = Session.new(Bar.with(Usage.parse("bbar.txt", ""), Place {}), NOW)

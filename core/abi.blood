@@ -49,6 +49,14 @@ pub fn c_model(handle: u64, mut out: [u8]) -> u64 {
     match std.hot.try_with_box<Session, str>(handle, { s => s.model() }) { .Some(model) => fill(model, mut out), .None => 0 }
 }
 
+/// Writes a file for the effect `save`, and returns 1 when that worked. The disk can take a second, so any thread may call it.
+@export("bb_save")
+pub fn c_save(file: [u8], text: [u8]) -> u32 {
+    let path = std.text.from_utf8_lossy(file)
+    let what = std.text.from_utf8_lossy(text)
+    if provide { std.sys.SystemFs } { save_text(path, what) } { 1 } else { 0 }
+}
+
 @export("bb_close")
 pub fn c_close(handle: u64) { let _ = std.hot.try_box_drop<Session>(handle) }
 

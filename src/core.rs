@@ -10,6 +10,7 @@ mod ffi {
         pub fn bb_on(handle: u64, event: *const u8, event_len: usize, text: *const u8, text_len: usize, now: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_effects(handle: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_model(handle: u64, out: *mut u8, out_len: usize) -> u64;
+        pub fn bb_save(file: *const u8, file_len: usize, text: *const u8, text_len: usize) -> u32;
         pub fn bb_close(handle: u64);
         pub fn bb_typist_open() -> u64;
         pub fn bb_typist_learn(handle: u64, text: *const u8, text_len: usize);
@@ -106,7 +107,7 @@ impl Core {
         // SAFETY: as in `open`, and the buffer has room for as many bytes as it says. Blood checks the handle.
         let len = unsafe { ffi::bb_on(self.handle, event.as_ptr(), event.len(), text.as_ptr(), text.len(), now(), self.buffer.as_mut_ptr(), self.buffer.len()) };
         let mut effects: Vec<Vec<String>> = self.text(len, ffi::bb_effects).lines().map(|line| line.split('\t').map(str::to_owned).collect()).collect();
-        for text in effects.iter_mut().filter(|effect| matches!(effect[0].as_str(), "put" | "learn" | "keep")).filter_map(|effect| effect.last_mut()) {
+        for text in effects.iter_mut().filter(|effect| matches!(effect[0].as_str(), "put" | "learn" | "keep" | "save")).filter_map(|effect| effect.last_mut()) {
             *text = unescape(text);
         }
         effects
@@ -118,6 +119,12 @@ impl Core {
         let len = unsafe { ffi::bb_model(self.handle, self.buffer.as_mut_ptr(), self.buffer.len()) };
         (len > 0).then(|| parse(self.text(len, ffi::bb_model)))
     }
+}
+
+/// Writes a file as the core wants it, which can take a second. Returns whether that worked.
+pub fn save(file: &str, text: &str) -> bool {
+    // SAFETY: as in `Core::open`, and the call uses no handle.
+    unsafe { ffi::bb_save(file.as_ptr(), file.len(), text.as_ptr(), text.len()) == 1 }
 }
 
 #[cfg(test)]
@@ -254,7 +261,9 @@ mod tests {
             let mut core = Core::open(folder.path(), "EUR", false);
             core.on("apps", "a\tAlpha\t\nb\tBeta\t\n");
             core.on("typed", "beta");
-            assert_eq!(core.on("key", "enter")[2], ["run", "open", "shell:AppsFolder\\b", "Beta"]);
+            let effects = core.on("key", "enter");
+            assert_eq!(effects[2], ["run", "open", "shell:AppsFolder\\b", "Beta"]);
+            assert!(effects[3][0] == "save" && save(&effects[3][1], &effects[3][2]));
         }
         let mut core = Core::open(folder.path(), "EUR", false);
         core.on("apps", "a\tAlpha\t\nb\tBeta\t\n");
