@@ -43,6 +43,8 @@ pub struct Usage {
     pub picks: Vec<Pick>
     pub names: Vec<Name>
     pub hidden: Vec<Hidden>
+    /// Kind and id in the order the user chose. The current catalog supplies the titles.
+    pub favorites: Vec<(str, str)> = []
     /// Whether the habits and picks count.
     pub learns: bool = true
 }
@@ -63,6 +65,10 @@ pub fn Usage.parse(move file: str, text: str) -> Usage {
         }
         if parts.len() == 4 && parts[0] == "hidden" { usage.hidden.push(Hidden { kind: parts[1].clone(), id: parts[2].clone(), title: parts[3].clone() }) }
         if parts.len() != 3 { continue }
+        if parts[0] == "favorite" {
+            if usage.favorite(parts[1], parts[2]).is_none() { usage.favorites.push((parts[1].clone(), parts[2].clone())) }
+            continue
+        }
         if parts[0] == "?" {
             usage.picks.push(Pick { query: parts[1].clone(), id: parts[2].clone() })
             continue
@@ -82,6 +88,7 @@ pub fn Usage.text(u: Usage) -> str {
     }
     for n in u.names { out.push("${if n.is_key { "keys" } else { "alias" }}\t${n.word}\t${n.kind}\t${n.id}\t${n.title}\n") }
     for h in u.hidden { out.push("hidden\t${h.kind}\t${h.id}\t${h.title}\n") }
+    for (kind, id) in u.favorites { out.push("favorite\t$kind\t$id\n") }
     for p in u.picks { out.push("?\t${p.query}\t${p.id}\n") }
     out
 }
@@ -148,6 +155,13 @@ pub fn Usage.hide(mut u: Usage, row: Row) { if !u.is_hidden(row.kind, row.id) { 
 pub fn Usage.is_hidden(u: Usage, kind: str, id: str) -> bool {
     for h in u.hidden { if h.kind == kind && h.id == id { return true } }
     false
+}
+
+pub fn Usage.favorite(u: Usage, kind: str, id: str) -> Option<u64> {
+    for i in 0..u.favorites.len() {
+        if u.favorites[i].0 == kind && u.favorites[i].1 == id { return .Some(i) }
+    }
+    .None
 }
 
 /// What stands beside the name: the short name, or else the hotkey.

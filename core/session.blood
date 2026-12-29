@@ -587,12 +587,50 @@ priv fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
     let list = actions_of(row)
     if list.is_empty() { return [Action { id: "", title: "", icon: "", keys: "" }] }
     if is_lasting(row.kind) {
+        if s.bar.can_favorite(row) {
+            let added = s.bar.usage.favorite(row.kind, row.id).is_some()
+            list.push(Action { id: "favorite", title: if added { "Remove from Favorites" } else { "Add to Favorites" }, icon: "bookmark", keys: "ctrl+f" })
+            if row.section == "Favorites" {
+                if s.next_favorite(true).is_some() { list.push(Action { id: "favorite-up", title: "Move Favorite Up", icon: "bookmark", keys: "ctrl+shift+up" }) }
+                if s.next_favorite(false).is_some() { list.push(Action { id: "favorite-down", title: "Move Favorite Down", icon: "bookmark", keys: "ctrl+shift+down" }) }
+            }
+        }
         list.push(Action { id: "ask:alias", title: "Set Short Name…", icon: "keyboard", keys: "" })
         list.push(Action { id: "ask:keys", title: "Set Hotkey…", icon: "keyboard", keys: "" })
         list.push(Action { id: "forget", title: "Reset Ranking", icon: "restart", keys: "" })
         list.push(Action { id: "hide", title: "Hide from Results", icon: "close", keys: "" })
     }
     list
+}
+
+/// Skip favorites that are hidden, uninstalled or turned off.
+priv fn Session.next_favorite(s: Session, up: bool) -> Option<u64> {
+    if up && s.at == 0 { return .None }
+    let other = if up { s.at - 1 } else { s.at + 1 }
+    if s.rows.get_view(other) is .Some(row) && row.section == "Favorites" { return s.bar.usage.favorite(row.kind, row.id) }
+    .None
+}
+
+priv fn Session.change_favorite(mut s: Session, mut out: str, row: Row, action: str, now: u64) {
+    let current = s.bar.usage.favorite(row.kind, row.id)
+    if action == "favorite" {
+        if current is .Some(at) {
+            let .Ok(_) = try s.bar.usage.favorites.remove(at) else { return }
+            s.say("Removed ${row.title} from Favorites", false)
+        } else {
+            s.bar.usage.favorites.push((row.kind.clone(), row.id.clone()))
+            s.say("Added ${row.title} to Favorites", false)
+        }
+    } else {
+        let .Some(at) = current else { return }
+        let .Some(other) = s.next_favorite(action == "favorite-up") else { return }
+        s.bar.usage.favorites.swap(at, other)
+        s.say("", false)
+    }
+    s.bar.save_usage()
+    // Keep the selection on the item, even if it started at the top.
+    s.has_moved = true
+    s.refresh(mut out, now)
 }
 
 priv fn Session.open_panel(mut s: Session, mut out: str) {
@@ -671,6 +709,7 @@ priv fn Session.act_on(mut s: Session, mut out: str, row: Row, action: str, now:
     // Pressing Enter again does not run it twice.
     if row.kind == "script" && action == "open" && s.notice == running(row.title) { return }
     if s.bar.off_for(row) is .Some(name) { return s.show_view(mut out, name, now) }
+    if action.starts_with("favorite") { return s.change_favorite(mut out, row, action, now) }
     if action == "forget" {
         s.bar.usage.forget(row.id)
         s.bar.save_usage()

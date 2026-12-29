@@ -8,6 +8,8 @@
 
 Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to open the first result. Press `Ctrl+K` to see the other actions.
 
+Press `Ctrl+F` on an app, command or script to add it to Favorites or remove it. With the search field empty, Favorites come before Suggestions. Move a favorite with `Ctrl+Shift+↑` or `Ctrl+Shift+↓`. `Ctrl+1` through `Ctrl+9` open the first nine results. On a Mac, use `⌘` in place of `Ctrl`.
+
 <p align="center"><img src="assets/readme-screenshot.png" alt="bbar showing search results" width="100%"></p>
 
 ## What it finds and does

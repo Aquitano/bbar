@@ -52,24 +52,41 @@ priv fn app_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     out
 }
 
-/// Before anything is typed: what the user opens most, then everything there is.
+/// Favorites in the chosen order, then what the user opens most, then everything else.
 priv fn Bar.start(b: Bar, now: u64) -> Vec<Row> {
     let hits: Vec<Hit> = []
     let count = b.apps.len() + b.commands.len()
+    let favorites = Vec.filled<Option<u64>>(b.usage.favorites.len(), .None)
+    let rest = Vec.filled<bool>(count, false)
     for i in 0..count {
-        let weight = b.usage.weight(b.item(i).id, now)
-        if weight > 0.05 && !b.usage.is_hidden(b.item(i).kind, b.item(i).id) {
+        let item = b.item(i)
+        if b.usage.is_hidden(item.kind, item.id) { continue }
+        if !item.is_final && b.usage.favorite(item.kind, item.id) is .Some(at) {
+            favorites[at] = .Some(i)
+            continue
+        }
+        rest[i] = true
+        let weight = b.usage.weight(item.id, now)
+        if weight > 0.05 && !item.is_final {
             hits.insert_top_k(Hit { at: i, score: weight, length: 0 }, MOST_SUGGESTIONS, outranks)
         }
     }
     let out = Vec.with_capacity<Row>(count)
-    for h in hits { out.push(row_of("Suggestions", b.item(h.at))) }
+    for slot in favorites { if slot is .Some(i) { out.push(row_of("Favorites", b.item(i))) } }
+    for h in hits { rest[h.at] = false; out.push(row_of("Suggestions", b.item(h.at))) }
     for i in 0..count {
-        let is_out = b.usage.is_hidden(b.item(i).kind, b.item(i).id)
-        for h in hits { if h.at == i { is_out = true } }
-        if !is_out { out.push(row_of(if i < b.apps.len() { "Applications" } else { "Commands" }, b.item(i))) }
+        if rest[i] { out.push(row_of(if i < b.apps.len() { "Applications" } else { "Commands" }, b.item(i))) }
     }
     out
+}
+
+/// Only items that can appear in the opening list, and never a command that needs confirmation.
+pub fn Bar.can_favorite(b: Bar, row: Row) -> bool {
+    if b.usage.is_hidden(row.kind, row.id) { return false }
+    if row.kind == "app" || row.kind == "store" { return true }
+    if row.kind != "command" && row.kind != "script" { return false }
+    for c in b.commands { if c.kind == row.kind && c.id == row.id { return !c.is_final } }
+    false
 }
 
 priv fn Bar.item(b: Bar, at: u64) -> view Item { if at < b.apps.len() { b.apps[at] } else { b.commands[at - b.apps.len()] } }
