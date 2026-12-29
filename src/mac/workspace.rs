@@ -187,7 +187,9 @@ impl Config {
         let temporary = path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(&self.value()).map_err(|error| error.to_string())?;
         std::fs::write(&temporary, bytes).map_err(|error| error.to_string())?;
-        std::fs::rename(temporary, path).map_err(|error| error.to_string())
+        std::fs::rename(temporary, path).map_err(|error| error.to_string())?;
+        invalidate_snapshot_cache();
+        Ok(())
     }
 
     fn snapshot(&self) -> String {
@@ -230,6 +232,13 @@ struct CachedSnapshot {
 }
 
 static SNAPSHOT_CACHE: OnceLock<Mutex<Option<CachedSnapshot>>> = OnceLock::new();
+
+fn invalidate_snapshot_cache() {
+    let Some(cache) = SNAPSHOT_CACHE.get() else { return };
+    if let Ok(mut cache) = cache.lock() {
+        *cache = None;
+    }
+}
 
 /// Executes an app shortcut or restores a saved workspace.
 pub fn activate(kind: &str, letter: &str) -> Result<(), String> {
