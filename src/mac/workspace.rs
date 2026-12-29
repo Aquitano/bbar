@@ -43,7 +43,7 @@ impl Drop for Watcher {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Config {
     assignments: BTreeMap<char, String>,
     stages: Vec<Stage>,
@@ -52,14 +52,14 @@ struct Config {
     stage_leader: StageLeader,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Stage {
     letter: char,
     name: String,
     apps: Vec<StageApp>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct StageApp {
     app: String,
     open: Vec<String>,
@@ -884,6 +884,75 @@ mod tests {
             Some("/Applications/Google Chrome.app")
         ));
         assert!(!keep_contains(&keep, Some("/Applications/Ghostty.app")));
+    }
+
+    #[test]
+    fn generated_configs_round_trip_through_json() {
+        for seed in 0..512_u64 {
+            let mut config = Config {
+                launch_if_not_running: seed % 2 == 0,
+                mouse_follows_focus: seed % 3 == 0,
+                stage_leader: match seed % 3 {
+                    0 => StageLeader::CapsLock,
+                    1 => StageLeader::RightShift,
+                    _ => StageLeader::Off,
+                },
+                ..Config::default()
+            };
+            for offset in 0..(seed % 8) {
+                let letter = (b'a' + offset as u8) as char;
+                config.assignments.insert(
+                    letter,
+                    generated_text(seed.wrapping_add(offset), (seed % 12) as usize),
+                );
+            }
+            for offset in 0..(seed % 5) {
+                let apps = (0..(seed % 4))
+                    .map(|app| StageApp {
+                        app: generated_text(seed + app + offset, (app % 10) as usize),
+                        open: (0..(app % 3))
+                            .map(|item| generated_text(seed + item + app, (item % 9) as usize))
+                            .collect(),
+                    })
+                    .collect();
+                config.stages.push(Stage {
+                    letter: (b'a' + offset as u8) as char,
+                    name: generated_text(seed + offset, (seed % 14) as usize),
+                    apps,
+                });
+            }
+            assert_eq!(Config::from_value(config.value()), config, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn generated_snapshot_rows_never_contain_control_separators() {
+        for seed in 0..512_u64 {
+            let mut config = Config::default();
+            config.assignments.insert(
+                'a',
+                generated_text(seed, (seed % 24) as usize),
+            );
+            config.stages.push(Stage {
+                letter: 'b',
+                name: generated_text(seed.wrapping_mul(3), (seed % 24) as usize),
+                ..Stage::default()
+            });
+            for line in config.snapshot().lines() {
+                assert_eq!(line.split('\t').count(), 3, "seed {seed}");
+                assert!(!line.contains(['\r', '\n']), "seed {seed}");
+            }
+        }
+    }
+
+    fn generated_text(mut seed: u64, length: usize) -> String {
+        const ALPHABET: &[u8] = b"abCD09 _-./\t\r\n";
+        let mut output = String::with_capacity(length);
+        for _ in 0..length {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            output.push(ALPHABET[(seed >> 32) as usize % ALPHABET.len()] as char);
+        }
+        output
     }
 
     #[test]
