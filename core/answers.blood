@@ -1,4 +1,4 @@
-/// Questions that bbar answers itself: sums, units, currencies, dates, time zones and colours.
+/// Questions that bbar answers itself: sums, units, currencies, dates, time zones and colours, and what `developer.blood` knows.
 namespace bbar
 
 pub struct Answer {
@@ -12,14 +12,17 @@ pub struct Answer {
     pub right: str
     /// The colour that it is about.
     pub swatch: str = ""
+    pub section: str = "Answer"
+    /// Names and texts that stand in rows of their own below it.
+    pub more: Vec<(str, str)> = []
 }
 
 pub fn answers() -> Plugin {
-    Plugin { name: "answers", title: "Answers", about: "sums, units, money, dates, times and colours", icon: "text", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
+    Plugin { name: "answers", title: "Answers", about: "sums, units, money, dates, times, colours, passwords and tokens", icon: "text", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
 }
 
 priv fn answer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
-    if !a.view.is_empty() || a.typed.is_empty() { return [] }
+    if !a.view.is_empty() || a.typed.is_empty() { b.made = ("", ""); return [] }
     // A short name is what the user chose for these words.
     for n in b.usage.names { if n.is_alias() && n.word == a.typed { return [] } }
     if b.rates.are_old(a.now) && mentions_money(a.typed) {
@@ -28,13 +31,20 @@ priv fn answer_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     }
     // Web pages and tables keep amounts together with spaces of their own.
     let text = a.text.replace("\u{a0}", " ").replace("\u{202f}", " ")
-    let found = color_answer(text)
+    let found = b.random_answer(a.typed)
+    if found.is_none() { found = color_answer(text) }
+    if found.is_none() { found = base64_answer(text) }
+    if found.is_none() { found = token_answer(text, a.now, b.place.zone) }
     // 2026-12-24 is a day before it is a subtraction.
     if found.is_none() { found = date_answer(text, a.now, b.place.zone) }
     if found.is_none() { found = calculate(text, b.place.has_comma, b.rates, b.place.money) }
+    // 2 * 3 * 4 is a sum before it is a cron line.
+    if found.is_none() { found = cron_answer(text, a.now, b.place.zone) }
     let .Some(f) = found else { return [] }
-    let id = f.plain.clone()
-    [Row { section: "Answer", kind: "answer", icon: f.swatch, id: move id, title: f.question.replace("\t", " ").replace("\n", " "), detail: f.shown, left: f.left, right: f.right }]
+    // Some answers have more than one line.
+    let rows = [Row { section: f.section.clone(), kind: "answer", icon: f.swatch, id: escape(f.plain), title: f.question.replace("\t", " ").replace("\n", " "), detail: f.shown, left: f.left, right: f.right }]
+    for (name, text) in f.more { rows.push(Row { section: f.section.clone(), kind: "fact", icon: "text", id: escape(text), title: first_line(name), detail: first_line(text) }) }
+    rows
 }
 
 priv fn on_rates(mut b: Bar, event: str, text: str, now: u64) {
@@ -46,15 +56,16 @@ priv fn on_rates(mut b: Bar, event: str, text: str, now: u64) {
 
 priv fn answer_actions(row: Row) -> Vec<Action> {
     let kind = row.kind.clone()
+    if kind == "fact" { return [Action { id: "copy", title: "Copy", icon: "copy", keys: "enter" }, Action { id: "paste", title: "Paste", icon: "clipboard", keys: "ctrl+enter" }] }
     if kind != "answer" { return [] }
-    [
-        Action { id: "copy", title: "Copy Answer", icon: "copy", keys: "enter" },
-        Action { id: "paste", title: "Paste Answer", icon: "clipboard", keys: "ctrl+enter" },
-        Action { id: "copy-both", title: "Copy Question and Answer", icon: "copy", keys: "ctrl+shift+c" },
-    ]
+    let list = [Action { id: "copy", title: "Copy Answer", icon: "copy", keys: "enter" }, Action { id: "paste", title: "Paste Answer", icon: "clipboard", keys: "ctrl+enter" }]
+    if row.section != PASSWORD { list.push(Action { id: "copy-both", title: "Copy Question and Answer", icon: "copy", keys: "ctrl+shift+c" }) }
+    list
 }
 
 priv fn act_on_answer(mut _b: Bar, row: Row, action: str) -> str {
-    if action == "paste" { return put("paste", "text", "", row.id) }
-    copy(if action == "copy-both" { "${row.title.replace("\x01", "")} = ${row.detail}" } else { row.id.clone() })
+    if action == "copy-both" { return copy("${row.title.replace("\x01", "")} = ${row.detail}") }
+    let text = unescape(row.id)
+    if row.section == PASSWORD { return put(action, "private", "", text) }
+    if action == "paste" || text != row.id { put(action, "text", "", text) } else { copy(text) }
 }

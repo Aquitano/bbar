@@ -173,13 +173,15 @@ fn answer(item: &Row, t: &Theme) -> El {
         )
     };
     let line = || el().w(1.0).fill(t.line);
+    let result = text(item.detail.clone()).color(t.text);
+    let result = if item.detail.chars().count() > ANSWER_LETTERS { result.font(LONG_ANSWER).wrap_anywhere().max_lines(4) } else { result.font(ANSWER).truncate() };
     // The unit and its gap move the number up by half their height, and the arrow points from number to number.
     let above = ANSWER_HEIGHT / 2.0 - 18.0 - 9.0 - PAD;
     row()
         .h(ANSWER_HEIGHT)
         .child(half(question(&item.title, t), &item.left))
         .child(col().h_full().items_center().gap(PAD).child(line().h(above)).child(icon(&ARROW, 18.0).color(t.weak_selected)).child(line().grow(1.0)))
-        .child(half(row().gap(GAP).center_y().min_w(0.0).children(icons::colour(&item.icon).map(|colour| el().size(ICON, ICON).radius(6.0).fill(colour))).child(text(item.detail.clone()).font(ANSWER).color(t.text).truncate()), &item.right))
+        .child(half(row().gap(GAP).center_y().min_w(0.0).children(icons::colour(&item.icon).map(|colour| el().size(ICON, ICON).radius(6.0).fill(colour))).child(result), &item.right))
 }
 
 /// The core puts the byte 1 around what is only there to connect the numbers.

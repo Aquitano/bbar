@@ -1,0 +1,51 @@
+namespace bbar
+
+/// What a change makes of a text, or `no` when it does not fit.
+priv fn made(name: str, text: str) -> str { changed(name, text) ?? "no" }
+
+test "JSON gets its lines and loses them, and every value stays as it was written" {
+    let text = " {\"a\": 1.0, \"n\":12345678901234567890123,\n\"q\":\"\\\\\\\" : ä \\u00e4\", \"e\":[ ], \"l\":[1, {\"b\":null}]}\n"
+    let line = "{\"a\":1.0,\"n\":12345678901234567890123,\"q\":\"\\\\\\\" : ä \\u00e4\",\"e\":[],\"l\":[1,{\"b\":null}]}"
+    assert made("json-line", text) == line && made("json-line", made("json", text)) == line
+    assert made("json", "[1,{\"a\":2}]") == "[\n  1,\n  {\n    \"a\": 2\n  }\n]"
+    for other in ["", "{", "{ foo }", "[x]", "[1, 2] x", "{\"a\":1,}", "5", "\"a\"", "note"] { assert made("json", other) == "no" && made("json-line", other) == "no" }
+    let deep = ""
+    for _ in 0..90_000 { deep.push("[") }
+    for _ in 0..90_000 { deep.push("]") }
+    assert made("json", deep) == "no"
+}
+
+test "a link loses what follows its reader, and nothing that its page reads" {
+    let cases = [
+        ("https://a.b/c?utm_source=x&id=42&fbclid=abc#top", "https://a.b/c?id=42#top"), ("https://a.b/?UTM_medium=mail", "https://a.b/"), ("https://a.b/c?gclid=1&a=b=c&&d", "https://a.b/c?a=b=c&&d"),
+        ("https://youtu.be/abc?si=xyz&t=42", "https://youtu.be/abc?t=42"), ("https://www.youtube.com/watch?v=a&si=b", "https://www.youtube.com/watch?v=a"),
+    ]
+    for c in cases { assert made("clean", c.0) == c.1 }
+    for link in ["https://a.b", "https://a.b/c?", "https://a.b/c?si=1&ref=2&source=3&utm=4", "https://a.b/#/x?utm_source=y", "https://a.b/c?next=https%3A%2F%2Fc.d%3Futm_source%3Dx", "http://?#"] { assert made("clean", link) == link }
+    assert made("clean", "utm_source=x") == "no"
+}
+
+test "texts change as their names say" {
+    assert made("upper", "straße äb1") == "STRAßE ÄB1" && made("lower", "ÄB C") == "äb c"
+    assert made("join", " a  b \r\n\r\n\tc\n") == "a  b c" && made("trim", "\n  a\n  b \n") == "a\n  b"
+}
+
+test "only what fits a copied text is offered, and the result is pasted or copied" {
+    let cases = [
+        ("one line", "upper lower"), (" a\nb ", "upper lower join trim"), ("[1]", "json json-line"), ("https://a.b/?utm_id=1", "clean"), ("https://a.b/?id=1", ""), ("#ff8800", ""),
+    ]
+    for c in cases { let list = Clips.new(); assert list.add("text", "", c.0, NOW) && list.list[0].changes == c.1 }
+    let s = session()
+    // Enter pastes at once, so these stay behind what a search for something else means.
+    let _ = play(mut s, [("typed", "paste")])
+    assert s.rows[0].title == "Clipboard History"
+    let _ = play(mut s, [("hidden", "")])
+    let _ = play(mut s, [("typed", "minify"), ("key", "enter")])
+    assert s.notice == "The last copy is nothing for “JSON on One Line”"
+    let _ = play(mut s, [("clip", "text\tEditor\n{\"a\": 1}"), ("typed", "minify")])
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nput\tpaste\ttext\t\t{\"a\":1}\n"
+    assert play(mut s, [("typed", "minify"), ("key", "ctrl+enter")]) == "used\nhide\nput\tcopy\ttext\t\t{\"a\":1}\n"
+    let _ = play(mut s, [("hidden", ""), ("typed", "clipboard history"), ("key", "enter"), ("key", "ctrl+k")])
+    assert s.model().contains("\naction\tPaste as Pretty JSON\t") && !s.model().contains("Upper Case")
+    assert play(mut s, [("typed-action", "pretty"), ("key", "enter")]).ends_with("put\tpaste\ttext\t\t{\\n  \"a\": 1\\n}\n")
+}
