@@ -91,7 +91,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     match event {
         "start" => { for n in s.bar.usage.names { if n.is_key { out.push("listen\t${n.word}\n") } } }
         "typed" => s.type_query(mut out, text, now)
-        "files" => { s.files = text.clone(); s.refresh(mut out, now) }
+        "files" => {
+            let before = [r.clone() for r in s.rows if r.section == "Files"]
+            s.files = text.clone()
+            s.remake(mut out, before, now)
+        }
         "fired" => s.fire(mut out, text, now)
         "key" => s.key(mut out, text, now)
         "held" => s.hold(mut out, text, now)
@@ -234,24 +238,54 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
 priv fn empty_row(p: Prompt) -> Row { Row { section: match p.what { "alias" => "Short Name", "address" | "link" => "Quicklink", _ => "Snippet" }, kind: "prompt", icon: match p.what { "alias" => "keyboard", "address" | "link" => "globe", _ => "snippet" }, id: "", title: "", detail: "" } }
 
 /// Makes the list again, and keeps the row that the user moved to or opened the panel for.
-priv fn Session.refresh(mut s: Session, mut out: str, now: u64) {
+priv fn Session.refresh(mut s: Session, mut out: str, now: u64) { s.remake(mut out, [], now) }
+
+/// `before` are the files that keep their places if they are still there.
+priv fn Session.remake(mut s: Session, mut out: str, before: Vec<Row>, now: u64) {
     let is_chosen = (s.at > 0 || s.panel.is_some()) && s.at < s.rows.len()
     // A typed path is a file and several web searches with the same id.
     let (kind, id, left) = if is_chosen { (s.rows[s.at].kind.clone(), s.rows[s.at].id.clone(), s.rows[s.at].left.clone()) } else { ("", "", "") }
-    let before = s.at
+    let last = s.at
     s.make(now)
+    if !before.is_empty() { settle(mut s.rows, before, id) }
     s.at = 0
     if !is_chosen { return }
     for i in 0..s.rows.len() {
         if s.rows[i].kind == kind && s.rows[i].id == id && s.rows[i].left == left {
             s.at = i
-            if i != before { out.push("scroll\n") }
+            if i != last { out.push("scroll\n") }
             return
         }
     }
     // The next row takes the place of one that is gone, but the actions belonged to that one.
-    s.at = std.num.min(before, if s.rows.is_empty() { 0 } else { s.rows.len() - 1 })
+    s.at = std.num.min(last, if s.rows.is_empty() { 0 } else { s.rows.len() - 1 })
     if s.panel.is_some() { s.close_panel(mut out) }
+}
+
+/// Puts the files that were there `before` back in their places, and the new ones into the others, the best first.
+/// The answer comes a moment after the letter, when the user already reads the list.
+priv fn settle(mut rows: Vec<Row>, before: Vec<Row>, chosen: str) {
+    let files = [r.clone() for r in rows if r.section == "Files"]
+    if files.is_empty() { return }
+    // Better files push out the last ones, but not the one that Enter is about to open.
+    if index_of(before, chosen) is .Some(at) && index_of(files, chosen).is_none() { files[files.len() - 1] = before[at].clone() }
+    let new = [f.clone() for f in files if (index_of(before, f.id) ?? files.len()) >= files.len()]
+    let start: u64 = 0
+    while rows[start].section != "Files" { start += 1 }
+    let next: u64 = 0
+    for i in 0..files.len() {
+        if i < before.len() && index_of(files, before[i].id).is_some() {
+            rows[start + i] = before[i].clone()
+        } else if next < new.len() {
+            rows[start + i] = new[next].clone()
+            next += 1
+        }
+    }
+}
+
+priv fn index_of(rows: Vec<Row>, id: str) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].id == id { return .Some(i) } }
+    .None
 }
 
 /// Takes back the first Enter of two.

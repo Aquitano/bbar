@@ -271,3 +271,19 @@ test "a row does not show a hotkey that another program has" {
     let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+p"), ("start", ""), ("hotkey-taken", "ctrl+alt+o")])
     assert s.bar.usage.names.len() == 1
 }
+
+test "files that stay keep their places when an answer comes, and so does the chosen one" {
+    let s = session()
+    let _ = play(mut s, [("typed", "report"), ("files", "C:\\old report.txt\nC:\\my report.txt\nC:\\a report b.txt")])
+    let before = ids(s.rows, "Files")
+    // The best one takes the place of the one that is gone.
+    let _ = play(mut s, [("files", "C:\\report.txt\n${before[2]}\n${before[0]}")])
+    assert ids(s.rows, "Files") == [before[0].clone(), "C:\\report.txt", before[2].clone()]
+    // The next letter puts the best first again.
+    let _ = play(mut s, [("typed", "report.")])
+    assert ids(s.rows, "Files")[0] == "C:\\report.txt"
+    // Twelve better ones do not push out what Enter is about to open.
+    let _ = play(mut s, [("files", "C:\\x report.txt"), ("typed", "report"), ("key", "ctrl+k")])
+    let _ = play(mut s, [("files", std.text.join(["C:\\${i}\\report.txt" for i in 0..20], "\n"))])
+    assert s.panel.is_some() && s.rows[s.at].id == "C:\\x report.txt" && ids(s.rows, "Files").len() == 12
+}
