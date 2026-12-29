@@ -68,9 +68,8 @@ pub fn c_save(file: [u8], text: [u8]) -> u32 {
 pub fn c_close(handle: u64) { let _ = std.hot.try_box_drop<Session>(handle) }
 
 priv fn fill(text: str, mut out: [u8]) -> u64 {
-    let bytes = std.bytes.of_str(text)
-    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
-    bytes.len()
+    if text.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, text) }
+    text.len()
 }
 
 /// Follows what is typed in other programs, on a thread of its own.
