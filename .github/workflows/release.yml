@@ -13,7 +13,7 @@ permissions:
 env:
   CARGO_INCREMENTAL: 0
   # The commit of blood-tree that bbar is built and shipped with.
-  BLOOD_TREE: eb894e440f2aaef7a5324b59efdc3f042e43975d
+  BLOOD_TREE: ef503bddee4c97fdc97b96b7bd3560f0196c857b
 
 defaults:
   run:
