@@ -6,20 +6,29 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
+use windows::core::{w, Interface, Result, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, SIZE};
-use windows::Win32::Globalization::{CP_OEMCP, GetLocaleInfoEx, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL};
-use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HBITMAP};
+use windows::Win32::Globalization::{
+    GetLocaleInfoEx, MultiByteToWideChar, CP_OEMCP, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL,
+    MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_FileDescription, PKEY_Link_TargetParsingPath};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx};
+use windows::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SHEmptyRecycleBinW, SIGDN, SIGDN_NORMALDISPLAY,
-    SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, ShellExecuteW,
+    BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
+    SHCreateItemFromParsingName, SHEmptyRecycleBinW, ShellExecuteW, SIGDN, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
-use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY, SW_SHOWNORMAL};
 
 /// The folder behind the Start menu's list. It holds desktop programs and Store apps alike.
 const APPS: &str = r"shell:AppsFolder";
@@ -31,7 +40,14 @@ const NO_WINDOW: u32 = 0x0800_0000;
 pub fn stop_fading(window: isize) {
     let yes = BOOL::from(true);
     // SAFETY: the call reads one `BOOL`, which outlives it.
-    unsafe { _ = DwmSetWindowAttribute(HWND(window as *mut _), DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const yes).cast(), size_of::<BOOL>() as u32) };
+    unsafe {
+        _ = DwmSetWindowAttribute(
+            HWND(window as *mut _),
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            (&raw const yes).cast(),
+            size_of::<BOOL>() as u32,
+        )
+    };
 }
 
 /// Runs `work` with COM, which every thread has to start for itself.
@@ -68,7 +84,8 @@ pub fn apps() -> String {
 fn read_apps() -> Result<String> {
     let folder: IShellItem = item(APPS)?;
     // SAFETY: the shell's own objects, on the thread that made them.
-    let items: IEnumShellItems = unsafe { folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)? };
+    let items: IEnumShellItems =
+        unsafe { folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)? };
     let mut list = String::new();
     loop {
         let mut next = [None];
@@ -77,9 +94,15 @@ fn read_apps() -> Result<String> {
         let [Some(app)] = next else { return Ok(list) };
         // SAFETY: as above.
         let name = |form: SIGDN| unsafe { app.GetDisplayName(form) }.map(owned);
-        let (Ok(id), Ok(title)) = (name(SIGDN_PARENTRELATIVEPARSING), name(SIGDN_NORMALDISPLAY)) else { continue };
+        let (Ok(id), Ok(title)) = (name(SIGDN_PARENTRELATIVEPARSING), name(SIGDN_NORMALDISPLAY))
+        else {
+            continue;
+        };
         let target = target(&app).unwrap_or_default();
-        if ![&id, &title, &target].iter().any(|field| field.contains(['\t', '\n'])) {
+        if ![&id, &title, &target]
+            .iter()
+            .any(|field| field.contains(['\t', '\n']))
+        {
             list.push_str(&format!("{id}\t{title}\t{target}\n"));
         }
     }
@@ -94,12 +117,16 @@ fn item<T: Interface>(name: &str) -> Result<T> {
 fn target(app: &IShellItem) -> Option<String> {
     let app: IShellItem2 = app.cast().ok()?;
     // SAFETY: the key is a constant, and the object lives on this thread.
-    unsafe { app.GetString(&PKEY_Link_TargetParsingPath) }.ok().map(owned)
+    unsafe { app.GetString(&PKEY_Link_TargetParsingPath) }
+        .ok()
+        .map(owned)
 }
 
 /// The program file behind an app from [`apps`], named as the shell does.
 pub fn target_of(name: &str) -> Option<PathBuf> {
-    with_com(|| target(&item(name).ok()?)).map(PathBuf::from).filter(|path| path.exists())
+    with_com(|| target(&item(name).ok()?))
+        .map(PathBuf::from)
+        .filter(|path| path.exists())
 }
 
 /// What a program calls itself.
@@ -107,7 +134,9 @@ pub fn description(file: &str) -> Option<String> {
     with_com(|| {
         let item: IShellItem2 = item(file).ok()?;
         // SAFETY: as in `target`.
-        unsafe { item.GetString(&PKEY_FileDescription) }.ok().map(owned)
+        unsafe { item.GetString(&PKEY_FileDescription) }
+            .ok()
+            .map(owned)
     })
 }
 
@@ -119,9 +148,13 @@ pub fn icon(name: &str, side: u32) -> Option<Vec<u8>> {
     with_com(|| {
         let factory: IShellItemImageFactory = item(name).ok()?;
         let drawn = DRAWN.max(side) as i32;
-        let size = SIZE { cx: drawn, cy: drawn };
+        let size = SIZE {
+            cx: drawn,
+            cy: drawn,
+        };
         // SAFETY: the object lives on this thread, and the bitmap is ours to delete.
-        let bitmap = unsafe { factory.GetImage(size, SIIGBF_ICONONLY | SIIGBF_RESIZETOFIT) }.ok()?;
+        let bitmap =
+            unsafe { factory.GetImage(size, SIIGBF_ICONONLY | SIIGBF_RESIZETOFIT) }.ok()?;
         let pixels = read_bitmap(bitmap);
         // SAFETY: `GetImage` made it for us, and nobody uses it anymore.
         unsafe { _ = DeleteObject(bitmap.into()) };
@@ -133,7 +166,14 @@ pub fn icon(name: &str, side: u32) -> Option<Vec<u8>> {
 fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     let mut info = BITMAP::default();
     // SAFETY: `info` has the size that is passed.
-    if unsafe { GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some((&raw mut info).cast())) } == 0 {
+    if unsafe {
+        GetObjectW(
+            bitmap.into(),
+            size_of::<BITMAP>() as i32,
+            Some((&raw mut info).cast()),
+        )
+    } == 0
+    {
         return None;
     }
     let (width, height) = (info.bmWidth, info.bmHeight);
@@ -157,7 +197,15 @@ fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     // SAFETY: `pixels` holds all rows of the 32-bit format that `header` asks for.
     let rows = unsafe {
         let dc = CreateCompatibleDC(None);
-        let rows = GetDIBits(dc, bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut header, DIB_RGB_COLORS);
+        let rows = GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut header,
+            DIB_RGB_COLORS,
+        );
         _ = DeleteDC(dc);
         rows
     };
@@ -192,16 +240,35 @@ pub fn open_as_admin(target: &str) -> std::result::Result<(), String> {
     let target = wide(target);
     // SAFETY: the strings end with a NUL and outlive the call. The reason has to be read before COM ends.
     let (code, error) = with_com(|| unsafe {
-        let code = ShellExecuteW(None, w!("runas"), PCWSTR(target.as_ptr()), None, None, SW_SHOWNORMAL).0 as usize;
+        let code = ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(target.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+        .0 as usize;
         (code, std::io::Error::last_os_error())
     });
     // The user may say no.
-    if code > 32 || error.raw_os_error() == Some(CANCELLED) { Ok(()) } else { Err(error.to_string()) }
+    if code > 32 || error.raw_os_error() == Some(CANCELLED) {
+        Ok(())
+    } else {
+        Err(error.to_string())
+    }
 }
 
 /// Does what an `os:` command stands for.
 pub fn system(command: &str) -> std::result::Result<(), String> {
-    let shutdown = |how: &[&str]| Command::new("shutdown").args(how).creation_flags(NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string());
+    let shutdown = |how: &[&str]| {
+        Command::new("shutdown")
+            .args(how)
+            .creation_flags(NO_WINDOW)
+            .spawn()
+            .map(drop)
+            .map_err(|e| e.to_string())
+    };
     match command {
         // SAFETY: neither call takes memory of ours.
         "lock" => unsafe { LockWorkStation() }.map_err(|e| e.message()),
@@ -235,18 +302,25 @@ pub fn currency() -> String {
     let mut code = [0; 10];
     // SAFETY: as above.
     let len = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SINTLSYMBOL, Some(&mut code)) };
-    String::from_utf16_lossy(&code[..(len.max(1) - 1) as usize]).trim().to_owned()
+    String::from_utf16_lossy(&code[..(len.max(1) - 1) as usize])
+        .trim()
+        .to_owned()
 }
 
 /// Gets a script ready to run without a console. Python would then write in an old code page, and fail on letters that it
 /// does not have.
 pub fn prepare(command: &mut Command) {
-    command.env("PYTHONIOENCODING", "utf-8").creation_flags(NO_WINDOW);
+    command
+        .env("PYTHONIOENCODING", "utf-8")
+        .creation_flags(NO_WINDOW);
 }
 
 /// Ends a script with everything that it started.
 pub fn end(script: u32) {
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &script.to_string()]).creation_flags(NO_WINDOW).output();
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &script.to_string()])
+        .creation_flags(NO_WINDOW)
+        .output();
 }
 
 /// What a program wrote. Old ones still use the letters of the console and not UTF-8.
@@ -256,23 +330,42 @@ pub fn written(bytes: &[u8]) -> String {
     }
     // SAFETY: the calls get the sizes of the slices.
     unsafe {
-        let mut wide = vec![0; MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None).max(0) as usize];
-        MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide));
+        let mut wide = vec![
+            0;
+            MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None).max(0)
+                as usize
+        ];
+        MultiByteToWideChar(
+            CP_OEMCP,
+            MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
+            bytes,
+            Some(&mut wide),
+        );
         String::from_utf16_lossy(&wide)
     }
 }
 
 /// What is at an address, or nothing. The request says nothing about the user.
 pub fn get(address: &str) -> String {
-    let curl = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\curl.exe");
-    let answer = Command::new(curl).args(["--silent", "--fail", "--max-time", "10", address]).creation_flags(NO_WINDOW).output();
-    answer.ok().filter(|answer| answer.status.success()).map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned()).unwrap_or_default()
+    let curl = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
+        .join(r"System32\curl.exe");
+    let answer = Command::new(curl)
+        .args(["--silent", "--fail", "--max-time", "10", address])
+        .creation_flags(NO_WINDOW)
+        .output();
+    answer
+        .ok()
+        .filter(|answer| answer.status.success())
+        .map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// Native workspace shortcuts are currently a macOS capability.
-pub fn workspaces_snapshot() -> String { String::new() }
+pub fn workspaces_snapshot() -> String {
+    String::new()
+}
 
-pub fn workspace(_: &str, _: &str) -> Result<(), String> {
+pub fn workspace(_: &str, _: &str) -> std::result::Result<(), String> {
     Err("Workspaces are only available on macOS".to_owned())
 }
 
@@ -283,7 +376,9 @@ mod tests {
     #[test]
     fn the_start_menu_has_apps_with_icons() {
         let list = apps();
-        assert!(list.lines().count() > 10 && list.lines().all(|line| line.split('\t').count() == 3));
+        assert!(
+            list.lines().count() > 10 && list.lines().all(|line| line.split('\t').count() == 3)
+        );
         let id = list.lines().next().unwrap().split('\t').next().unwrap();
         let pixels = icon(&format!(r"{APPS}\{id}"), 30).unwrap();
         assert_eq!(pixels.len(), 30 * 30 * 4);

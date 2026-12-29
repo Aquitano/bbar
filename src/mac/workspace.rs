@@ -11,10 +11,13 @@ use std::ptr;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
-use core_foundation::mach_port::{CFMachPort, CFMachPortRef};
 use core_foundation::base::TCFType;
+use core_foundation::mach_port::{CFMachPort, CFMachPortRef};
 use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop};
-use core_graphics::event::{CGEventFlags, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, EventField};
+use core_graphics::event::{
+    CGEventFlags, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+    EventField,
+};
 use core_graphics::sys::CGEventRef;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use serde_json::{Map, Value};
@@ -22,6 +25,7 @@ use serde_json::{Map, Value};
 use crate::{desktop, others};
 
 const RIGHT_COMMAND: u16 = 0x36;
+const RIGHT_SHIFT: u16 = 0x3C;
 const CAPS_LOCK: u16 = 0x39;
 const KEY_EQUAL: u16 = 0x18;
 const KEY_MINUS: u16 = 0x1B;
@@ -82,7 +86,10 @@ impl Config {
     fn from_value(value: Value) -> Self {
         let object = value.as_object();
         let mut assignments = BTreeMap::new();
-        if let Some(values) = object.and_then(|object| object.get("assignments")).and_then(Value::as_object) {
+        if let Some(values) = object
+            .and_then(|object| object.get("assignments"))
+            .and_then(Value::as_object)
+        {
             for (letter, app) in values {
                 if let (Some(letter), Some(app)) = (single_letter(letter), app.as_str()) {
                     assignments.insert(letter, app.to_owned());
@@ -98,7 +105,11 @@ impl Config {
                     .filter_map(|stage| {
                         let object = stage.as_object()?;
                         let letter = single_letter(object.get("letter")?.as_str()?)?;
-                        let name = object.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let name = object
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
                         let apps = object
                             .get("apps")
                             .and_then(Value::as_array)
@@ -110,7 +121,13 @@ impl Config {
                                         let open = member
                                             .get("open")
                                             .and_then(Value::as_array)
-                                            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                                            .map(|items| {
+                                                items
+                                                    .iter()
+                                                    .filter_map(Value::as_str)
+                                                    .map(str::to_owned)
+                                                    .collect()
+                                            })
                                             .unwrap_or_default();
                                         Some(StageApp { app, open })
                                     })
@@ -130,12 +147,21 @@ impl Config {
             .and_then(|object| object.get("mouseFollowsFocus"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let stage_leader = match object.and_then(|object| object.get("stagesLeader")).and_then(Value::as_str) {
+        let stage_leader = match object
+            .and_then(|object| object.get("stagesLeader"))
+            .and_then(Value::as_str)
+        {
             Some("rightShift") => StageLeader::RightShift,
             Some("off") => StageLeader::Off,
             _ => StageLeader::CapsLock,
         };
-        Self { assignments, stages, launch_if_not_running, mouse_follows_focus, stage_leader }
+        Self {
+            assignments,
+            stages,
+            launch_if_not_running,
+            mouse_follows_focus,
+            stage_leader,
+        }
     }
 
     fn value(&self) -> Value {
@@ -154,7 +180,10 @@ impl Config {
                     .map(|member| {
                         let mut item = Map::new();
                         item.insert("app".to_owned(), Value::String(member.app.clone()));
-                        item.insert("open".to_owned(), Value::Array(member.open.iter().cloned().map(Value::String).collect()));
+                        item.insert(
+                            "open".to_owned(),
+                            Value::Array(member.open.iter().cloned().map(Value::String).collect()),
+                        );
                         Value::Object(item)
                     })
                     .collect();
@@ -167,21 +196,38 @@ impl Config {
             .collect();
         let mut value = Map::new();
         value.insert("assignments".to_owned(), Value::Object(assignments));
-        value.insert("launchIfNotRunning".to_owned(), Value::Bool(self.launch_if_not_running));
-        value.insert("mouseFollowsFocus".to_owned(), Value::Bool(self.mouse_follows_focus));
-        value.insert("repeatPress".to_owned(), Value::String("cycleWindows".to_owned()));
-        value.insert("stagesLeader".to_owned(), Value::String(match self.stage_leader {
-            StageLeader::CapsLock => "capsLock",
-            StageLeader::RightShift => "rightShift",
-            StageLeader::Off => "off",
-        }.to_owned()));
+        value.insert(
+            "launchIfNotRunning".to_owned(),
+            Value::Bool(self.launch_if_not_running),
+        );
+        value.insert(
+            "mouseFollowsFocus".to_owned(),
+            Value::Bool(self.mouse_follows_focus),
+        );
+        value.insert(
+            "repeatPress".to_owned(),
+            Value::String("cycleWindows".to_owned()),
+        );
+        value.insert(
+            "stagesLeader".to_owned(),
+            Value::String(
+                match self.stage_leader {
+                    StageLeader::CapsLock => "capsLock",
+                    StageLeader::RightShift => "rightShift",
+                    StageLeader::Off => "off",
+                }
+                .to_owned(),
+            ),
+        );
         value.insert("stages".to_owned(), Value::Array(stages));
         Value::Object(value)
     }
 
     fn save(&self) -> Result<(), String> {
         let path = config_path();
-        let Some(parent) = path.parent() else { return Err("workspace config has no parent".to_owned()) };
+        let Some(parent) = path.parent() else {
+            return Err("workspace config has no parent".to_owned());
+        };
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         let temporary = path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(&self.value()).map_err(|error| error.to_string())?;
@@ -197,7 +243,11 @@ impl Config {
             }
         }
         for stage in &self.stages {
-            let name = if stage.name.is_empty() { format!("Stage {}", stage.letter.to_ascii_uppercase()) } else { stage.name.clone() };
+            let name = if stage.name.is_empty() {
+                format!("Stage {}", stage.letter.to_ascii_uppercase())
+            } else {
+                stage.name.clone()
+            };
             if valid_field(&name) {
                 output.push_str(&format!("stage\t{}\t{name}\n", stage.letter));
             }
@@ -213,11 +263,15 @@ pub fn snapshot() -> String {
 
 /// Executes an app shortcut or restores a saved workspace.
 pub fn activate(kind: &str, letter: &str) -> Result<(), String> {
-    let Some(letter) = single_letter(letter) else { return Err("workspace key must be a letter".to_owned()) };
+    let Some(letter) = single_letter(letter) else {
+        return Err("workspace key must be a letter".to_owned());
+    };
     let config = Config::load();
     match kind {
         "app" => {
-            let Some(app) = config.assignments.get(&letter) else { return Err("workspace app shortcut not found".to_owned()) };
+            let Some(app) = config.assignments.get(&letter) else {
+                return Err("workspace app shortcut not found".to_owned());
+            };
             switch_app(app, false, 0, &config);
             Ok(())
         }
@@ -247,7 +301,10 @@ fn config_path() -> PathBuf {
     if let Some(path) = std::env::var_os("BBAR_WORKSPACE_CONFIG") {
         return PathBuf::from(path);
     }
-    dirs::config_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config")).join("bbar").join(CONFIG_FILE)
+    dirs::config_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config"))
+        .join("bbar")
+        .join(CONFIG_FILE)
 }
 
 fn migrate_legacy(path: &Path) -> Option<Value> {
@@ -265,17 +322,30 @@ fn migrate_legacy(path: &Path) -> Option<Value> {
 /// assignment is pressed, so ordinary Command shortcuts continue untouched.
 pub fn start() -> Option<Watcher> {
     let (stop, wake) = mpsc::channel();
-    std::thread::Builder::new().name("bbar-workspaces".to_owned()).spawn(move || watch(wake)).ok()?;
+    std::thread::Builder::new()
+        .name("bbar-workspaces".to_owned())
+        .spawn(move || watch(wake))
+        .ok()?;
     Some(Watcher { stop })
 }
 
 fn watch(stop: Receiver<()>) {
     let config = Config::load();
-    let state = Box::new(TapState::new(config, config_path().metadata().and_then(|metadata| metadata.modified()).ok()));
+    let state = Box::new(TapState::new(
+        config,
+        config_path()
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok(),
+    ));
     let state = Box::into_raw(state);
-    let mask = [CGEventType::KeyDown, CGEventType::KeyUp, CGEventType::FlagsChanged]
-        .into_iter()
-        .fold(0_u64, |mask, kind| mask | (1_u64 << kind as u32));
+    let mask = [
+        CGEventType::KeyDown,
+        CGEventType::KeyUp,
+        CGEventType::FlagsChanged,
+    ]
+    .into_iter()
+    .fold(0_u64, |mask, kind| mask | (1_u64 << kind as u32));
     let tap = unsafe {
         CGEventTapCreate(
             CGEventTapLocation::Session,
@@ -287,28 +357,44 @@ fn watch(stop: Receiver<()>) {
         )
     };
     if tap.is_null() {
-        unsafe { drop(Box::from_raw(state)); }
+        unsafe {
+            drop(Box::from_raw(state));
+        }
         return;
     }
     let port = unsafe { CFMachPort::wrap_under_create_rule(tap) };
     let Some(source) = port.create_runloop_source(0).ok() else {
-        unsafe { drop(Box::from_raw(state)); }
+        unsafe {
+            drop(Box::from_raw(state));
+        }
         return;
     };
     let runloop = CFRunLoop::get_current();
     runloop.add_source(&source, unsafe { kCFRunLoopDefaultMode });
-    unsafe { CGEventTapEnable(port.as_concrete_TypeRef(), true); }
+    unsafe {
+        CGEventTapEnable(port.as_concrete_TypeRef(), true);
+    }
     loop {
-        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, Duration::from_millis(100), false);
-        unsafe { (&mut *state).refresh_config(); }
-        unsafe { CGEventTapEnable(port.as_concrete_TypeRef(), true); }
+        CFRunLoop::run_in_mode(
+            unsafe { kCFRunLoopDefaultMode },
+            Duration::from_millis(100),
+            false,
+        );
+        unsafe {
+            (&mut *state).refresh_config();
+        }
+        unsafe {
+            CGEventTapEnable(port.as_concrete_TypeRef(), true);
+        }
         match stop.try_recv() {
             Ok(()) | Err(TryRecvError::Disconnected) => break,
             Err(TryRecvError::Empty) => {}
         }
     }
     runloop.remove_source(&source, unsafe { kCFRunLoopDefaultMode });
-    unsafe { drop(Box::from_raw(state)); }
+    unsafe {
+        drop(Box::from_raw(state));
+    }
 }
 
 struct TapState {
@@ -318,27 +404,50 @@ struct TapState {
     consumed: HashSet<u16>,
     active_letter: Option<char>,
     active_stage: Option<char>,
+    leader_down: bool,
     cycle_index: HashMap<char, usize>,
     config_mtime: Option<SystemTime>,
 }
 
 impl TapState {
     fn new(config: Config, config_mtime: Option<SystemTime>) -> Self {
-        Self { config, right_command: false, stage_armed_until: None, consumed: HashSet::new(), active_letter: None, active_stage: None, cycle_index: HashMap::new(), config_mtime }
-    }
-
-    fn refresh_config(&mut self) {
-        let modified = config_path().metadata().and_then(|metadata| metadata.modified()).ok();
-        if modified != self.config_mtime {
-            self.config = Config::load();
-            self.config_mtime = config_path().metadata().and_then(|metadata| metadata.modified()).ok();
+        Self {
+            config,
+            right_command: false,
+            stage_armed_until: None,
+            consumed: HashSet::new(),
+            active_letter: None,
+            active_stage: None,
+            leader_down: false,
+            cycle_index: HashMap::new(),
+            config_mtime,
         }
     }
 
-    fn handle(&mut self, kind: CGEventType, key: u16, flags: CGEventFlags) -> bool {
+    fn refresh_config(&mut self) {
+        let modified = config_path()
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        if modified != self.config_mtime {
+            self.config = Config::load();
+            self.config_mtime = config_path()
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok();
+        }
+    }
+
+    fn handle(
+        &mut self,
+        kind: CGEventType,
+        key: u16,
+        flags: CGEventFlags,
+        autorepeat: bool,
+    ) -> bool {
         match kind {
             CGEventType::FlagsChanged if key == RIGHT_COMMAND => {
-                let down = flags.contains(CGEventFlags::CGEventFlagCommand);
+                let down = flags.bits() & 0x10 != 0;
                 self.right_command = down;
                 if !down {
                     self.active_letter = None;
@@ -349,26 +458,62 @@ impl TapState {
                 // reach the frontmost application unchanged.
                 false
             }
-            CGEventType::FlagsChanged if key == CAPS_LOCK && self.config.stage_leader == StageLeader::CapsLock => {
-                if flags.contains(CGEventFlags::CGEventFlagAlphaShift) {
-                    self.stage_armed_until = Some(Instant::now() + Duration::from_secs(3));
+            CGEventType::FlagsChanged
+                if (key == CAPS_LOCK && self.config.stage_leader == StageLeader::CapsLock)
+                    || (key == RIGHT_SHIFT
+                        && self.config.stage_leader == StageLeader::RightShift) =>
+            {
+                let active = !self.config.assignments.is_empty() || !self.config.stages.is_empty();
+                if !active {
+                    self.leader_down = false;
+                    self.stage_armed_until = None;
+                    return false;
                 }
-                true
+                let down = if key == CAPS_LOCK {
+                    flags.contains(CGEventFlags::CGEventFlagAlphaShift)
+                } else {
+                    flags.contains(CGEventFlags::CGEventFlagShift)
+                };
+                if down {
+                    self.stage_armed_until = Some(Instant::now() + Duration::from_secs(3));
+                    self.leader_down = true;
+                    true
+                } else if self.leader_down {
+                    self.leader_down = false;
+                    true
+                } else {
+                    false
+                }
             }
             CGEventType::KeyUp if self.consumed.remove(&key) => true,
-            CGEventType::KeyDown => self.key_down(key),
+            CGEventType::KeyDown => self.key_down(key, autorepeat),
             _ => false,
         }
     }
 
-    fn key_down(&mut self, key: u16) -> bool {
+    fn key_down(&mut self, key: u16, autorepeat: bool) -> bool {
+        if autorepeat && self.consumed.contains(&key) {
+            return true;
+        }
         if self.right_command {
-            let Some(letter) = letter_for_key(key) else { return false };
-            let Some(app) = self.config.assignments.get(&letter).cloned() else { return false };
+            let Some(letter) = letter_for_key(key) else {
+                return false;
+            };
+            let Some(app) = self.config.assignments.get(&letter).cloned() else {
+                return false;
+            };
+            if autorepeat {
+                self.consumed.insert(key);
+                return true;
+            }
             let repeated = self.active_letter == Some(letter);
             self.active_letter = Some(letter);
             let index = self.cycle_index.entry(letter).or_default();
-            if repeated { *index += 1; } else { *index = 0; }
+            if repeated {
+                *index += 1;
+            } else {
+                *index = 0;
+            }
             let cycle_index = *index;
             let config = self.config.clone();
             std::thread::spawn(move || switch_app(&app, repeated, cycle_index, &config));
@@ -383,19 +528,39 @@ impl TapState {
             self.stage_armed_until = None;
             match key {
                 KEY_EQUAL => {
+                    self.consumed.insert(key);
+                    if autorepeat {
+                        return true;
+                    }
                     let config = self.config.clone();
                     std::thread::spawn(move || save_stage(config));
                     return true;
                 }
                 KEY_MINUS => {
+                    self.consumed.insert(key);
                     let config = self.config.clone();
                     let active = self.active_stage;
+                    self.active_stage = None;
+                    if autorepeat {
+                        return true;
+                    }
                     std::thread::spawn(move || close_active_stage(active, config));
                     return true;
                 }
                 _ => {
-                    let Some(letter) = letter_for_key(key) else { return false };
-                    if self.config.stages.iter().any(|stage| stage.letter == letter) {
+                    let Some(letter) = letter_for_key(key) else {
+                        return false;
+                    };
+                    if self
+                        .config
+                        .stages
+                        .iter()
+                        .any(|stage| stage.letter == letter)
+                    {
+                        self.consumed.insert(key);
+                        if autorepeat {
+                            return true;
+                        }
                         self.active_stage = Some(letter);
                         let config = self.config.clone();
                         std::thread::spawn(move || restore_stage(letter, config));
@@ -408,14 +573,26 @@ impl TapState {
     }
 }
 
-unsafe extern "C" fn event_callback(_proxy: *const c_void, kind: CGEventType, event: CGEventRef, user_info: *mut c_void) -> CGEventRef {
+unsafe extern "C" fn event_callback(
+    _proxy: *const c_void,
+    kind: CGEventType,
+    event: CGEventRef,
+    user_info: *mut c_void,
+) -> CGEventRef {
     if event.is_null() || user_info.is_null() {
         return event;
     }
     let state = unsafe { &mut *(user_info.cast::<TapState>()) };
     let flags = unsafe { CGEventGetFlags(event) };
-    let key = unsafe { CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_KEYCODE) as u16 };
-    if state.handle(kind, key, flags) { ptr::null_mut() } else { event }
+    let key =
+        unsafe { CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_KEYCODE) as u16 };
+    let autorepeat =
+        unsafe { CGEventGetIntegerValueField(event, EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0 };
+    if state.handle(kind, key, flags, autorepeat) {
+        ptr::null_mut()
+    } else {
+        event
+    }
 }
 
 fn switch_app(app: &str, repeated: bool, index: usize, config: &Config) {
@@ -438,42 +615,77 @@ fn windows_for(target: &Path) -> Option<Vec<String>> {
     let mut windows = Vec::new();
     for line in others::list().lines() {
         let parts: Vec<_> = line.split('\t').collect();
-        if parts.len() != 4 { continue; }
+        if parts.len() != 4 {
+            continue;
+        }
         let path = Path::new(parts[3]);
         let target_path = Path::new(target.as_ref());
-        let same_app = path == target_path || desktop::app_around(parts[3]).is_some_and(|app| app == target_path);
-        if same_app { windows.push(parts[0].to_owned()); }
+        let same_app = path == target_path
+            || desktop::app_around(parts[3]).is_some_and(|app| app == target_path);
+        if same_app {
+            windows.push(parts[0].to_owned());
+        }
     }
     Some(windows)
 }
 
 fn open_named(app: &str) -> Result<(), String> {
     // Shortcuts accept either a display name or a bundle identifier.
-    let (flag, value) = if app.contains('.') && !app.contains('/') { ("-b", app) } else { ("-a", app) };
-    let status = std::process::Command::new("/usr/bin/open").args([flag, value]).status().map_err(|error| error.to_string())?;
-    status.success().then_some(()).ok_or_else(|| format!("could not open {app}"))
+    let (flag, value) = if app.contains('.') && !app.contains('/') {
+        ("-b", app)
+    } else {
+        ("-a", app)
+    };
+    let status = std::process::Command::new("/usr/bin/open")
+        .args([flag, value])
+        .status()
+        .map_err(|error| error.to_string())?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| format!("could not open {app}"))
 }
 
 fn restore_stage(letter: char, config: Config) {
-    let Some(stage) = config.stages.iter().find(|stage| stage.letter == letter) else { return };
+    let Some(stage) = config.stages.iter().find(|stage| stage.letter == letter) else {
+        return;
+    };
     for member in &stage.apps {
-        let result = desktop::target_of(&member.app).map(|path| desktop::open(&path)).unwrap_or_else(|| open_named(&member.app));
-        if result.is_err() { continue; }
+        let result = desktop::target_of(&member.app)
+            .map(|path| desktop::open(&path))
+            .unwrap_or_else(|| open_named(&member.app));
+        if result.is_err() {
+            continue;
+        }
         for item in &member.open {
             let item = expand_home(item);
-            let _ = std::process::Command::new("/usr/bin/open").arg(item).status();
+            let _ = std::process::Command::new("/usr/bin/open")
+                .arg(item)
+                .status();
         }
     }
     hide_unlisted_apps(stage);
 }
 
 fn hide_unlisted_apps(stage: &Stage) {
-    let keep: HashSet<_> = stage.apps.iter().map(|member| member.app.to_ascii_lowercase()).collect();
+    let keep: HashSet<_> = stage
+        .apps
+        .iter()
+        .map(|member| member.app.to_ascii_lowercase())
+        .collect();
     for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
-        if app.activationPolicy() != NSApplicationActivationPolicy::Regular { continue; }
-        let name = app.localizedName().map(|name| name.to_string().to_ascii_lowercase());
-        let bundle = app.bundleIdentifier().map(|bundle| bundle.to_string().to_ascii_lowercase());
-        if !name.as_ref().is_some_and(|name| keep.contains(name)) && !bundle.as_ref().is_some_and(|bundle| keep.contains(bundle)) {
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            continue;
+        }
+        let name = app
+            .localizedName()
+            .map(|name| name.to_string().to_ascii_lowercase());
+        let bundle = app
+            .bundleIdentifier()
+            .map(|bundle| bundle.to_string().to_ascii_lowercase());
+        if !name.as_ref().is_some_and(|name| keep.contains(name))
+            && !bundle.as_ref().is_some_and(|bundle| keep.contains(bundle))
+        {
             let _ = app.hide();
         }
     }
@@ -481,13 +693,30 @@ fn hide_unlisted_apps(stage: &Stage) {
 
 fn close_active_stage(active: Option<char>, config: Config) {
     let Some(active) = active else { return };
-    let Some(stage) = config.stages.into_iter().find(|stage| stage.letter == active) else { return };
-    let targets: Vec<_> = stage.apps.iter().filter_map(|member| desktop::target_of(&member.app)).collect();
-    if targets.len() != stage.apps.len() { return; }
+    let Some(stage) = config
+        .stages
+        .into_iter()
+        .find(|stage| stage.letter == active)
+    else {
+        return;
+    };
+    let targets: Vec<_> = stage
+        .apps
+        .iter()
+        .filter_map(|member| desktop::target_of(&member.app))
+        .collect();
+    if targets.len() != stage.apps.len() {
+        return;
+    }
     for line in others::list().lines() {
         let parts: Vec<_> = line.split('\t').collect();
-        if parts.len() != 4 { continue; }
-        if targets.iter().any(|target| Path::new(parts[3]) == *target || desktop::app_around(parts[3]).is_some_and(|app| app == target)) {
+        if parts.len() != 4 {
+            continue;
+        }
+        if targets.iter().any(|target| {
+            Path::new(parts[3]) == *target
+                || desktop::app_around(parts[3]).is_some_and(|app| app == target)
+        }) {
             let _ = others::close(parts[0]);
         }
     }
@@ -499,32 +728,82 @@ fn save_stage(mut config: Config) {
         .lines()
         .filter_map(|line| {
             let parts: Vec<_> = line.split('\t').collect();
-            if parts.len() != 4 { return None; }
-            let app = desktop::app_around(parts[3]).unwrap_or_else(|| Path::new(parts[3])).to_string_lossy().into_owned();
-            if !seen.insert(app.clone()) { return None; }
-            Some(StageApp { app, open: Vec::new() })
+            if parts.len() != 4 {
+                return None;
+            }
+            let app = desktop::app_around(parts[3])
+                .unwrap_or_else(|| Path::new(parts[3]))
+                .to_string_lossy()
+                .into_owned();
+            if !seen.insert(app.clone()) {
+                return None;
+            }
+            Some(StageApp {
+                app,
+                open: Vec::new(),
+            })
         })
         .collect::<Vec<_>>();
-    if apps.is_empty() { return; }
-    let letter = ('a'..='z').find(|letter| !config.stages.iter().any(|stage| stage.letter == *letter)).unwrap_or('a');
-    config.stages.push(Stage { letter, name: "Saved Workspace".to_owned(), apps });
+    if apps.is_empty() {
+        return;
+    }
+    let letter = ('a'..='z')
+        .find(|letter| !config.stages.iter().any(|stage| stage.letter == *letter))
+        .unwrap_or('a');
+    config.stages.push(Stage {
+        letter,
+        name: "Saved Workspace".to_owned(),
+        apps,
+    });
     let _ = config.save();
 }
 
 fn expand_home(path: &str) -> String {
-    path.strip_prefix("~/" ).map_or_else(|| path.to_owned(), |tail| dirs::home_dir().unwrap_or_default().join(tail).to_string_lossy().into_owned())
+    path.strip_prefix("~/").map_or_else(
+        || path.to_owned(),
+        |tail| {
+            dirs::home_dir()
+                .unwrap_or_default()
+                .join(tail)
+                .to_string_lossy()
+                .into_owned()
+        },
+    )
 }
 
 fn letter_for_key(key: u16) -> Option<char> {
     // ANSI US keycodes. This matches the physical letter keys used by the
     // former app and keeps the hot path allocation-free.
     const KEYS: &[(u16, char)] = &[
-        (0x00, 'a'), (0x0B, 'b'), (0x08, 'c'), (0x02, 'd'), (0x0E, 'e'), (0x03, 'f'), (0x05, 'g'),
-        (0x04, 'h'), (0x22, 'i'), (0x26, 'j'), (0x28, 'k'), (0x25, 'l'), (0x2E, 'm'), (0x2D, 'n'),
-        (0x1F, 'o'), (0x23, 'p'), (0x0C, 'q'), (0x0F, 'r'), (0x01, 's'), (0x11, 't'), (0x20, 'u'),
-        (0x09, 'v'), (0x0D, 'w'), (0x07, 'x'), (0x10, 'y'), (0x06, 'z'),
+        (0x00, 'a'),
+        (0x0B, 'b'),
+        (0x08, 'c'),
+        (0x02, 'd'),
+        (0x0E, 'e'),
+        (0x03, 'f'),
+        (0x05, 'g'),
+        (0x04, 'h'),
+        (0x22, 'i'),
+        (0x26, 'j'),
+        (0x28, 'k'),
+        (0x25, 'l'),
+        (0x2E, 'm'),
+        (0x2D, 'n'),
+        (0x1F, 'o'),
+        (0x23, 'p'),
+        (0x0C, 'q'),
+        (0x0F, 'r'),
+        (0x01, 's'),
+        (0x11, 't'),
+        (0x20, 'u'),
+        (0x09, 'v'),
+        (0x0D, 'w'),
+        (0x07, 'x'),
+        (0x10, 'y'),
+        (0x06, 'z'),
     ];
-    KEYS.iter().find_map(|(code, letter)| (*code == key).then_some(*letter))
+    KEYS.iter()
+        .find_map(|(code, letter)| (*code == key).then_some(*letter))
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -534,7 +813,12 @@ unsafe extern "C" {
         place: CGEventTapPlacement,
         options: CGEventTapOptions,
         events_of_interest: u64,
-        callback: unsafe extern "C" fn(*const c_void, CGEventType, CGEventRef, *mut c_void) -> CGEventRef,
+        callback: unsafe extern "C" fn(
+            *const c_void,
+            CGEventType,
+            CGEventRef,
+            *mut c_void,
+        ) -> CGEventRef,
         user_info: *const c_void,
     ) -> CFMachPortRef;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
@@ -557,10 +841,20 @@ mod tests {
     fn config_round_trips_assignments_and_stages() {
         let mut config = Config::default();
         config.assignments.insert('c', "Google Chrome".to_owned());
-        config.stages.push(Stage { letter: 'w', name: "Writing".to_owned(), apps: vec![StageApp { app: "Ghostty".to_owned(), open: vec!["~/notes".to_owned()] }] });
+        config.stages.push(Stage {
+            letter: 'w',
+            name: "Writing".to_owned(),
+            apps: vec![StageApp {
+                app: "Ghostty".to_owned(),
+                open: vec!["~/notes".to_owned()],
+            }],
+        });
         let round_trip = Config::from_value(config.value());
         assert_eq!(round_trip.assignments, config.assignments);
-        assert_eq!(round_trip.stages[0].apps[0].open, vec!["~/notes".to_owned()]);
+        assert_eq!(
+            round_trip.stages[0].apps[0].open,
+            vec!["~/notes".to_owned()]
+        );
     }
 
     #[test]
@@ -571,5 +865,86 @@ mod tests {
         let snapshot = config.snapshot();
         assert_eq!(snapshot.lines().next(), Some("app\tc\tGoogle Chrome"));
         assert!(snapshot.lines().all(|line| !line.contains(['\r', '\n'])));
+    }
+
+    #[test]
+    fn leader_only_arms_with_configured_actions() {
+        let mut state = TapState::new(Config::default(), None);
+        assert!(!state.handle(
+            CGEventType::FlagsChanged,
+            CAPS_LOCK,
+            CGEventFlags::CGEventFlagAlphaShift,
+            false,
+        ));
+
+        let mut config = Config::default();
+        config.assignments.insert('a', "App".to_owned());
+        let mut state = TapState::new(config, None);
+        assert!(state.handle(
+            CGEventType::FlagsChanged,
+            CAPS_LOCK,
+            CGEventFlags::CGEventFlagAlphaShift,
+            false,
+        ));
+        assert!(state.stage_armed_until.is_some());
+    }
+
+    #[test]
+    fn right_shift_leader_consumes_release() {
+        let mut config = Config {
+            stage_leader: StageLeader::RightShift,
+            ..Config::default()
+        };
+        config.stages.push(Stage {
+            letter: 'a',
+            ..Stage::default()
+        });
+        let mut state = TapState::new(config, None);
+        assert!(state.handle(
+            CGEventType::FlagsChanged,
+            RIGHT_SHIFT,
+            CGEventFlags::CGEventFlagShift,
+            false,
+        ));
+        assert!(state.handle(
+            CGEventType::FlagsChanged,
+            RIGHT_SHIFT,
+            CGEventFlags::default(),
+            false
+        ));
+    }
+
+    #[test]
+    fn stage_action_repeats_are_consumed_without_running_again() {
+        let mut config = Config::default();
+        config.stages.push(Stage {
+            letter: 'a',
+            ..Stage::default()
+        });
+        let mut state = TapState::new(config, None);
+        let _ = state.handle(
+            CGEventType::FlagsChanged,
+            CAPS_LOCK,
+            CGEventFlags::CGEventFlagAlphaShift,
+            false,
+        );
+        assert!(state.handle(
+            CGEventType::KeyDown,
+            KEY_EQUAL,
+            CGEventFlags::default(),
+            false
+        ));
+        assert!(state.handle(
+            CGEventType::KeyDown,
+            KEY_EQUAL,
+            CGEventFlags::default(),
+            true
+        ));
+        assert!(state.handle(
+            CGEventType::KeyUp,
+            KEY_EQUAL,
+            CGEventFlags::default(),
+            false
+        ));
     }
 }

@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
 
-use objc2::AnyThread;
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImageInterpolation, NSWorkspace};
+use objc2::AnyThread;
+use objc2_app_kit::{
+    NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext,
+    NSImageInterpolation, NSWorkspace,
+};
 use objc2_foundation::{NSData, NSFileManager, NSLocale, NSPoint, NSRect, NSSize, NSString, NSURL};
 
 /// The core opens an app by this name and its id, as Windows' shell does. Here the id is the path.
@@ -33,7 +36,10 @@ pub fn watch_launch() -> Arc<OnceLock<bool>> {
     // captured value is thread-safe. A nil queue reads the event synchronously on delivery.
     unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(NSApplicationDidFinishLaunchingNotification), None, None, &observe,
+            Some(NSApplicationDidFinishLaunchingNotification),
+            None,
+            None,
+            &observe,
         );
     }
     login
@@ -42,13 +48,24 @@ pub fn watch_launch() -> Arc<OnceLock<bool>> {
 /// Every app in the usual folders: a line of path, name and the same path.
 pub fn apps() -> String {
     let mut found = BTreeMap::new();
-    for folder in ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications"] {
+    for folder in [
+        "/Applications",
+        "/System/Applications",
+        "/System/Library/CoreServices/Applications",
+    ] {
         collect_apps(Path::new(folder), 2, &mut found);
     }
     collect_apps(&home().join("Applications"), 2, &mut found);
     // The other apps beside Finder are only for macOS.
-    add_app(Path::new("/System/Library/CoreServices/Finder.app"), &mut found);
-    found.iter().filter(|(path, name)| !path.contains(['\t', '\n']) && !name.contains(['\t', '\n'])).map(|(path, name)| format!("{path}\t{name}\t{path}\n")).collect()
+    add_app(
+        Path::new("/System/Library/CoreServices/Finder.app"),
+        &mut found,
+    );
+    found
+        .iter()
+        .filter(|(path, name)| !path.contains(['\t', '\n']) && !name.contains(['\t', '\n']))
+        .map(|(path, name)| format!("{path}\t{name}\t{path}\n"))
+        .collect()
 }
 
 /// Looks into folders of folders as well, because some programs come in one of their own.
@@ -66,18 +83,55 @@ fn collect_apps(folder: &Path, depth: u8, into: &mut BTreeMap<String, String>) {
 /// Adds an app with the name that Finder shows, which can differ from its file, as for Find My.
 fn add_app(path: &Path, into: &mut BTreeMap<String, String>) {
     let path = path.to_string_lossy().into_owned();
-    let name = NSFileManager::defaultManager().displayNameAtPath(&NSString::from_str(&path)).to_string();
+    let name = NSFileManager::defaultManager()
+        .displayNameAtPath(&NSString::from_str(&path))
+        .to_string();
     into.insert(path, name.trim_end_matches(".app").to_owned());
 }
 
 /// The `.app` that a file is in.
 pub fn app_around(file: &str) -> Option<&Path> {
-    Path::new(file).ancestors().find(|folder| folder.extension().is_some_and(|extension| extension == "app"))
+    Path::new(file).ancestors().find(|folder| {
+        folder
+            .extension()
+            .is_some_and(|extension| extension == "app")
+    })
 }
 
 /// The app behind a name of the core.
 pub fn target_of(name: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(named(name))).filter(|path| path.exists())
+    let candidate = PathBuf::from(named(name));
+    if candidate.exists() {
+        return Some(candidate);
+    }
+    let wanted = name.strip_prefix(APPS).unwrap_or(name);
+    for line in apps().lines() {
+        let mut fields = line.split('\t');
+        let path = fields.next()?;
+        let display = fields.next().unwrap_or_default();
+        if display.eq_ignore_ascii_case(wanted) || path.eq_ignore_ascii_case(wanted) {
+            return Some(PathBuf::from(path));
+        }
+    }
+    // Spotlight resolves bundle identifiers even when an application is not running.
+    let query = format!(
+        "kMDItemCFBundleIdentifier == '{}'",
+        wanted.replace('\'', "\\'")
+    );
+    let output = Command::new("/usr/bin/mdfind")
+        .args(["-onlyin", "/", &query])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find(|line| line.ends_with(".app"))
+                .map(PathBuf::from)
+        })
+        .flatten()
 }
 
 fn home() -> PathBuf {
@@ -85,10 +139,14 @@ fn home() -> PathBuf {
 }
 
 /// A tab-separated snapshot of bbar's native app shortcuts and workspaces.
-pub fn workspaces_snapshot() -> String { crate::workspace::snapshot() }
+pub fn workspaces_snapshot() -> String {
+    crate::workspace::snapshot()
+}
 
 /// Activates a native app shortcut or restores a saved workspace.
-pub fn workspace(kind: &str, letter: &str) -> Result<(), String> { crate::workspace::activate(kind, letter) }
+pub fn workspace(kind: &str, letter: &str) -> Result<(), String> {
+    crate::workspace::activate(kind, letter)
+}
 
 /// The core names folders and settings as Windows does. This is what they are here.
 fn named(target: &str) -> String {
@@ -123,10 +181,18 @@ pub fn icon(name: &str, side: u32) -> Option<Vec<u8>> {
         return None;
     }
     autoreleasepool(|_| {
-        let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&path.to_string_lossy()));
+        let image = NSWorkspace::sharedWorkspace()
+            .iconForFile(&NSString::from_str(&path.to_string_lossy()));
         let from = DRAWN.max(side);
         // The file's own picture has 1024 pixels, and a screen of those would take a gigabyte.
-        let pixels = drawn(from, from, |all| image.drawInRect_fromRect_operation_fraction(all, NSRect::ZERO, NSCompositingOperation::Copy, 1.0))?;
+        let pixels = drawn(from, from, |all| {
+            image.drawInRect_fromRect_operation_fraction(
+                all,
+                NSRect::ZERO,
+                NSCompositingOperation::Copy,
+                1.0,
+            )
+        })?;
         crate::icons::fit(from as usize, from as usize, &pixels, side as usize)
     })
 }
@@ -160,7 +226,10 @@ fn drawn(width: u32, height: u32, draw: impl FnOnce(NSRect)) -> Option<Vec<u8>> 
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&context));
     context.setImageInterpolation(NSImageInterpolation::High);
-    draw(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(f64::from(width), f64::from(height))));
+    draw(NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(f64::from(width), f64::from(height)),
+    ));
     context.flushGraphics();
     NSGraphicsContext::restoreGraphicsState_class();
     // SAFETY: as above, and nobody draws anymore.
@@ -180,10 +249,17 @@ fn drawn(width: u32, height: u32, draw: impl FnOnce(NSRect)) -> Option<Vec<u8>> 
 pub fn picture(png: &[u8], most: u32) -> Option<(u32, u32, Vec<u8>)> {
     objc2::rc::autoreleasepool(|_| {
         let rep = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(png))?;
-        let (width, height) = (u32::try_from(rep.pixelsWide()).ok()?, u32::try_from(rep.pixelsHigh()).ok()?);
+        let (width, height) = (
+            u32::try_from(rep.pixelsWide()).ok()?,
+            u32::try_from(rep.pixelsHigh()).ok()?,
+        );
         let by = width.max(height).div_ceil(most).max(1);
         let (width, height) = ((width / by).max(1), (height / by).max(1));
-        Some((width, height, drawn(width, height, |all| _ = rep.drawInRect(all))?))
+        Some((
+            width,
+            height,
+            drawn(width, height, |all| _ = rep.drawInRect(all))?,
+        ))
     })
 }
 
@@ -220,7 +296,10 @@ pub fn has_decimal_comma() -> bool {
 
 /// The code of the user's own currency.
 pub fn currency() -> String {
-    NSLocale::currentLocale().currencyCode().map(|code| code.to_string()).unwrap_or_default()
+    NSLocale::currentLocale()
+        .currencyCode()
+        .map(|code| code.to_string())
+        .unwrap_or_default()
 }
 
 /// Gets a script ready to run. The Dock and the login start programs with the folders of macOS only, where neither
@@ -243,8 +322,14 @@ pub fn written(bytes: &[u8]) -> String {
 
 /// What is at an address, or nothing. The request says nothing about the user.
 pub fn get(address: &str) -> String {
-    let answer = Command::new("/usr/bin/curl").args(["--silent", "--fail", "--max-time", "10", address]).output();
-    answer.ok().filter(|answer| answer.status.success()).map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned()).unwrap_or_default()
+    let answer = Command::new("/usr/bin/curl")
+        .args(["--silent", "--fail", "--max-time", "10", address])
+        .output();
+    answer
+        .ok()
+        .filter(|answer| answer.status.success())
+        .map(|answer| String::from_utf8_lossy(&answer.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// Opens a file, a folder, an app or an address.
@@ -257,14 +342,27 @@ pub fn reveal(path: &Path) -> Result<(), String> {
 }
 
 pub fn terminal_here(path: &Path) -> Result<(), String> {
-    let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
-    run("/usr/bin/open", &["-a", "Terminal", &folder.to_string_lossy()])
+    let folder = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    run(
+        "/usr/bin/open",
+        &["-a", "Terminal", &folder.to_string_lossy()],
+    )
 }
 
 /// Shows what Finder calls Get Info.
 pub fn properties(path: &Path) -> Result<(), String> {
-    let path = path.to_string_lossy().replace('\\', r"\\").replace('"', "\\\"");
-    tell("Finder", &format!("open information window of (POSIX file \"{path}\" as alias)"))?;
+    let path = path
+        .to_string_lossy()
+        .replace('\\', r"\\")
+        .replace('"', "\\\"");
+    tell(
+        "Finder",
+        &format!("open information window of (POSIX file \"{path}\" as alias)"),
+    )?;
     tell("Finder", "activate")
 }
 
@@ -272,20 +370,32 @@ pub fn properties(path: &Path) -> Result<(), String> {
 pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     for path in paths {
         let path = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&path, None).map_err(|error| error.localizedDescription().to_string())?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&path, None)
+            .map_err(|error| error.localizedDescription().to_string())?;
     }
     Ok(())
 }
 
 /// Asks another program for something, for which macOS asks the user the first time.
 fn tell(program: &str, what: &str) -> Result<(), String> {
-    run("/usr/bin/osascript", &["-e", &format!("tell application \"{program}\" to {what}")])
+    run(
+        "/usr/bin/osascript",
+        &["-e", &format!("tell application \"{program}\" to {what}")],
+    )
 }
 
 /// Runs a program of macOS. If it fails, what it says is the reason.
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
-    let output = Command::new(program).args(args).output().map_err(|error| error.to_string())?;
-    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()) }
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
 }
 
 #[cfg(test)]
@@ -295,15 +405,29 @@ mod tests {
     #[test]
     fn apps_have_the_name_that_finder_shows_and_an_icon() {
         let list = apps();
-        assert!(list.lines().count() > 10 && list.lines().all(|line| line.split('\t').count() == 3));
-        assert!(list.contains("/Finder.app\tFinder\t") && list.contains("/System/Applications/FindMy.app\tFind My\t"));
+        assert!(
+            list.lines().count() > 10 && list.lines().all(|line| line.split('\t').count() == 3)
+        );
+        assert!(
+            list.contains("/Finder.app\tFinder\t")
+                && list.contains("/System/Applications/FindMy.app\tFind My\t")
+        );
         // Also for a program inside of an app.
-        for name in [r"shell:AppsFolder\/System/Applications/TextEdit.app", "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"] {
+        for name in [
+            r"shell:AppsFolder\/System/Applications/TextEdit.app",
+            "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit",
+        ] {
             let pixels = icon(name, 30).unwrap();
             assert_eq!(pixels.len(), 30 * 30 * 4);
             let pixels = pixels.as_chunks::<4>().0;
-            assert!(pixels.iter().any(|pixel| pixel[3] != 0), "the icon is transparent");
-            assert!(pixels.windows(2).any(|pair| pair[0] != pair[1]), "the icon is a solid square");
+            assert!(
+                pixels.iter().any(|pixel| pixel[3] != 0),
+                "the icon is transparent"
+            );
+            assert!(
+                pixels.windows(2).any(|pair| pair[0] != pair[1]),
+                "the icon is a solid square"
+            );
         }
     }
 
