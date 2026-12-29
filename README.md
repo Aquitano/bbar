@@ -16,6 +16,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Files on all your drives, with searches such as `kind:image larger:5m`
 - Running programs and ports: `port 3000` shows who has it and can stop it
 - Clipboard history of the last 7 days
+- Emoji: `Search Emoji` finds them by English and German words, such as `heart` or `daumen hoch`
 - Snippets: `"email` and a space write your address in any program
 - Answers to `12*7+3`, `50 usd in chf`, `days until 24 dec` and `15:00 berlin in tokyo`
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
@@ -85,4 +86,4 @@ The result is in `dist/`. Keep the files there together.
 
 ## License
 
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). The list of emoji comes from [switchblade](https://github.com/anomalyco/switchblade) and has [its own licences](THIRD-PARTY.txt).

@@ -20,7 +20,7 @@ if (-not $runtime) { throw 'Install the MSVC toolchain: vcruntime140.dll is miss
 $folder = "$env:CARGO_TARGET_DIR\bbar"
 New-Item -ItemType Directory -Force $folder | Out-Null
 $built = 'bbar.exe', 'bbar_core.dll', 'blood-tree.exe', 'bloodtree.dll' | ForEach-Object { "$env:CARGO_TARGET_DIR\release\$_" }
-Copy-Item ($built + $runtime.FullName + 'README.md' + 'LICENSE') $folder
+Copy-Item ($built + $runtime.FullName + 'README.md' + 'LICENSE' + 'THIRD-PARTY.txt') $folder
 New-Item -ItemType Directory -Force "$folder\assets" | Out-Null
 Copy-Item assets\icon.png, assets\readme-screenshot.png "$folder\assets"
 foreach ($file in Get-ChildItem $folder | Where-Object Extension -in '.exe', '.dll') {
