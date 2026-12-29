@@ -9,20 +9,22 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows::Win32::Security::{GetSidSubAuthority, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
     VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+    EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
     SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PWSTR};
 
 use rune::ClipboardContent;
+use rune::clipboard::clipboard_read_format;
 
 use crate::desktop;
 
@@ -58,7 +60,9 @@ fn is_for_people(window: HWND) -> bool {
     // SAFETY: a window that is gone only makes these calls fail.
     unsafe {
         let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-        let is_main = style & WS_EX_APPWINDOW.0 != 0 || style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && GetWindow(window, GW_OWNER).is_err();
+        // Some programs give their window an owner that nobody ever sees.
+        let has_owner = GetWindow(window, GW_OWNER).is_ok_and(|owner| IsWindowVisible(owner).as_bool());
+        let is_main = style & WS_EX_APPWINDOW.0 != 0 || style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 && !has_owner;
         // Windows on other desktops and sleeping Store apps are visible, but nobody sees them.
         let mut cloaked = 0u32;
         _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
@@ -148,10 +152,62 @@ fn window_of(number: &str) -> Option<HWND> {
     number.parse::<isize>().ok().map(|number| HWND(number as *mut _))
 }
 
-pub fn is_ours_in_front() -> bool { front() == std::process::id() }
+pub fn is_ours_in_front() -> bool {
+    // SAFETY: the call takes nothing.
+    owner(unsafe { GetForegroundWindow() }) == std::process::id()
+}
 
-/// How much height the display with the mouse has for windows, in the same units as the layout.
-pub fn height_under_pointer() -> f32 {
+/// The taskbar, what opens from it, and the Start menu. They are only in front on the way to something else.
+const PASSING: [&str; 5] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow"];
+
+/// The number of the window in front, unless it is ours. There is none for the moment between two windows.
+pub fn in_front() -> Option<isize> {
+    // SAFETY: the call takes nothing.
+    let window = unsafe { GetForegroundWindow() };
+    (!window.is_invalid() && owner(window) != std::process::id()).then_some(window.0 as isize)
+}
+
+pub fn is_there(window: isize) -> bool {
+    // SAFETY: a window that is gone only makes the call fail.
+    unsafe { IsWindowVisible(HWND(window as *mut _)) }.as_bool()
+}
+
+/// Whether a window is one that people work in.
+pub fn stays(window: isize) -> bool {
+    let mut class = [0; 64];
+    // SAFETY: the call writes no more than `class` holds, and a window that is gone only makes it fail.
+    let len = unsafe { GetClassNameW(HWND(window as *mut _), &mut class) };
+    !PASSING.contains(&String::from_utf16_lossy(&class[..len as usize]).as_str())
+}
+
+/// How much a process may do: 0x2000 for most, and 0x3000 for an administrator.
+fn rights(process: u32) -> Option<u32> {
+    // SAFETY: the handles are closed again, and `label` has room for the structure and the id that it points to.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let mut token = HANDLE::default();
+        let opened = OpenProcessToken(handle, TOKEN_QUERY, &raw mut token);
+        _ = CloseHandle(handle);
+        opened.ok()?;
+        let mut label = [0u64; 16];
+        let read = GetTokenInformation(token, TokenIntegrityLevel, Some(label.as_mut_ptr().cast()), size_of_val(&label) as u32, &mut 0);
+        _ = CloseHandle(token);
+        read.ok()?;
+        Some(*GetSidSubAuthority((*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid, 0))
+    }
+}
+
+/// Why Windows would drop the keys for a window without a word: its program has more rights than bbar.
+pub fn refusal(window: isize) -> Option<String> {
+    let window = HWND(window as *mut _);
+    (rights(owner(window)) > rights(std::process::id())).then(|| {
+        let name = program(window).map_or_else(|| "This program".to_owned(), |file| name(&file));
+        format!("{name} has administrator rights. Press Ctrl+V there yourself")
+    })
+}
+
+/// How much height the display with the mouse has for windows, in the same units as the layout, and its scale.
+pub fn display_under_pointer() -> (f32, f32) {
     let mut at = POINT::default();
     let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let (mut across, mut down) = (96, 96);
@@ -160,17 +216,12 @@ pub fn height_under_pointer() -> f32 {
         _ = GetCursorPos(&raw mut at);
         let display = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
         if !GetMonitorInfoW(display, &raw mut about).as_bool() {
-            return f32::MAX;
+            return (f32::MAX, 1.0);
         }
         _ = GetDpiForMonitor(display, MDT_EFFECTIVE_DPI, &raw mut across, &raw mut down);
     }
-    (about.rcWork.bottom - about.rcWork.top) as f32 * 96.0 / down as f32
-}
-
-/// The program in front, or 0 for the moment between two windows.
-fn front() -> u32 {
-    // SAFETY: the call takes nothing.
-    owner(unsafe { GetForegroundWindow() })
+    let scale = down as f32 / 96.0;
+    ((about.rcWork.bottom - about.rcWork.top) as f32 / scale, scale)
 }
 
 // The clipboard
@@ -190,22 +241,31 @@ pub fn clipboard_number() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-pub fn empty_clipboard() {
-    // SAFETY: the clipboard is only emptied and closed if it opened.
-    unsafe {
-        if OpenClipboard(None).is_ok() {
-            _ = EmptyClipboard();
-            _ = CloseClipboard();
+/// Empties the clipboard if it still has this number.
+pub fn empty_clipboard(number: u32) {
+    for _ in 0..10 {
+        // SAFETY: the clipboard is only emptied and closed if it opened.
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                // Whoever had it open may have copied something.
+                if clipboard_number() == number {
+                    _ = EmptyClipboard();
+                }
+                _ = CloseClipboard();
+                return;
+            }
         }
+        sleep(Duration::from_millis(10));
     }
 }
 
 /// Whether the program that copied this asks others not to keep it, as password managers do.
-///
-/// The last format can also allow it, but only programs that care set it at all.
 pub fn is_private() -> bool {
     // SAFETY: the names outlive the calls, and an id that is not there is just not available.
-    PRIVATE.into_iter().any(|format| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(&HSTRING::from(format))) }.is_ok())
+    let is_there = |format: &&str| unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(&HSTRING::from(*format))) }.is_ok();
+    // The last one can also allow it, with a 1.
+    let is_allowed = || clipboard_read_format(PRIVATE[2]).is_some_and(|value| value.starts_with(&1u32.to_le_bytes()));
+    PRIVATE[..2].iter().any(is_there) || is_there(&PRIVATE[2]) && !is_allowed()
 }
 
 /// The name of the program that copied last.
@@ -226,6 +286,9 @@ fn send(keys: &[INPUT]) {
     unsafe { SendInput(keys, size_of::<INPUT>() as i32) };
 }
 
+/// A key that no keyboard has and Windows gives no meaning.
+const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
 /// Lets go of keys that the user still holds from a hotkey, or `Ctrl+V` would be `Ctrl+Shift+V`.
 fn release_held() {
     let is_held = |code: &VIRTUAL_KEY| {
@@ -233,20 +296,31 @@ fn release_held() {
         unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 }
     };
     let ups: Vec<INPUT> = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().filter(is_held).map(|code| key(code, 0, KEYEVENTF_KEYUP)).collect();
-    send(&ups);
+    if !ups.is_empty() {
+        // Alt or Win on its own opens a menu, so another key has to come before it is let go.
+        send(&[key(UNUSED, 0, KEYBD_EVENT_FLAGS(0)), key(UNUSED, 0, KEYEVENTF_KEYUP)]);
+        send(&ups);
+    }
 }
 
-/// Presses `Ctrl+V` as soon as another program is in front.
-pub fn paste() {
+/// Presses `Ctrl+V` once the window with this number is in front, or without a number the first one that is.
+/// If the user has gone somewhere else, nothing happens.
+pub fn paste(target: Option<isize>) {
     let start = Instant::now();
-    while [0, std::process::id()].contains(&front()) {
+    let window = loop {
+        if let Some(window) = in_front().filter(|&window| target.map_or_else(|| stays(window), |target| target == window)) {
+            break window;
+        }
         if start.elapsed() > Duration::from_secs(1) {
             return;
         }
         sleep(Duration::from_millis(5));
-    }
+    };
     // The window gets the focus a moment before the field in it.
     sleep(Duration::from_millis(30));
+    if in_front() != Some(window) {
+        return;
+    }
     release_held();
     let none = KEYBD_EVENT_FLAGS(0);
     send(&[key(VK_CONTROL, 0, none), key(VK_V, 0, none), key(VK_V, 0, KEYEVENTF_KEYUP), key(VK_CONTROL, 0, KEYEVENTF_KEYUP)]);
@@ -269,7 +343,13 @@ mod tests {
 
     #[test]
     fn a_display_has_a_height() {
-        assert!((300.0..10_000.0).contains(&height_under_pointer()));
+        let (height, scale) = display_under_pointer();
+        assert!((300.0..10_000.0).contains(&height) && (1.0..=5.0).contains(&scale));
+    }
+
+    #[test]
+    fn rights_can_be_compared() {
+        assert!(rights(std::process::id()).is_some_and(|rights| (0x1000..=0x4000).contains(&rights)));
     }
 
     #[test]

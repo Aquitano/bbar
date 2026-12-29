@@ -20,8 +20,8 @@ pub const PANEL_FIELD: &str = "action-query";
 pub const PANEL_LIST: &str = "actions";
 pub const PREVIEW: &str = "preview";
 
-/// Fast typing asks blood-tree once, and nobody feels this wait.
-const PAUSE: Duration = Duration::from_millis(40);
+/// Letters that come at once ask blood-tree once. It answers most searches in 5 to 10 ms, so each other letter can ask.
+const PAUSE: Duration = Duration::from_millis(10);
 /// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
 const FRESH: Duration = Duration::from_secs(60);
 /// As long as Windows waits for the second click of two.
@@ -45,6 +45,8 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
+    /// The window that was in front before bbar, which is where to paste.
+    before: Option<isize>,
     /// Whether the core wants to know what is copied. It says so at the start.
     follows: bool,
     /// When something was clicked last.
@@ -94,6 +96,7 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
+            before: None,
             follows: false,
             pressed: None,
             hotkey: None,
@@ -121,11 +124,12 @@ impl State {
     pub fn listen_to_all(&mut self, tx: &mut Tx) {
         if let Some(app) = self.app.clone() {
             self.typist = Watcher::start(move |letters, text| {
+                let target = others::in_front();
                 others::erase(letters);
                 if text.len() <= LONGEST_TYPED && !text.contains(['\n', '\r']) {
                     others::write(&text);
                 } else {
-                    app.update(move |s, tx| s.lend(text, tx));
+                    app.update(move |s, tx| s.lend(text, target, tx));
                 }
             });
         }
@@ -149,6 +153,9 @@ impl State {
             if let Some(answer) = answer {
                 self.on(event, &answer, tx);
                 is_new = true;
+                if event == "apps" {
+                    self.fetch_icons();
+                }
             }
         }
         if let Some(picture) = self.pictures.take()
@@ -158,6 +165,15 @@ impl State {
             is_new = true;
         }
         is_new
+    }
+
+    /// Asks for the icons of the rows in sight. The first time the window opens they would come after it.
+    fn fetch_icons(&self) {
+        let Some(shell) = &self.shell else { return };
+        let (_, scale) = others::display_under_pointer();
+        for row in self.model.rows.iter().take(theme::ROWS) {
+            shell.of(row, scale);
+        }
     }
 
     /// Tells the core about an event and does what it says. Returns whether a key is used up.
@@ -283,11 +299,15 @@ impl State {
     fn run_script(&self, [file, runner, output, title]: [String; 4]) {
         desktop::let_others_in_front();
         let Some(app) = self.app.clone() else { return };
+        let before = self.before;
         std::thread::spawn(move || {
             let result = scripts::run(Path::new(&file), &runner, !output.is_empty());
             app.update(move |s, tx| match result {
                 Ok(_) if output.is_empty() => {}
-                Ok(text) => _ = s.on("wrote", &format!("{output}\t{title}\n{text}"), tx),
+                Ok(text) => {
+                    s.before = before;
+                    s.on("wrote", &format!("{output}\t{title}\n{text}"), tx);
+                }
                 Err(error) => {
                     s.show(tx);
                     s.on("failed", &format!("{title} did not work. {error}"), tx);
@@ -324,7 +344,7 @@ impl State {
         });
     }
 
-    /// Puts something on the clipboard, and pastes it into the program that is in front then.
+    /// Puts something on the clipboard, and pastes it into the window that was in front before.
     fn put(&mut self, is_paste: bool, kind: &str, file: &str, text: &str, tx: &mut Tx) {
         let content = match kind {
             "files" => ClipboardContent::default().with_files(text.lines().map(PathBuf::from)),
@@ -334,15 +354,32 @@ impl State {
             },
             _ => ClipboardContent::new(text),
         };
+        // After a slow script the user can be somewhere else, and then the text only waits on the clipboard.
+        let is_paste = is_paste && (self.before.is_none() || others::is_ours_in_front() || others::in_front() == self.before);
+        // It can be gone by now, as a menu or another launcher.
+        let target = self.before.filter(|&window| others::is_there(window));
+        let refusal = target.filter(|_| is_paste).and_then(others::refusal);
+        let is_paste = is_paste && refusal.is_none();
+        if let Some(target) = target.filter(|_| is_paste && !self.is_shown && others::is_ours_in_front()) {
+            // When a window hides, Windows picks the next one, and that can be another that always stays on top.
+            others::switch(&target.to_string());
+        }
         tx.copy_rich_then(content, move |_: &mut State, result, _| {
             if is_paste && result.is_ok() {
-                std::thread::spawn(others::paste);
+                std::thread::spawn(move || others::paste(target));
             }
         });
+        if let Some(refusal) = refusal {
+            let before = self.before;
+            self.show(tx);
+            // Showing it over itself knows none, and the user may try again.
+            self.before = before;
+            self.on("failed", &refusal, tx);
+        }
     }
 
     /// Pastes a text without leaving it on the clipboard or in the history.
-    fn lend(&mut self, text: String, tx: &mut Tx) {
+    fn lend(&mut self, text: String, target: Option<isize>, tx: &mut Tx) {
         tx.read_clipboard(move |s: &mut State, now, tx| {
             // A second snippet right after the first one finds that one on the clipboard.
             let before = s.lent.take().filter(|(number, _)| *number == others::clipboard_number()).map_or_else(|| now.clone(), |(_, before)| before);
@@ -351,7 +388,7 @@ impl State {
                 let number = others::clipboard_number();
                 s.lent = Some((number, before));
                 std::thread::spawn(move || {
-                    others::paste();
+                    others::paste(target);
                     std::thread::sleep(LENT);
                     app.update(move |s, tx| s.give_back(number, tx));
                 });
@@ -366,7 +403,7 @@ impl State {
             return;
         }
         if before.is_empty() {
-            others::empty_clipboard();
+            others::empty_clipboard(number);
         } else {
             // Whoever keeps a history has seen it before, or was not meant to.
             tx.copy_rich(others::private(before));
@@ -419,7 +456,12 @@ impl State {
     fn listen_for(&mut self, keys: &str, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
         let fired = keys.to_owned();
-        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| _ = s.on("fired", &fired, tx)).ok());
+        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| {
+            if !s.is_shown {
+                s.before = others::in_front();
+            }
+            s.on("fired", &fired, tx);
+        }).ok());
         match id {
             Some(id) => _ = self.shortcuts.insert(keys.to_owned(), id),
             None => _ = self.on("hotkey-taken", keys, tx),
@@ -463,6 +505,9 @@ impl State {
 
     pub fn show(&mut self, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
+        if !self.is_shown {
+            self.before = others::in_front().filter(|&window| others::stays(window));
+        }
         self.is_shown = true;
         self.windows.request((), |()| others::list());
         // The user can change it in Task Manager.
@@ -475,7 +520,7 @@ impl State {
         }
         tx.instant();
         tx.focus_when_shown(FIELD, false);
-        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::height_under_pointer() - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
+        app.place(DisplayTarget::UnderPointer, OverlayPlacement::Edge { edge: ScreenEdge::Top, margin: MARGIN.min(others::display_under_pointer().0 - theme::HEIGHT - theme::PAD).max(0.0), align: Align::Center, inset: 0.0 });
         app.open();
     }
 

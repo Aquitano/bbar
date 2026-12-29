@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Globalization::{CP_OEMCP, GetLocaleInfoEx, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL};
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HBITMAP};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_FileDescription, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx};
@@ -17,13 +18,20 @@ use windows::Win32::UI::Shell::{
     SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
-use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, Result, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result, w};
 
 /// The folder behind the Start menu's list. It holds desktop programs and Store apps alike.
 const APPS: &str = r"shell:AppsFolder";
 
 /// For programs that would open a console.
 pub const NO_WINDOW: u32 = 0x0800_0000;
+
+/// Makes a window of ours open and close at once, where Windows would fade it.
+pub fn stop_fading(window: isize) {
+    let yes = BOOL::from(true);
+    // SAFETY: the call reads one `BOOL`, which outlives it.
+    unsafe { _ = DwmSetWindowAttribute(HWND(window as *mut _), DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const yes).cast(), size_of::<BOOL>() as u32) };
+}
 
 /// Runs `work` with COM, which every thread has to start for itself.
 fn with_com<T>(work: impl FnOnce() -> T) -> T {

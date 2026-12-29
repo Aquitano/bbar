@@ -9,6 +9,7 @@ use rune::{Color, Icon, Image, ImageCache, Waker};
 
 use crate::core::Row;
 use crate::desktop;
+use crate::theme::ICON;
 
 macro_rules! glyphs {
     ($($name:literal $hue:expr, $body:literal)*) => {
@@ -142,10 +143,10 @@ impl Shell {
         self.cache.rgba(width, height, pixels)
     }
 
-    /// The icon of a row, if it is there already.
-    pub fn of(&self, row: &Row, side: u32) -> Option<Image> {
+    /// The icon of a row, if it is there already. If not, it is on its way.
+    pub fn of(&self, row: &Row, scale: f32) -> Option<Image> {
         let (key, name) = source(row)?;
-        let key = (key, side);
+        let key = (key, (ICON * scale).round() as u32);
         let mut icons = self.icons.borrow_mut();
         if let Some(image) = icons.get(&key) {
             return image.clone();
