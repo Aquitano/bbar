@@ -156,7 +156,7 @@ pub fn Session.model(s: Session) -> str {
     let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
     let flag = if s.is_error { "1" } else { "0" }
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\n"
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${label(s.bar.usage.hotkey)}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\n"
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
@@ -171,6 +171,13 @@ pub fn Session.model(s: Session) -> str {
         }
     }
     out
+}
+
+/// What stands in place of an empty list. Some lists only come a moment after their view, so those say nothing yet.
+priv fn Session.nothing(s: Session) -> str {
+    if !s.rows.is_empty() || s.prompt.is_some() { return "" }
+    let typed = first_line(s.query)
+    if !typed.is_empty() { "Nothing fits “$typed”" } else if s.view_name == "clips" { "What you copy shows up here" } else { "" }
 }
 
 /// The title of a row with the byte 1 around the letters that were typed, or nothing when there are none.

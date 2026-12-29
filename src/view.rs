@@ -29,6 +29,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(col().w(NARROW).min_w(NARROW).h_full().child(list(s, is_dark, scale)))
                 .child(el().w(1.0).h_full().fill(t.line))
                 .child(preview(s, shown, &t)),
+            None if !s.model.nothing.is_empty() => el().w_full().grow(1.0).center().px(PAD * 4.0).pb(SECTION_HEIGHT).child(text(s.model.nothing.clone()).font(DETAIL).color(t.weak).truncate()),
             None => list(s, is_dark, scale),
         })
         .child(line())
@@ -229,12 +230,13 @@ fn footer(s: &State, t: &Theme) -> El {
             .child(text(first.clone()).font(SMALL).color(t.text))
             .child(cap(icon(&RETURN, 13.0).color(t.weak), t))
     });
-    let more = button("open-actions", "Actions")
+    // Where Enter does nothing, there are no other actions either.
+    let more = (!first.is_empty()).then(|| button("open-actions", "Actions")
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.on("panel", "", tx);
         })
         .child(text("Actions").font(SMALL).color(t.weak))
-        .child(keys("ctrl+k", t.weak, t));
+        .child(keys("ctrl+k", t.weak, t)));
     row()
         .h(FOOTER_HEIGHT)
         .fill(t.footer)
@@ -246,8 +248,8 @@ fn footer(s: &State, t: &Theme) -> El {
         .children((!s.model.mode.is_empty()).then(|| cap(text(s.model.mode.clone()).font(KEYCAP).color(t.text), t).ml(PAD - 4.0)))
         .child(notice.ml(PAD - 4.0).grow(1.0).truncate())
         .children(main)
-        .child(el().w(1.0).h(14.0).fill(t.line))
-        .child(more)
+        .children(more.is_some().then(|| el().w(1.0).h(14.0).fill(t.line)))
+        .children(more)
 }
 
 fn cap(content: El, t: &Theme) -> El {

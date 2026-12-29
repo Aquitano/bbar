@@ -66,6 +66,8 @@ pub struct Model {
     pub hotkey: String,
     /// Shown at the bottom while letters are not typed.
     pub mode: String,
+    /// What stands in place of an empty list.
+    pub nothing: String,
     pub rows: Vec<Row>,
     pub actions: Vec<Action>,
     pub preview: Option<Preview>,
@@ -168,6 +170,7 @@ fn parse(text: &str) -> Model {
         main_action: next(),
         hotkey: next(),
         mode: next(),
+        nothing: next(),
         ..Model::default()
     };
     for line in lines {

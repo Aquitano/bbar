@@ -108,7 +108,7 @@ test "in Vim mode letters move, and i types again" {
     let _ = play(mut s, [("key", "space"), ("key", "j")])
     assert s.panel is .Some(p) && p.at == 1
     let _ = play(mut s, [("key", "h")])
-    assert s.panel.is_none() && s.model().contains("\tNORMAL\n")
+    assert s.panel.is_none() && s.model().contains("\tNORMAL\t")
     let _ = play(mut s, [("key", "i")])
     assert play(mut s, [("key", "j")]).is_empty()
     assert play(mut s, [("key", "escape"), ("key", "escape")]) == "used\nclear\nstop\nscroll\n"
