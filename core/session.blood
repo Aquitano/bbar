@@ -372,6 +372,9 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
     } else if keys == "ctrl+k" {
         out.push("used\n")
         if s.prompt.is_none() { s.open_panel(mut out) }
+    } else if slot_of(keys) is .Some(slot) {
+        out.push("used\n")
+        if slot <= s.rows.len() { s.at = slot - 1; s.act_first(mut out, now) }
     } else if keys == "escape" || keys == "backspace" && s.query.is_empty() && !s.has_draft() && (s.prompt.is_some() || !s.view_name.is_empty()) {
         out.push("used\n")
         s.go_back(mut out, now)
@@ -381,6 +384,12 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
             if a.keys == keys { out.push("used\n"); s.act(mut out, a.id, now); return }
         }
     }
+}
+
+/// Which row `ctrl+1` to `ctrl+9` open.
+priv fn slot_of(keys: str) -> Option<u64> {
+    if keys.len() != 6 || !keys.starts_with("ctrl+") || keys.byte(5) < '1' || keys.byte(5) > '9' { return .None }
+    .Some((keys.byte(5) - '0').to_u64())
 }
 
 /// The key that does the same without Vim, or nothing when that was all.
@@ -429,7 +438,7 @@ priv fn Session.vim(mut s: Session, mut out: str, keys: str, now: u64) -> str {
         "up" | "down" | "pageup" | "pagedown" | "enter" | "escape" => keys.clone()
         // Everything else would change the text. AltGr is Ctrl and Alt, and types signs such as @.
         _ => {
-            let is_ours = keys.starts_with("alt+") || keys == "ctrl+k" || keys == "ctrl+,"
+            let is_ours = keys.starts_with("alt+") || keys == "ctrl+k" || keys == "ctrl+," || slot_of(keys).is_some()
             if s.at < s.rows.len() { for a in s.actions_for(s.rows[s.at]) { if a.keys == keys { is_ours = true } } }
             if is_ours { keys.clone() } else { "" }
         }

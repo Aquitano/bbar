@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use blood_tree_engine::actions;
-use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
+use rune::{Align, AppHandle, ClipboardContent, DisplayTarget, Image, Key, KeyEvent, Latest, Modifier, OverlayPlacement, ScreenEdge, ShortcutId, TextEdit, Tray, Tx, Waker};
 use rune_notify::{Notification, Urgency};
 
 use crate::core::{self, Core, Model, Row, now};
@@ -27,6 +27,8 @@ pub const PREVIEW: &str = "preview";
 const PAUSE: Duration = Duration::from_millis(10);
 /// How old the list of apps may be when the window opens. Reading it takes a moment on another thread.
 const FRESH: Duration = Duration::from_secs(60);
+/// How long Ctrl is held before the rows show their numbers, so that Ctrl+K does not make them flash.
+const HELD: Duration = Duration::from_millis(300);
 /// As long as Windows waits for the second click of two.
 const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
@@ -69,6 +71,9 @@ pub struct State {
     pictures: Latest<Option<(u32, u32, Vec<u8>)>>,
     /// The number of the clipboard with a snippet on it, and what was there before.
     lent: Option<(u32, ClipboardContent)>,
+    /// When the rows show their numbers, while Ctrl is held for that, and whether they do.
+    numbers_due: Option<f64>,
+    pub has_numbers: bool,
     pub tray: Option<Tray>,
     /// Held while a thread waits for the next timer. Without it the thread ends.
     waits: Option<Arc<()>>,
@@ -118,6 +123,8 @@ impl State {
             picture: None,
             pictures: Latest::default(),
             lent: None,
+            numbers_due: None,
+            has_numbers: false,
             tray: None,
             waits: None,
         }
@@ -156,6 +163,10 @@ impl State {
     /// Takes in what other threads have finished. Returns whether something looks different now.
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut is_new = self.shell.as_mut().is_some_and(Shell::poll);
+        if self.numbers_due.take_if(|due| *due <= tx.clock()).is_some() {
+            self.has_numbers = true;
+            is_new = true;
+        }
         let mut apps = self.apps.take();
         if apps.as_ref().is_some_and(String::is_empty) {
             // Windows could not tell. The last list stays, and the next time the window opens asks again.
@@ -297,6 +308,13 @@ impl State {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        // Any other key means that Ctrl was for that one. AltGr is Ctrl and then Alt.
+        let is_ctrl = matches!(event.key, Key::Modifier { modifier: Modifier::ControlLeft | Modifier::ControlRight, pressed: true });
+        self.has_numbers = false;
+        self.numbers_due = (is_ctrl && !self.model.is_panel_open).then(|| tx.clock() + HELD.as_secs_f64());
+        if let Some(due) = self.numbers_due {
+            tx.wake_at(due);
+        }
         let kind = if tx.key_repeat() { "held" } else { "key" };
         keys(event, tx).is_some_and(|keys| self.on(kind, &keys, tx))
     }
@@ -608,6 +626,7 @@ impl State {
     /// Hides the window and forgets what was typed, so that the next time starts clean.
     fn hide(&mut self, tx: &mut Tx) {
         self.is_shown = false;
+        (self.numbers_due, self.has_numbers) = (None, false);
         self.query = field();
         self.search.cancel();
         self.on("hidden", "", tx);
@@ -850,5 +869,26 @@ mod tests {
             bbar.update(|s, tx| s.press("press", vim, tx));
         }
         assert_eq!(bbar.state.model.rows[vim].right, "On");
+    }
+
+    #[test]
+    fn the_numbers_come_once_ctrl_is_held_and_not_for_a_chord() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        bbar.set_modifier_keys(true);
+        bbar.frame(0.0);
+        let ctrl = |pressed| Key::Modifier { modifier: Modifier::ControlLeft, pressed };
+        let mut after = |keys: &[Key], frames: usize| {
+            for key in keys {
+                bbar.key(KeyEvent { key: key.clone(), mods: rune::Mods::NONE });
+            }
+            for _ in 0..frames {
+                bbar.frame(0.01);
+            }
+            bbar.update(|s, tx| _ = s.poll(tx));
+            bbar.state.has_numbers
+        };
+        assert!(!after(&[ctrl(true)], 20) && after(&[], 20) && !after(&[ctrl(false)], 50));
+        assert!(!after(&[ctrl(true), Key::Command(',')], 50));
     }
 }

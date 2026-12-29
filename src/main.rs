@@ -76,6 +76,8 @@ fn app() -> App<State> {
     // The processor draws this window as fast, and the graphics driver alone would take 100 MB.
     .cpu_first(CpuFirst::Only)
     .keep_running()
+    // Ctrl alone shows the numbers of the rows.
+    .modifier_keys()
     .on_window(|window| {
         let _ = window.with_raw_handle(|handle| {
             if let RawWindowHandle::Win32(handle) = handle.as_raw() {

@@ -89,9 +89,11 @@ fn height(s: &State, index: usize) -> f32 {
 fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
     let Some(item) = s.model.rows.get(index) else { return el() };
     let is_selected = index == s.model.selected;
+    // What Ctrl opens the row with.
+    let number = (s.has_numbers && index < 9).then(|| cap(text((index + 1).to_string()).font(KEYCAP).color(t.text), t));
     // An answer is a card, selected or not. As large as it is, it needs less light than a row.
     let (rest, selected) = if item.kind == "answer" { (t.hover, t.cap) } else { (Color::TRANSPARENT, t.selected) };
-    let body = if item.kind == "answer" { answer(item, t) } else { line(s, item, scale, is_selected, t) }
+    let body = if item.kind == "answer" { answer(item, t).children(number.map(|number| number.pin(None, Some(PAD), Some(PAD), None))) } else { line(s, item, scale, is_selected, number, t) }
         .role("option")
         .label(item.title.replace('\u{1}', ""))
         .a11y_selected(is_selected)
@@ -105,7 +107,7 @@ fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
     col().w_full().children(heading).child(body)
 }
 
-fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
+fn line(s: &State, item: &Row, scale: f32, is_selected: bool, number: Option<El>, t: &Theme) -> El {
     let kind = match item.kind.as_str() {
         "app" | "store" => "Application",
         "command" | "script" | "web" => "Command",
@@ -129,16 +131,20 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, t: &Theme) -> El {
         .center_y()
         .child(picture(s, item, scale, t))
         // The name comes first, and the path takes what is left.
-        .child(title(s, item, t).font(if is_file { DETAIL } else { TITLE }).truncate().shrink_by(0.0).max_w(if is_narrow { NARROW_NAME } else { NAME_WIDTH }))
+        .child(title(s, item, t).font(if is_file { DETAIL } else { TITLE }).truncate().shrink_by(0.0).max_w(match (is_narrow, &number) {
+            (true, None) => NARROW_NAME,
+            (true, Some(_)) => NARROW_NAME - KEY - 2.0 * GAP,
+            (false, _) => NAME_WIDTH,
+        }))
         .children((!item.tag.is_empty()).then(|| cap(text(item.tag.clone()).font(KEYCAP).color(weak), t)))
         // The end of a path says more than its middle.
         .child(if is_file { detail.truncate_middle() } else { detail.truncate() })
-        .child(match (item.kind.as_str(), item.right.as_str()) {
+        .child(number.unwrap_or_else(|| match (item.kind.as_str(), item.right.as_str()) {
             ("setting", "On") => switch(true, t),
             ("setting", "Off") => switch(false, t),
             ("setting" | "name", value) if !value.is_empty() => cap(text(value.to_owned()).font(KEYCAP).color(weak), t),
             _ => text(kind).font(KIND).color(faint),
-        })
+        }))
 }
 
 /// The letters that were typed stand out from the others.
@@ -245,7 +251,7 @@ fn footer(s: &State, t: &Theme) -> El {
 }
 
 fn cap(content: El, t: &Theme) -> El {
-    row().h(20.0).min_w(20.0).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
+    row().h(KEY).min_w(KEY).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
 }
 
 /// `ctrl+k` as keys to press.

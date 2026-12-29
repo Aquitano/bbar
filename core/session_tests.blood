@@ -287,3 +287,14 @@ test "files that stay keep their places when an answer comes, and so does the ch
     let _ = play(mut s, [("files", std.text.join(["C:\\${i}\\report.txt" for i in 0..20], "\n"))])
     assert s.panel.is_some() && s.rows[s.at].id == "C:\\x report.txt" && ids(s.rows, "Files").len() == 12
 }
+
+test "Ctrl and a number open that row, but not while the panel is open or a hotkey is asked for" {
+    let s = session()
+    let _ = play(mut s, [("typed", "note")])
+    let second = s.rows[1].title.clone()
+    assert play(mut s, [("key", "ctrl+2")]).ends_with("$second\n")
+    assert play(mut s, [("key", "ctrl+9")]) == "used\n"
+    assert play(mut s, [("key", "ctrl+k"), ("key", "ctrl+1")]).is_empty() && s.panel.is_some()
+    let _ = play(mut s, [("typed-action", "hotkey"), ("key", "enter")])
+    assert play(mut s, [("key", "ctrl+1")]) == "used\n" && s.is_recording() && s.is_error
+}

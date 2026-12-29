@@ -22,6 +22,8 @@ pub const NAME_WIDTH: f32 = 420.0;
 /// Between an icon and its text.
 pub const GAP: f32 = 12.0;
 pub const ICON: f32 = 24.0;
+/// The height of a key, and the width of one with a single letter.
+pub const KEY: f32 = 20.0;
 /// What the rows leave free above the footer.
 pub const REST: f32 = HEIGHT - SEARCH_HEIGHT - FOOTER_HEIGHT - 2.0 - ROWS as f32 * ROW_HEIGHT;
 /// Over how much of its end the list fades out. The next row has nothing to show there yet.
