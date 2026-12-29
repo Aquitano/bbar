@@ -3,7 +3,7 @@
 use rune::{Anim, Chord, Color, Cx, El, GrowthSpec, ScrollFade, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text, text_input};
 
 use crate::core::Row;
-use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
+use crate::icons::{self, ARROW, BACK, MARK, RETURN, SEARCH};
 use crate::state::{FIELD, LIST, PANEL_FIELD, PANEL_LIST, State};
 use crate::preview::preview;
 use crate::theme::*;
@@ -13,10 +13,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = theme(is_dark);
     let scale = cx.env().scale;
     let line = || el().w_full().h(1.0).fill(t.line);
-    col()
+    #[cfg(target_os = "macos")]
+    let surface = col().system_material(rune::SystemMaterial::Popover).fill(t.background.alpha(0.72));
+    #[cfg(windows)]
+    let surface = col().fill(t.background);
+    surface
         .w_full()
         .h_full()
-        .fill(t.background)
         // Else a row that the mouse has left fades out.
         .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
         .child(search(s, &t))
@@ -29,7 +32,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(col().w(NARROW).min_w(NARROW).h_full().child(list(s, is_dark, scale)))
                 .child(el().w(1.0).h_full().fill(t.line))
                 .child(preview(s, shown, &t)),
-            None if !s.model.nothing.is_empty() => el().w_full().grow(1.0).center().px(PAD * 4.0).pb(SECTION_HEIGHT).child(text(s.model.nothing.clone()).font(DETAIL).color(t.weak).truncate()),
+            None if !s.model.nothing.is_empty() => col()
+                .w_full().grow(1.0).center().gap(GAP).px(PAD * 4.0).pb(SECTION_HEIGHT)
+                .child(icon(&SEARCH, 32.0).color(t.faint))
+                .child(text(s.model.nothing.clone()).font(TITLE).color(t.weak).truncate()),
             None => list(s, is_dark, scale),
         })
         .child(line())
@@ -38,13 +44,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn search(s: &State, t: &Theme) -> El {
+    let leading = if s.model.can_go_back {
+        el().key("back").role("button").label("Back")
+            .size(32.0, 32.0).radius(PAD).center()
+            .hover_fill(t.hover).press_fill(t.selected)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.on("back", "", tx);
+                tx.focus_when_shown(FIELD, false);
+            })
+            .child(icon(&BACK, 20.0).color(t.text))
+    } else {
+        el().w(32.0).center().child(icon(&SEARCH, 22.0).color(t.weak))
+    };
     row()
         .h(SEARCH_HEIGHT)
-        .px(PAD * 2.0)
-        .gap(GAP)
+        .px(12.0)
+        .gap(PAD)
         .center_y()
         .window_drag()
-        .child(el().w(ICON).center().child(icon(&SEARCH, 22.0).color(t.weak)))
+        .child(leading)
         .child(
             text_input(&s.query, QUERY)
                 .key(FIELD)
@@ -52,7 +70,7 @@ fn search(s: &State, t: &Theme) -> El {
                 .single_line()
                 .grow(1.0)
                 .color(t.text)
-                .caret_color(t.text)
+                .caret_color(t.accent)
                 .placeholder(s.model.hint.clone(), t.weak)
                 .active_descendant(s.row_key(s.model.selected).unwrap_or_default())
                 .on_edit(|s: &mut State| &mut s.query)
@@ -101,6 +119,7 @@ fn item(s: &State, index: usize, scale: f32, t: &Theme) -> El {
         .radius(PAD)
         .fill(if is_selected { selected } else { rest })
         .hover_fill(if is_selected { selected } else { t.hover })
+        .press_fill(t.pressed)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.press("press", index, tx);
         });
@@ -220,7 +239,7 @@ fn question(marked: &str, t: &Theme) -> El {
 
 fn footer(s: &State, t: &Theme) -> El {
     let notice = text(s.model.notice.clone()).font(SMALL).color(if s.model.is_error { t.error } else { t.text });
-    let button = |key: &'static str, label: &str| row().key(key).role("button").label(label.to_owned()).h(28.0).px(PAD).gap(PAD).radius(6.0).center_y().hover_fill(t.hover);
+    let button = |key: &'static str, label: &str| row().key(key).role("button").label(label.to_owned()).h(28.0).px(PAD).gap(PAD).radius(6.0).center_y().hover_fill(t.hover).press_fill(t.pressed);
     let first = &s.model.main_action;
     let main = (!first.is_empty()).then(|| {
         button("first-action", first)
@@ -230,8 +249,8 @@ fn footer(s: &State, t: &Theme) -> El {
             .child(text(first.clone()).font(SMALL).color(t.text))
             .child(cap(icon(&RETURN, 13.0).color(t.weak), t))
     });
-    // Where Enter does nothing, there are no other actions either.
-    let more = (!first.is_empty()).then(|| button("open-actions", "Actions")
+    let has_actions = !first.is_empty() && s.model.rows.get(s.model.selected).is_some_and(|row| row.kind != "prompt");
+    let more = has_actions.then(|| button("open-actions", "Actions")
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.on("panel", "", tx);
         })
@@ -244,7 +263,7 @@ fn footer(s: &State, t: &Theme) -> El {
         .pr(PAD)
         .gap(4.0)
         .center_y()
-        .child(el().w(ICON).center().child(icon(&MARK, 20.0).color(t.weak)))
+        .child(el().w(ICON).center().child(icon(&MARK, 20.0).color(t.accent)))
         .children((!s.model.mode.is_empty()).then(|| cap(text(s.model.mode.clone()).font(KEYCAP).color(t.text), t).ml(PAD - 4.0)))
         .child(notice.ml(PAD - 4.0).grow(1.0).truncate())
         .children(main)
@@ -253,13 +272,16 @@ fn footer(s: &State, t: &Theme) -> El {
 }
 
 fn cap(content: El, t: &Theme) -> El {
-    row().h(KEY).min_w(KEY).px(5.0).radius(5.0).border(1.0, t.edge).center().child(content)
+    row().h(KEY).min_w(KEY).px(5.0).radius(5.0).fill(t.cap).border(1.0, t.line).center().child(content)
 }
 
-/// `ctrl+k` as keys to press.
+/// `ctrl+k` as keys to press. On a Mac the core's `ctrl` is Cmd.
 fn keys(chord: &str, colour: Color, t: &Theme) -> El {
     let caps = chord.split('+').filter(|key| !key.is_empty()).map(|key| match key {
         "enter" => cap(icon(&RETURN, 13.0).color(colour), t),
+        "ctrl" if cfg!(target_os = "macos") => cap(text("⌘").font(KEYCAP).color(colour), t),
+        "alt" if cfg!(target_os = "macos") => cap(text("⌥").font(KEYCAP).color(colour), t),
+        "shift" if cfg!(target_os = "macos") => cap(text("⇧").font(KEYCAP).color(colour), t),
         _ => cap(text(Chord::parse(key).map_or_else(|_| capital(key), |chord| chord.label())).font(KEYCAP).color(colour), t),
     });
     row().gap(3.0).children(caps)
@@ -272,7 +294,9 @@ fn capital(word: &str) -> String {
 
 fn panel(s: &State, t: &Theme) -> El {
     let title = s.model.rows.get(s.model.selected).map(|row| row.title.replace('\u{1}', "")).unwrap_or_default();
-    let mut list = col().key(PANEL_LIST).role("listbox").label("Actions").padding(6.0);
+    let mut list = col().key(PANEL_LIST).role("listbox").label("Actions")
+        .h(36.0 * s.model.actions.len().clamp(1, 9) as f32 + 12.0)
+        .scroll(ScrollSpec::default()).scroll_margin(6.0).padding(6.0);
     for (index, action) in s.model.actions.iter().enumerate() {
         let is_selected = index == s.model.selected_action;
         list = list.child(
@@ -282,17 +306,19 @@ fn panel(s: &State, t: &Theme) -> El {
                 .label(action.title.clone())
                 .a11y_selected(is_selected)
                 .h(36.0)
+                .shrink_by(0.0)
                 .px(PAD)
                 .gap(10.0)
                 .radius(6.0)
                 .center_y()
                 .fill(if is_selected { t.selected } else { Color::TRANSPARENT })
                 .hover_fill(if is_selected { t.selected } else { t.hover })
+                .press_fill(t.pressed)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.press("press-action", index, tx);
                 })
-                .children(icons::glyph(&action.icon).map(|(glyph, _)| icon(glyph, 18.0).color(t.text)))
-                .child(text(action.title.clone()).font(TITLE.lh(18.0)).color(t.text))
+                .children(icons::glyph(&action.icon).map(|(glyph, _)| icon(glyph, 18.0).color(if action.icon == "trash" { t.error } else { t.text })))
+                .child(text(action.title.clone()).font(TITLE.lh(18.0)).color(t.text).truncate())
                 .child(spacer())
                 .child(keys(&action.keys, if is_selected { t.weak_selected } else { t.weak }, t)),
         );
@@ -303,10 +329,11 @@ fn panel(s: &State, t: &Theme) -> El {
     let field = text_input(&s.action_query, DETAIL)
         .key(PANEL_FIELD)
         .label("Search for actions")
+        .active_descendant(s.model.actions.get(s.model.selected_action).map(|action| format!("action-{}", action.title)).unwrap_or_default())
         .single_line()
         .grow(1.0)
         .color(t.text)
-        .caret_color(t.text)
+        .caret_color(t.accent)
         .placeholder("Search for actions…", t.weak)
         .on_edit(|s: &mut State| &mut s.action_query)
         .on_input_change(|s: &mut State, tx| {
@@ -321,7 +348,7 @@ fn panel(s: &State, t: &Theme) -> El {
         .radius(12.0)
         .fill(t.panel)
         .border(1.0, t.edge)
-        .shadow(10.0, 30.0, Color::BLACK.alpha(0.6))
+        .shadow(8.0, 24.0, Color::BLACK.alpha(0.26))
         // Else a press on the card would be one beside it.
         .on_press(|_: &mut State| {})
         .child(row().h(36.0).px(14.0).pt(6.0).center_y().child(text(title).font(SMALL).color(t.weak).truncate()))

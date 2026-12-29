@@ -11,6 +11,8 @@ priv const LARGEST_BACKUP: u64 = 67_108_864
 /// Under the user's folder. Chrome, Edge and Vivaldi keep them like Brave, and Firefox like LibreWolf.
 priv const BRAVE: str = "AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Bookmarks"
 priv const LIBREWOLF: str = "AppData\\Roaming\\librewolf\\Profiles"
+priv const BRAVE_ON_MAC: str = "Library/Application Support/BraveSoftware/Brave-Browser/Default/Bookmarks"
+priv const LIBREWOLF_ON_MAC: str = "Library/Application Support/librewolf/Profiles"
 
 /// A folder or a bookmark. Brave calls them `name` and `url`, and LibreWolf `title` and `uri`.
 @derive(std.Json)
@@ -47,8 +49,10 @@ pub fn Bookmarks.none() -> Bookmarks { Bookmarks { list: [], sources: [] } }
 
 /// Reads each file again that has changed. While one is locked, half written or broken, what it had before stays.
 pub fn Bookmarks.read(mut m: Bookmarks, home: str) needs { std.sys.Fs } {
-    let files: Vec<(str, str)> = [(BRAVE, std.path.join(home, BRAVE))]
-    for found in backups(std.path.join(home, LIBREWOLF)) { files.push((found.0.clone(), found.1.clone())) }
+    let files: Vec<(str, str)> = [(BRAVE, std.path.join(home, BRAVE)), (BRAVE, std.path.join(home, BRAVE_ON_MAC))]
+    for profiles in [LIBREWOLF, LIBREWOLF_ON_MAC] {
+        for found in backups(std.path.join(home, profiles)) { files.push((found.0.clone(), found.1.clone())) }
+    }
     let sources: Vec<Source> = []
     let is_new = false
     for (folder, file) in files {

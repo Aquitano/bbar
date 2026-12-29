@@ -53,6 +53,7 @@ pub struct Action {
 /// Everything there is to draw.
 #[derive(Default, Debug)]
 pub struct Model {
+    pub can_go_back: bool,
     pub selected: usize,
     pub is_panel_open: bool,
     pub selected_action: usize,
@@ -171,6 +172,7 @@ fn parse(text: &str) -> Model {
         hotkey: next(),
         mode: next(),
         nothing: next(),
+        can_go_back: next() == "1",
         ..Model::default()
     };
     for line in lines {
@@ -257,7 +259,7 @@ mod tests {
         assert_eq!((model.rows[0].id.as_str(), model.main_action.as_str()), ("id1999", "Open Application"));
         core.on("key", "ctrl+k");
         let model = core.model().unwrap();
-        assert!(model.is_panel_open && model.actions.iter().any(|action| action.keys == "ctrl+shift+enter"));
+        assert!(model.is_panel_open && model.actions.iter().any(|action| action.keys == "ctrl+shift+c"));
     }
 
     #[test]

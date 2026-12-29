@@ -35,7 +35,7 @@ irm https://raw.githubusercontent.com/Aquitano/bbar/main/install.ps1 | iex
 
 It needs no administrator rights. bbar then waits in the tray and starts with Windows, which you can turn off in Settings. You can also download [the installer](https://github.com/Aquitano/bbar/releases/latest/download/bbar-windows-x64-setup.exe), or a zip from the [latest release](https://github.com/Aquitano/bbar/releases/latest) that runs without installing.
 
-File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is included. Pick `Turn On File Search` once, and bbar starts it from then on. The programs are not signed, so Windows may warn when you download them with a browser: choose More info, then Run anyway. Windows is the only system supported so far.
+File search comes from [blood-tree](https://github.com/Aquitano/blood-tree), which is included. Pick `Turn On File Search` once, and bbar starts it from then on. The programs are not signed, so Windows may warn when you download them with a browser: choose More info, then Run anyway. There is no Mac download yet. You can [build it yourself](#build-it-yourself).
 
 ## Vim mode
 
@@ -66,13 +66,13 @@ import datetime
 print(datetime.date.today())
 ```
 
-`output` can be `copy`, `paste` or `show`. Without it, bbar only runs the script. `run` is the program that runs it, in quotes if its path has spaces, and `.ps1`, `.cmd` and `.bat` files need none. PowerShell scripts with letters such as `ü` need `bbar.run: pwsh -File`.
+`output` can be `copy`, `paste` or `show`. Without it, bbar only runs the script. `run` is the program that runs it, in quotes if its path has spaces, and `.ps1`, `.cmd` and `.bat` files need none. PowerShell scripts with letters such as `ü` need `bbar.run: pwsh -File`. On a Mac, `.sh` files need no `run`, and Python scripts use `python3`.
 
 Scripts run with your rights, so only add ones you trust. One that writes something for bbar has 30 seconds.
 
 ## Privacy
 
-bbar keeps its data in `%LOCALAPPDATA%\bbar`. Clipboard history is encrypted for your Windows account, lasts 7 days except for what you pin, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.
+On Windows, bbar keeps its data in `%LOCALAPPDATA%\bbar`, and on a Mac in `~/Library/Application Support/bbar`. Clipboard history is encrypted for your account, lasts 7 days except for what you pin, and skips what password managers mark as private. Snippets make bbar follow the keyboard, but it only remembers the last word and never writes it down. The only download is the European Central Bank's currency rates, and only when you ask about money.
 
 ## Build it yourself
 
@@ -90,9 +90,11 @@ mise run test
 
 The result is in `dist/`. Keep the files there together.
 
+On a Mac you need mise, Rust, the Xcode Command Line Tools and LLVM. Clone blood-tree there too, because Cargo looks for its folder, but nothing of it is built. Run `mise run dist:mac`, then open `dist/bbar.app`. For pasting, snippets, window titles and closing windows, allow bbar under System Settings > Privacy & Security > Accessibility. macOS asks by itself when bbar first needs Finder or System Events.
+
 ## How it works
 
-`core/` is the launcher in [Blood](https://blood-lang.org). `src/` draws the window with Rune and calls Windows. Every feature is a plugin, and [core/README.md](core/README.md) explains how to add one.
+`core/` is the launcher in [Blood](https://blood-lang.org). `src/` draws the window with Rune and calls Windows or macOS. Every feature is a plugin, and [core/README.md](core/README.md) explains how to add one.
 
 ## License
 

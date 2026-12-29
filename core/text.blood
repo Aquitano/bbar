@@ -52,3 +52,6 @@ pub fn save_text(file: str, text: str) -> bool needs { std.sys.Fs } {
     let saved = try std.sys.Fs.write_durable(file, std.bytes.of_str(text), .Stable)
     saved.is_ok()
 }
+
+/// What something is called on a Mac, or else on Windows.
+pub fn on_mac(mac: str, windows: str) -> str { if std.os.macos() { mac.clone() } else { windows.clone() } }

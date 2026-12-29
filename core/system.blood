@@ -1,4 +1,4 @@
-/// What Windows and bbar itself can be told to do.
+/// What the system and bbar itself can be told to do.
 namespace bbar
 
 pub fn system() -> Plugin { Plugin { name: "system", commands: system_commands, act: act_on_command, ..idle() } }
@@ -10,21 +10,21 @@ priv fn system_commands() -> Vec<Item> {
         Item { is_final: true, ..command("os:restart", "Restart", "System", "restart", "reboot neustart") },
         Item { is_final: true, ..command("os:shutdown", "Shut Down", "System", "power", "power off herunterfahren") },
         Item { is_final: true, ..command("os:logout", "Log Out", "System", "logout", "sign out abmelden") },
-        Item { is_final: true, ..command("os:empty-bin", "Empty Recycle Bin", "System", "trash", "trash papierkorb leeren") },
-        command("open:taskmgr.exe", "Task Manager", "System", "pulse", "processes cpu memory"),
-        command("open:ms-settings:", "Windows Settings", "Settings", "gear", "preferences einstellungen"),
+        Item { is_final: true, ..command("os:empty-bin", on_mac("Empty Trash", "Empty Recycle Bin"), "System", "trash", "trash papierkorb leeren") },
+        command("open:taskmgr.exe", on_mac("Activity Monitor", "Task Manager"), "System", "pulse", "processes cpu memory"),
+        command("open:ms-settings:", on_mac("System Settings", "Windows Settings"), "Settings", "gear", "preferences einstellungen"),
         command("open:ms-settings:display", "Display Settings", "Settings", "display", "monitor resolution bildschirm"),
         command("open:ms-settings:sound", "Sound Settings", "Settings", "sound", "audio volume speaker microphone ton"),
         command("open:ms-settings:bluetooth", "Bluetooth Settings", "Settings", "bluetooth", "devices headphones"),
         command("open:ms-settings:network", "Network Settings", "Settings", "network", "wifi wlan internet ethernet"),
         command("open:ms-settings:appsfeatures", "Installed Apps", "Settings", "apps", "uninstall remove programs"),
-        command("open:ms-settings:windowsupdate", "Windows Update", "Settings", "update", "updates"),
+        command("open:ms-settings:windowsupdate", on_mac("Software Update", "Windows Update"), "Settings", "update", "updates"),
         command("open:shell:Downloads", "Downloads", "Folder", "folder", "folder"),
         command("open:shell:Personal", "Documents", "Folder", "folder", "folder dokumente"),
         command("open:shell:Desktop", "Desktop", "Folder", "folder", "folder"),
-        command("open:shell:RecycleBinFolder", "Recycle Bin", "Folder", "trash", "trash papierkorb"),
+        command("open:shell:RecycleBinFolder", on_mac("Trash", "Recycle Bin"), "Folder", "trash", "trash papierkorb"),
         command("ask:hotkey", "Change Hotkey", "bbar", "keyboard", "shortcut settings keys"),
-        command("bbar:autostart", "Start with Windows", "bbar", "update", "login launch startup autostart settings"),
+        command("bbar:autostart", on_mac("Start at Login", "Start with Windows"), "bbar", "update", "login launch startup autostart settings"),
         command("bbar:quit", "Quit bbar", "bbar", "power", "exit close"),
     ]
 }

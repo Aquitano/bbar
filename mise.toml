@@ -37,6 +37,11 @@ run = ["blood check", "blood lint"]
 depends = ["fetch"]
 run = "cargo clippy --locked --all-targets -- -D warnings"
 
+[tasks."dist:mac"]
+description = "Build bbar.app and a zip for this Mac"
+depends = ["fetch"]
+run = "sh tools/package-macos.sh"
+
 [tasks.dist]
 description = "Build bbar and blood-tree together into dist/"
 depends = ["fetch"]

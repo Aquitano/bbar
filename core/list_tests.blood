@@ -59,6 +59,13 @@ test "everything is listed once before anything is typed" {
     assert ids(list, "Commands").len() == b.commands.len()
 }
 
+test "a backslash at the end of a Mac filename belongs to the file moved to Trash" {
+    let path = "/Users/me/report\\"
+    assert !is_folder(path)
+    assert split_path(path).0 == "report\\"
+    assert without_end(path) == path
+}
+
 test "files with a fitting name come first, and hidden corners last" {
     let b = bar(false)
     let files = "C:\\Users\\me\\AppData\\report.pdf\nC:\\docs\\old report 2.pdf\nC:\\docs\\report.pdf\nC:\\docs\\other.txt\nD:\\report\\"
@@ -97,7 +104,7 @@ test "usage survives being saved and read" {
     u.name("ctrl+alt+f", true, row)
     assert Usage.parse("unused", u.text()).tag_of("app", "ff") == "f"
     u.name("", false, row)
-    assert u.tag_of("app", "ff") == "Ctrl+Alt+F"
+    assert u.tag_of("app", "ff") == label("ctrl+alt+f")
 }
 
 test "usage is written to its folder" {

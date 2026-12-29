@@ -103,6 +103,9 @@ pub static MARK: Icon = Icon { name: "bbar-mark", view: 24.0, body: r#"<path d="
 pub static SEARCH: Icon =
     Icon { name: "bbar-find", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M15.900 15.900L20.5 20.500"/></g>"# };
 
+pub static BACK: Icon =
+    Icon { name: "bbar-back", view: 24.0, body: r#"<path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>"# };
+
 pub static RETURN: Icon =
     Icon { name: "bbar-return", view: 24.0, body: r#"<path d="M19 6v5a3 3 0 0 1-3 3H6M10 9.500L5.5 14l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"# };
 
@@ -183,7 +186,7 @@ impl Shell {
 }
 
 fn is_path(key: &str) -> bool {
-    key.as_bytes().get(1) == Some(&b':')
+    matches!(key.as_bytes(), [b'/', ..] | [_, b':', ..])
 }
 
 /// Files of one type share an icon, but programs have their own.
@@ -192,7 +195,8 @@ fn source(row: &Row) -> Option<(String, String)> {
     match row.kind.as_str() {
         "app" | "store" => Some(same(format!(r"shell:AppsFolder\{}", row.id))),
         "window" | "program" | "port" => Some(&row.left).filter(|file| !file.is_empty()).cloned().map(same),
-        "folder" => std::env::var("SystemRoot").ok().map(|folder| ("folder".to_owned(), folder)),
+        // One that has no icon of its own.
+        "folder" => Some(("folder".to_owned(), std::env::var("SystemRoot").unwrap_or_else(|_| "/usr".to_owned()))),
         "file" => {
             let extension = extension(row);
             let is_own = matches!(extension.as_str(), "exe" | "lnk" | "ico" | "url" | "msi" | "appref-ms");
@@ -229,4 +233,90 @@ pub fn initial(row: &Row) -> String {
         "emoji" => row.id.clone(),
         _ => row.title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(),
     }
+}
+
+/// No icon covers more of its square than this, so that a full square looks as large as a circle.
+const COVER: f32 = 0.8;
+/// An edge below this vanishes on a dark window, and this much light makes it stand out.
+const DARK_EDGE: f32 = 44.0;
+const RIM: u8 = 80;
+
+/// Cuts off the empty edge of a picture and scales the rest into the middle of a square of `side` pixels.
+pub fn fit(width: usize, height: usize, pixels: &[u8], side: usize) -> Option<Vec<u8>> {
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    let mut covered = 0.0;
+    for (at, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (at % width, at / width);
+        covered += f32::from(p[3]) / 255.0;
+        if p[3] > 24 {
+            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1));
+        }
+    }
+    if right <= left {
+        return None;
+    }
+    let longest = (right - left).max(bottom - top) as f32;
+    let inner = side as f32 * (COVER * longest * longest / covered).sqrt().min(1.0);
+    // Whole pixels keep the edges sharp.
+    let size = |length: usize| ((length as f32 * inner / longest).round() as usize).clamp(1, side);
+    let (columns, rows) = (size(right - left), size(bottom - top));
+    let (across, down) = (shares(left, right, columns), shares(top, bottom, rows));
+    // Light adds up, but the numbers in a picture are not light.
+    let light: [f32; 256] = std::array::from_fn(|c| (c as f32 / 255.0).powf(2.2));
+    let mut out = vec![0; side * side * 4];
+    for (y, down) in down.iter().enumerate() {
+        for (x, across) in across.iter().enumerate() {
+            let mut sum = [0.0; 4];
+            for &(from_y, part_y) in down {
+                for &(from_x, part_x) in across {
+                    let at = (from_y * width + from_x) * 4;
+                    let alpha = f32::from(pixels[at + 3]) / 255.0 * part_x * part_y;
+                    for c in 0..3 {
+                        sum[c] += light[pixels[at + c] as usize] * alpha;
+                    }
+                    sum[3] += alpha;
+                }
+            }
+            if sum[3] > 0.0 {
+                let at = ((y + (side - rows) / 2) * side + x + (side - columns) / 2) * 4;
+                for c in 0..3 {
+                    out[at + c] = ((sum[c] / sum[3]).powf(1.0 / 2.2) * 255.0).round() as u8;
+                }
+                out[at + 3] = (sum[3] * 255.0).round() as u8;
+            }
+        }
+    }
+    rim(&mut out, side);
+    Some(out)
+}
+
+/// Gives a black icon a lighter edge, because it would vanish on a dark window.
+fn rim(pixels: &mut [u8], side: usize) {
+    let alpha: Vec<u8> = pixels.iter().skip(3).step_by(4).copied().collect();
+    let edge: Vec<usize> = (0..side * side)
+        .filter(|&at| {
+            let (x, y) = (at % side, at / side);
+            let is_inside = x > 0 && y > 0 && x + 1 < side && y + 1 < side && [at - 1, at + 1, at - side, at + side].iter().all(|&next| alpha[next] > 127);
+            alpha[at] > 127 && !is_inside
+        })
+        .collect();
+    let sum: u32 = edge.iter().map(|at| pixels[at * 4..at * 4 + 3].iter().map(|&c| u32::from(c)).sum::<u32>()).sum();
+    if (sum as f32) < DARK_EDGE * 3.0 * edge.len() as f32 {
+        for at in edge {
+            for c in &mut pixels[at * 4..at * 4 + 3] {
+                *c = c.saturating_add(RIM);
+            }
+        }
+    }
+}
+
+/// For each of `count` new pixels: the old ones under it, and how much of it each one makes up.
+fn shares(from: usize, to: usize, count: usize) -> Vec<Vec<(usize, f32)>> {
+    let step = (to - from) as f32 / count as f32;
+    (0..count)
+        .map(|index| {
+            let (start, end) = (from as f32 + index as f32 * step, from as f32 + (index + 1) as f32 * step);
+            (start as usize..(end.ceil() as usize).min(to)).map(|at| (at, (end.min(at as f32 + 1.0) - start.max(at as f32)).max(0.0) / step)).collect()
+        })
+        .collect()
 }

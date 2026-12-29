@@ -8,15 +8,16 @@ priv const START: str = "bbar:files"
 priv const DISK: str = "bbar:disk"
 
 pub fn files() -> Plugin {
-    Plugin { name: "files", title: "Files", about: "through blood-tree", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, on: on_files, ..idle() }
+    Plugin { name: "files", title: "Files", about: on_mac("through Spotlight", "through blood-tree"), icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, on: on_files, ..idle() }
 }
 
 /// File search should be there before anyone looks for a file, also after a restart.
 priv fn on_files(mut b: Bar, event: str, _: str, _: u64) {
-    if event == "start" && b.settings.is_on("files") { b.effects.push("blood-tree\tquiet\n") }
+    if !std.os.macos() && event == "start" && b.settings.is_on("files") { b.effects.push("blood-tree\tquiet\n") }
 }
 
 priv fn file_commands() -> Vec<Item> {
+    if std.os.macos() { return [] }
     [command(DISK, "Show What Uses Your Disk", "blood-tree", "tree", "disk usage space treemap storage")]
 }
 
@@ -63,14 +64,14 @@ priv fn file_actions(row: Row) -> Vec<Action> {
     if kind != "file" && kind != "folder" { return [] }
     let list = [
         Action { id: "open", title: if kind == "file" { "Open File" } else { "Open Folder" }, icon: "open", keys: "enter" },
-        Action { id: "reveal", title: "Show in Explorer", icon: "folder", keys: "ctrl+enter" },
+        Action { id: "reveal", title: on_mac("Show in Finder", "Show in Explorer"), icon: "folder", keys: "ctrl+enter" },
     ]
-    if kind == "folder" { list.push(Action { id: "usage", title: "Show What Uses the Space", icon: "tree", keys: "ctrl+d" }) }
+    if kind == "folder" && !std.os.macos() { list.push(Action { id: "usage", title: "Show What Uses the Space", icon: "tree", keys: "ctrl+d" }) }
     list.push(Action { id: "terminal", title: "Open Terminal Here", icon: "terminal", keys: "ctrl+t" })
     list.push(Action { id: "copy", title: "Copy Path", icon: "copy", keys: "ctrl+shift+c" })
-    list.push(Action { id: "properties", title: "Properties", icon: "gear", keys: "alt+enter" })
+    list.push(Action { id: "properties", title: on_mac("Get Info", "Properties"), icon: "gear", keys: "alt+enter" })
     // Without keys, so that nobody does this by accident.
-    list.push(Action { id: "trash", title: "Move to Recycle Bin", icon: "trash", keys: "" })
+    list.push(Action { id: "trash", title: on_mac("Move to Trash", "Move to Recycle Bin"), icon: "trash", keys: "" })
     list
 }
 
@@ -99,13 +100,15 @@ priv fn short(home: str, folder: str) -> str {
     "~${folder[end..folder.len()]}"
 }
 
-pub fn is_folder(path: str) -> bool { path.ends_with("\\") || path.ends_with("/") }
+/// A backslash belongs to the name in a POSIX path, even at the end.
+pub fn is_folder(path: str) -> bool { path.ends_with("/") || (path.ends_with("\\") && !path.starts_with("/")) }
 
 /// The name and the folder it is in.
 pub fn split_path(path: str) -> (str, str) {
     let end = if is_folder(path) { path.len() - 1 } else { path.len() }
     let from = end
-    while from > 0 && path.byte(from - 1) != '\\' && path.byte(from - 1) != '/' { from -= 1 }
+    let posix = path.starts_with("/")
+    while from > 0 && path.byte(from - 1) != '/' && (posix || path.byte(from - 1) != '\\') { from -= 1 }
     (path[from..end].clone(), if from == 0 { "" } else { path[0..from - 1].clone() })
 }
 
@@ -113,7 +116,7 @@ pub fn split_path(path: str) -> (str, str) {
 priv fn is_deep(folder: str) -> bool {
     let f = "${std.text.lower(folder).replace("\\", "/")}/"
     // A folder whose name starts with a dot belongs to a program, too.
-    for part in ["/.", "/node_modules/", "/appdata/", "/$$recycle.bin/", "/windows/", "/programdata/", "/target/", "/site-packages/", "/temp/"] {
+    for part in ["/.", "/node_modules/", "/appdata/", "/$$recycle.bin/", "/windows/", "/programdata/", "/target/", "/site-packages/", "/temp/", "/library/"] {
         if f.contains(part) { return true }
     }
     false
