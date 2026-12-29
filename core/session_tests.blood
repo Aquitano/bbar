@@ -298,6 +298,18 @@ test "files that stay keep their places when an answer comes, and so does the ch
     assert s.panel.is_some() && s.rows[s.at].id == "C:\\x report.txt" && ids(s.rows, "Files").len() == 12
 }
 
+test "a row that the user moved back to stays the chosen one when a better one comes" {
+    let s = session()
+    let more = ("apps", "note\tOneNote\t\npad\tNotepad\t\nbest\tNote\t")
+    let _ = play(mut s, [("typed", "note"), ("key", "down"), ("key", "up")])
+    let chosen = s.rows[0].id.clone()
+    let _ = play(mut s, [more.clone()])
+    assert s.rows[0].id == "best" && s.rows[s.at].id == chosen
+    // Until then the best is the one that Enter opens.
+    let _ = play(mut s, [("apps", "note\tOneNote\t\npad\tNotepad\t"), ("typed", "note"), more])
+    assert s.at == 0 && s.rows[0].id == "best"
+}
+
 test "Ctrl and a number open that row, but not while the panel is open or a hotkey is asked for" {
     let s = session()
     let _ = play(mut s, [("typed", "note")])

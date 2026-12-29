@@ -65,6 +65,8 @@ pub struct State {
     vault: Vault,
     /// Writes the last file that changed, after those before it.
     saving: Option<JoinHandle<()>>,
+    /// How often each file was saved. If a later save works, nobody has to know that this one did not.
+    saves: HashMap<String, u32>,
     typist: Option<Watcher>,
     /// The image beside the list, under the name of its file.
     picture: Option<(String, Option<Image>)>,
@@ -119,6 +121,7 @@ impl State {
             windows: Latest::default(),
             vault,
             saving: None,
+            saves: HashMap::new(),
             typist: None,
             picture: None,
             pictures: Latest::default(),
@@ -274,12 +277,19 @@ impl State {
     /// Writes a file on another thread, because the disk can take a second.
     fn save(&mut self, file: String, text: String) {
         let (before, app) = (self.saving.take(), self.app.clone());
+        let count = self.saves.entry(file.clone()).or_default();
+        *count += 1;
+        let count = *count;
         self.saving = Some(std::thread::spawn(move || {
             _ = before.map(JoinHandle::join);
             if !core::save(&file, &text)
                 && let Some(app) = app
             {
-                app.update(|s, tx| _ = s.on("failed", "This could not be saved, so bbar forgets it when it ends", tx));
+                app.update(move |s, tx| {
+                    if s.saves.get(&file) == Some(&count) {
+                        s.on("failed", "This could not be saved, so bbar forgets it when it ends", tx);
+                    }
+                });
             }
         }));
     }

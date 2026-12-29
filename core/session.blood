@@ -28,6 +28,8 @@ pub struct Session {
     priv files: str
     pub rows: Vec<Row>
     pub at: u64
+    /// Whether the user moved in this list, also when that led back to the first row.
+    priv has_moved: bool
     priv panel: Option<Panel>
     pub notice: str
     pub is_error: bool
@@ -43,7 +45,7 @@ pub struct Session {
 }
 
 pub fn Session.new(move bar: Bar, now: u64) -> Session {
-    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
+    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, has_moved: false, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
     s.make(now)
     s
 }
@@ -214,6 +216,13 @@ priv fn Session.make(mut s: Session, now: u64) {
     if s.prompt is .Some(p) { s.rows = prompt_rows(p, s.query, s.bar.snippets) } else { s.rows = s.bar.list(s.query, s.view_name, s.files, now) }
 }
 
+/// Makes a list that the user has not moved in yet.
+priv fn Session.start_over(mut s: Session, now: u64) {
+    s.at = 0
+    s.has_moved = false
+    s.make(now)
+}
+
 /// While something is asked for, the list only has what Enter will do with it.
 priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
     let typed = query.trim().replace("\t", " ").replace("\n", " ")
@@ -255,7 +264,7 @@ priv fn Session.refresh(mut s: Session, mut out: str, now: u64) { s.remake(mut o
 
 /// `before` are the files that keep their places if they are still there.
 priv fn Session.remake(mut s: Session, mut out: str, before: Vec<Row>, now: u64) {
-    let is_chosen = (s.at > 0 || s.panel.is_some()) && s.at < s.rows.len()
+    let is_chosen = (s.at > 0 || s.has_moved || s.panel.is_some()) && s.at < s.rows.len()
     // A typed path is a file and several web searches with the same id.
     let (kind, id, left) = if is_chosen { (s.rows[s.at].kind.clone(), s.rows[s.at].id.clone(), s.rows[s.at].left.clone()) } else { ("", "", "") }
     let last = s.at
@@ -312,8 +321,7 @@ priv fn Session.enter(mut s: Session, view_name: str, now: u64) {
     s.prompt = .None
     s.query = ""
     s.files = ""
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
 }
 
 /// Opens a view for the user. That of a plugin that is off offers to turn it on.
@@ -327,8 +335,7 @@ priv fn Session.ask(mut s: Session, mut out: str, what: str, row: Row, now: u64)
     if (what == "text" || what == "keyword" || what == "rename") && !s.bar.settings.is_on("snippets") { return s.show_view(mut out, "snippets", now) }
     s.prompt = .Some(Prompt { what: what.clone(), row: row.clone() })
     s.query = ""
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
     out.push("clear\nstop\n")
 }
 
@@ -336,8 +343,7 @@ priv fn Session.type_query(mut s: Session, mut out: str, text: str, now: u64) {
     s.say("", false)
     if s.panel.is_some() { s.close_panel(mut out) }
     s.query = text.clone()
-    s.at = 0
-    s.make(now)
+    s.start_over(now)
     out.push("scroll\n")
     if s.prompt.is_some() || !s.view_name.is_empty() { return }
     let typed = text.trim()
@@ -372,6 +378,7 @@ priv fn Session.key(mut s: Session, mut out: str, pressed: str, now: u64) {
     if next is .Some(at) {
         s.calm()
         s.at = std.num.min(at, last)
+        s.has_moved = true
         out.push("used\nscroll\n")
     } else if keys == "ctrl+," {
         out.push("used\n")
@@ -474,8 +481,7 @@ priv fn Session.go_back(mut s: Session, mut out: str, now: u64) {
     if !s.query.is_empty() {
         s.query = ""
         s.files = ""
-        s.at = 0
-        s.make(now)
+        s.start_over(now)
     } else if s.prompt.is_some() {
         let view_name = s.view_name.clone()
         s.enter(view_name, now)
