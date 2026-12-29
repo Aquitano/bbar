@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use core_foundation::base::TCFType;
 use core_foundation::mach_port::{CFMachPort, CFMachPortRef};
-use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop};
+use core_foundation::runloop::{CFRunLoop, kCFRunLoopDefaultMode};
 use core_graphics::event::{
     CGEventFlags, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
     EventField,
@@ -683,12 +683,21 @@ fn hide_unlisted_apps(stage: &Stage) {
         let bundle = app
             .bundleIdentifier()
             .map(|bundle| bundle.to_string().to_ascii_lowercase());
-        if !name.as_ref().is_some_and(|name| keep.contains(name))
-            && !bundle.as_ref().is_some_and(|bundle| keep.contains(bundle))
+        let path = app
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|path| path.to_string().to_ascii_lowercase());
+        if !keep_contains(&keep, name.as_deref())
+            && !keep_contains(&keep, bundle.as_deref())
+            && !keep_contains(&keep, path.as_deref())
         {
             let _ = app.hide();
         }
     }
+}
+
+fn keep_contains(keep: &HashSet<String>, value: Option<&str>) -> bool {
+    value.is_some_and(|value| keep.contains(&value.to_ascii_lowercase()))
 }
 
 fn close_active_stage(active: Option<char>, config: Config) {
@@ -865,6 +874,16 @@ mod tests {
         let snapshot = config.snapshot();
         assert_eq!(snapshot.lines().next(), Some("app\tc\tGoogle Chrome"));
         assert!(snapshot.lines().all(|line| !line.contains(['\r', '\n'])));
+    }
+
+    #[test]
+    fn saved_bundle_paths_keep_the_running_app() {
+        let keep = HashSet::from(["/applications/google chrome.app".to_owned()]);
+        assert!(keep_contains(
+            &keep,
+            Some("/Applications/Google Chrome.app")
+        ));
+        assert!(!keep_contains(&keep, Some("/Applications/Ghostty.app")));
     }
 
     #[test]
