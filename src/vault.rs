@@ -146,10 +146,11 @@ impl Vault {
 
 /// Deletes what the history does not know anymore, for example after a crash.
 fn forget_old(folder: &Path, history: &str) {
+    // The text of an image is its name, a space and its size.
+    let images: Vec<&str> = history.lines().filter(|line| line.starts_with("image\t")).filter_map(|line| line.split('\t').nth(3)?.split(' ').next()).collect();
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
-        // The text of an image is its name, a space and its size.
-        if name == HISTORY || history.contains(&format!("\t{name} ")) {
+        if name == HISTORY || images.contains(&name.as_str()) {
             continue;
         }
         let age = file.metadata().and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok());
@@ -295,7 +296,7 @@ mod tests {
 
     #[test]
     fn only_old_files_that_the_history_does_not_know_are_forgotten() {
-        const PINNED: &str = "text\tA\t1\tmine\tpinned\nimage\tA\t1\tpicture 8 × 6\tpinned\n";
+        const PINNED: &str = "text\tA\t1\told one\tpinned\nimage\tA\t1\tpicture 8 × 6\tpinned\n";
         let folder = tempfile::tempdir().unwrap();
         let mut vault = Vault::open(folder.path());
         let [history, picture, old, new] = [HISTORY, "picture", "old", "new"].map(|name| vault.file(name));
