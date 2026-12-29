@@ -45,6 +45,8 @@ pub struct State {
     apps: Latest<String>,
     apps_read: Option<Instant>,
     is_shown: bool,
+    /// The window that was in front before bbar, which is where to paste.
+    before: Option<isize>,
     /// Whether the core wants to know what is copied. It says so at the start.
     follows: bool,
     /// When something was clicked last.
@@ -94,6 +96,7 @@ impl State {
             apps: Latest::default(),
             apps_read: None,
             is_shown: false,
+            before: None,
             follows: false,
             pressed: None,
             hotkey: None,
@@ -121,11 +124,12 @@ impl State {
     pub fn listen_to_all(&mut self, tx: &mut Tx) {
         if let Some(app) = self.app.clone() {
             self.typist = Watcher::start(move |letters, text| {
+                let target = others::in_front();
                 others::erase(letters);
                 if text.len() <= LONGEST_TYPED && !text.contains(['\n', '\r']) {
                     others::write(&text);
                 } else {
-                    app.update(move |s, tx| s.lend(text, tx));
+                    app.update(move |s, tx| s.lend(text, target, tx));
                 }
             });
         }
@@ -324,7 +328,14 @@ impl State {
         });
     }
 
-    /// Puts something on the clipboard, and pastes it into the program that is in front then.
+    /// Remembers where to paste. While bbar is open, that stays.
+    fn remember_front(&mut self) {
+        if !self.is_shown {
+            self.before = others::in_front();
+        }
+    }
+
+    /// Puts something on the clipboard, and pastes it into the window that was in front before.
     fn put(&mut self, is_paste: bool, kind: &str, file: &str, text: &str, tx: &mut Tx) {
         let content = match kind {
             "files" => ClipboardContent::default().with_files(text.lines().map(PathBuf::from)),
@@ -334,15 +345,25 @@ impl State {
             },
             _ => ClipboardContent::new(text),
         };
-        tx.copy_rich_then(content, move |_: &mut State, result, _| {
-            if is_paste && result.is_ok() {
-                std::thread::spawn(others::paste);
-            }
+        let target = self.before;
+        if let Some(target) = target.filter(|_| is_paste && !self.is_shown && others::is_ours_in_front()) {
+            // When a window hides, Windows picks the next one, and that can be another that always stays on top.
+            others::switch(&target.to_string());
+        }
+        tx.copy_rich_then(content, move |s: &mut State, result, _| {
+            let Some(app) = s.app.clone().filter(|_| is_paste && result.is_ok()) else { return };
+            std::thread::spawn(move || {
+                let Err(error) = others::paste(target) else { return };
+                app.update(move |s, tx| {
+                    s.show(tx);
+                    s.on("failed", &error, tx);
+                });
+            });
         });
     }
 
     /// Pastes a text without leaving it on the clipboard or in the history.
-    fn lend(&mut self, text: String, tx: &mut Tx) {
+    fn lend(&mut self, text: String, target: Option<isize>, tx: &mut Tx) {
         tx.read_clipboard(move |s: &mut State, now, tx| {
             // A second snippet right after the first one finds that one on the clipboard.
             let before = s.lent.take().filter(|(number, _)| *number == others::clipboard_number()).map_or_else(|| now.clone(), |(_, before)| before);
@@ -351,7 +372,8 @@ impl State {
                 let number = others::clipboard_number();
                 s.lent = Some((number, before));
                 std::thread::spawn(move || {
-                    others::paste();
+                    // It cannot fail here: a program with more rights hides its keys from the typist, too.
+                    let _ = others::paste(target);
                     std::thread::sleep(LENT);
                     app.update(move |s, tx| s.give_back(number, tx));
                 });
@@ -366,7 +388,7 @@ impl State {
             return;
         }
         if before.is_empty() {
-            others::empty_clipboard();
+            others::empty_clipboard(number);
         } else {
             // Whoever keeps a history has seen it before, or was not meant to.
             tx.copy_rich(others::private(before));
@@ -419,7 +441,10 @@ impl State {
     fn listen_for(&mut self, keys: &str, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
         let fired = keys.to_owned();
-        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| _ = s.on("fired", &fired, tx)).ok());
+        let id = keys.parse().ok().and_then(|shortcut| app.register_shortcut(shortcut, move |s: &mut State, tx| {
+            s.remember_front();
+            s.on("fired", &fired, tx);
+        }).ok());
         match id {
             Some(id) => _ = self.shortcuts.insert(keys.to_owned(), id),
             None => _ = self.on("hotkey-taken", keys, tx),
@@ -463,6 +488,7 @@ impl State {
 
     pub fn show(&mut self, tx: &mut Tx) {
         let Some(app) = self.app.clone() else { return };
+        self.remember_front();
         self.is_shown = true;
         self.windows.request((), |()| others::list());
         // The user can change it in Task Manager.
