@@ -283,7 +283,7 @@ pub fn refusal(_: Target) -> Option<String> {
     (!may).then(|| ALLOW_ACCESS.to_owned())
 }
 
-const ALLOW_ACCESS: &str = "Allow bbar in System Settings > Privacy & Security > Accessibility. If it is on there already, start bbar again";
+const ALLOW_ACCESS: &str = "Allow bbar in System Settings > Privacy & Security > Accessibility. If already enabled, remove and add bbar again, then restart it";
 
 fn is_trusted(asks: bool) -> bool {
     let options = CFDictionary::from_CFType_pairs(&[(CFString::new("AXTrustedCheckOptionPrompt"), CFBoolean::from(asks))]);

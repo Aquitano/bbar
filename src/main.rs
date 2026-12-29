@@ -131,6 +131,14 @@ fn main() {
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;
     }
+    // Registering the LaunchAgent runs it immediately, bypassing Launch Services' single-instance check.
+    // Hold the data folder open and locked until exit. A missing folder still allows an in-memory session.
+    #[cfg(target_os = "macos")]
+    let instance = std::fs::File::open(folder()).ok();
+    #[cfg(target_os = "macos")]
+    if !cfg!(debug_assertions) && instance.as_ref().is_some_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
+        return;
+    }
     if cfg!(windows) {
         register();
     }
