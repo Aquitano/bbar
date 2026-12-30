@@ -25,6 +25,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Answers for programmers: `uuid`, `password 20`, `base64 hello` and back, and what a cron line such as `0 9 * * 1-5` or a pasted JWT means. Passwords stay out of the clipboard history
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
 - On macOS, native app shortcuts and saved workspaces appear under `App Shortcuts and Workspaces`; Right Command plus an assigned letter switches directly, Caps Lock plus a workspace letter restores it, Caps Lock plus `=` saves the visible apps to the next free workspace letter, and Caps Lock plus `-` closes the active workspace
+- Workspaces are currently macOS-only because they use macOS application and window APIs. On Windows the Workspaces plugin stays hidden, while the rest of bbar continues to use the Windows-native launcher and file actions.
 
 ## Install
 

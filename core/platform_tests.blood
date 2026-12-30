@@ -7,3 +7,7 @@ test "platform labels stay in one place" {
     assert login_title() == platform_text("Start at Login", "Start with Windows")
     assert key_label("ctrl+alt+shift+x") == platform_text("⌘⌥⇧X", "Ctrl+Alt+Shift+X")
 }
+
+test "workspace support is a platform capability" {
+    assert supports_workspaces() == is_mac()
+}
