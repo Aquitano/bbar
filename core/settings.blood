@@ -162,7 +162,7 @@ priv fn Bar.settings_list(b: Bar, page: str, picker: bool) -> Vec<Setting> {
         Setting { page: "search", section: "", kind: "choice", id: "matching", icon: "search", title: "Matching", detail: move about, value: move matching, choices: "exact=Exact|fuzzy=Fuzzy|typos=Forgive Typos" },
         Setting { page: "search", section: "", kind: "switch", id: "learn", icon: "pulse", title: "Learn What You Open", detail: "And show it first", value: on_off(s.learns) },
     ]
-    out.retain { l => page.is_empty() || page == l.page || page == "setup" && l.page == "general" }
+    out.retain { l => page.is_empty() || page == l.page }
     if page.is_empty() || page == "search" {
         for h in b.usage.hidden {
             // Many files have the same name.
@@ -176,7 +176,7 @@ priv fn Bar.settings_list(b: Bar, page: str, picker: bool) -> Vec<Setting> {
         let about = if p.name == "letters" { "Hold ${b.letters_key()} and press an app’s letter to open it or switch to it." } else { p.about.clone() }
         out.push(Setting { page: p.name.clone(), section: "", kind: "switch", id: "plugin:${p.name}", icon: p.icon.clone(), title: p.title.clone(), detail: move about, value: on_off(s.is_on(p.name)) })
         if page.is_empty() || page == p.name { b.feature_settings(mut out, p, picker) }
-        if page == "setup" && p.name == "letters" { b.letter_settings(mut out, false) }
+        if page == "setup" && p.name == "letters" { b.first_letters(mut out) }
     }
     if page.is_empty() || page == "about" {
         out.push(Setting { page: "about", section: "", kind: "version", id: "version", icon: "mark", title: "bbar" })
@@ -195,11 +195,13 @@ priv fn Bar.settings_list(b: Bar, page: str, picker: bool) -> Vec<Setting> {
 
 /// What the settings window has to know, then its lines.
 ///
-/// The first line has the step of the first steps or 0, whether the hotkey was tried there, the setting that waits for keys,
+/// The first line has the step of the first steps or 0, the setting that waits for keys,
 /// the notice, whether that is an error, and the hotkey.
 pub fn Session.settings_model(s: Session) -> str {
-    let out = "${s.step}\t${if s.has_tried { "1" } else { "0" }}\t${s.records}\t${s.notice}\t${if s.is_error { "1" } else { "0" }}\t${s.bar.usage.hotkey}\n"
-    for l in s.bar.settings_list(if s.step > 0 { "setup" } else { s.settings_page }, s.records == "add-app") { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
+    let out = "${s.step}\t${s.records}\t${s.notice}\t${if s.is_error { "1" } else { "0" }}\t${s.bar.usage.hotkey}\n"
+    if s.step == 1 || s.step == 2 { return out }
+    let page = match s.step { 3 => "setup", 4 => "general", _ => s.settings_page.clone() }
+    for l in s.bar.settings_list(page, s.records == "add-app") { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
     out
 }
 
@@ -210,7 +212,7 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
     let id = parts[1].clone()
     let value = parts[2].clone()
     let waits = s.records.clone()
-    if parts[0] != "tried" { s.say("", false) }
+    s.say("", false)
     s.records = ""
     match parts[0] {
         "change" => {
@@ -259,10 +261,8 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
         }
         "step" => {
             s.step = std.num.parse_u64(value) ?? 0
-            s.has_tried = false
             if s.step == 0 && !s.bar.settings.is_set_up { s.bar.settings.is_set_up = true; s.bar.save_settings() }
         }
-        "tried" => s.has_tried = true
         _ => ()
     }
     s.make(now)

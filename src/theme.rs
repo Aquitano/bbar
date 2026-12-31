@@ -41,9 +41,8 @@ pub const KIND: TextStyle = TextStyle::new(12.0, 400.0).lh(20.0);
 pub const SMALL: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 pub const KEYCAP: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
 pub const ANSWER: TextStyle = TextStyle::new(32.0, 600.0).lh(40.0).tracking(-0.7);
-/// Above a page of the settings, and above each of the first steps.
+/// Above a page of the settings.
 pub const HEADING: TextStyle = TextStyle::new(20.0, 600.0).lh(28.0).tracking(-0.2);
-pub const WELCOME: TextStyle = TextStyle::new(26.0, 600.0).lh(34.0).tracking(-0.4);
 /// For an answer with more letters than fit beside its question.
 pub const LONG_ANSWER: TextStyle = TextStyle::new(20.0, 600.0).lh(28.0);
 pub const ANSWER_LETTERS: usize = 19;

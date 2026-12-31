@@ -208,16 +208,26 @@ test "file search that was hidden can be shown again" {
 test "the first steps come once, and only for someone new" {
     provide { std.sys.MemFs } {
         let s = Session.new(Bar.open("bbar", Place {}), NOW)
-        assert s.on("start", "", NOW).contains("settings\tgeneral\n") && s.settings_model().starts_with("1\t0\t")
-        let _ = s.on("set", "tried\t\t", NOW)
-        assert s.settings_model().starts_with("1\t1\t")
-        for line in s.on("set", "step\t\t0", NOW).lines() {
-            let parts = line.split("\t")
-            if parts[0] == "save" { std.sys.Fs.make_dir_all("bbar")?; std.sys.Fs.write(parts[1], std.bytes.of_str(unescape(parts[2])))? }
-        }
+        std.sys.Fs.make_dir_all("bbar")?
+        let _ = send(mut s, "start", "", NOW)
+        assert s.settings_model().starts_with("1\t")
+        let _ = send(mut s, "set-closed", "", NOW)
+        std.sys.Fs.write("bbar/bbar.txt", std.bytes.of_str("hotkey\tctrl+space\n"))?
+        s = Session.new(Bar.open("bbar", Place {}), NOW)
+        assert s.on("start", "", NOW).contains("settings\tgeneral\n")
+        let _ = send(mut s, "set", "step\t\t0", NOW)
         let again = Session.new(Bar.open("bbar", Place {}), NOW)
         assert !again.on("start", "", NOW).contains("settings\t") && again.settings_model().starts_with("0\t")
     }
+}
+
+test "first steps show the held key and only the windows a letter can reach" {
+    let s = session()
+    let _ = play(mut s, [("set", "change\tletters-key\tcustom:f14"), ("set", "add-app\tNotepad\tapp:pad"),
+        ("windows", "1\tNews\tBrave\tC:\\brave.exe\n2\tHome\tBrave\tC:\\brave.exe\n3\tInbox\tMail\tC:\\mail.exe\n"),
+        ("set", "remove-letter\tMail\tC:\\mail.exe"), ("set", "step\t\t3")])
+    assert shown_value(s, "letters-key") == "F14" && shown_value(s, "2") == "B"
+    assert shown_value(s, "1").is_empty() && shown_value(s, "3").is_empty() && !s.settings_model().contains("Notepad")
 }
 
 test "a letter is given, taken away and given back in the settings" {

@@ -106,8 +106,6 @@ pub struct Setting {
 pub struct Settings {
     /// Where the user is in the first steps, or 0 when they are not there.
     pub step: usize,
-    /// Whether they pressed the hotkey there.
-    pub has_tried: bool,
     /// The setting that waits for keys.
     pub records: String,
     pub notice: String,
@@ -252,7 +250,6 @@ fn parse_settings(text: &str) -> Settings {
     let mut next = || head.next().unwrap_or_default();
     Settings {
         step: next().parse().unwrap_or(0),
-        has_tried: next() == "1",
         records: next(),
         notice: next(),
         is_error: next() == "1",

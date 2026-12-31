@@ -190,6 +190,11 @@ impl State {
         if let Some(app) = self.app.clone() {
             letters::start(move |event, text| {
                 app.update(move |s: &mut State, tx| {
+                    if event == "letters" && s.settings.as_ref().is_some_and(|w| w.settings.step == 3 && w.is_in_front) {
+                        // The exercise already shows the letters. Keep it in front during the hold.
+                        s.on("windows", &text, tx);
+                        return;
+                    }
                     // The list only comes while the key is still held and nothing else is open.
                     if event != "letters" || letters::is_held() && !is_shown() {
                         s.on(event, &text, tx);
@@ -254,6 +259,9 @@ impl State {
         self.model = model;
         if let Some(window) = &mut self.settings {
             window.refresh(self.core.settings());
+            if let Some(first) = &mut window.first && (window.settings.step != 3 || window.is_in_front) {
+                first.action(&window.settings, event, text, &effects, self.app.as_ref());
+            }
             letters::recording(window.settings.records == "letters-key");
         }
         self.read_picture();
@@ -364,8 +372,9 @@ impl State {
             window.visit(page);
             tx.focus_window(settings::WINDOW);
         } else {
-            self.settings = Some(Window::new(self.core.settings(), page));
-            _ = tx.open_shared_window(settings::spec());
+            let mut window = Window::new(self.core.settings(), page);
+            window.handle = Some(tx.open_shared_window(settings::spec()));
+            self.settings = Some(window);
         }
         self.windows.request((), |()| others::apps());
         self.on("autostart", starts_itself(), tx);
@@ -412,6 +421,10 @@ impl State {
 
     /// Tells the core what the user does in the settings window. `Session.set` in `core/settings.blood` lists the verbs.
     pub fn set(&mut self, verb: &str, id: &str, value: &str, tx: &mut Tx) {
+        if verb == "step" && value == "3" && self.app.is_some() {
+            // Include the window they just opened in the exercise.
+            self.windows.request((), |()| others::apps());
+        }
         self.on("set", &format!("{verb}\t{id}\t{value}"), tx);
     }
 
@@ -442,6 +455,11 @@ impl State {
                 self.set("key", "", &keys, tx);
             }
             Some(window) if window.is_in_front && (window.settings.step == 1 || window.first.as_ref().is_some_and(|f| f.falling())) => settings::first::press(self, tx),
+            Some(window) if window.settings.step == 4 && window.is_in_front => {
+                if let Some(handle) = &window.handle { handle.close(); }
+                self.set("step", "", "0", tx);
+                self.show(tx);
+            }
             _ if is_shown() => self.hide(tx),
             _ => self.show(tx),
         }
@@ -524,8 +542,8 @@ impl State {
     fn run(&mut self, action: String, target: String, title: String) {
         // The window with the properties closes with the thread that opened it. On a Mac it belongs to Finder.
         let is_window = cfg!(windows) && action == "properties";
-        desktop::let_others_in_front();
         let Some(app) = self.app.clone() else { return };
+        desktop::let_others_in_front();
         let work = move |app: AppHandle<State>| {
             let Err(error) = perform(&action, &target) else { return };
             app.update(move |s, tx| {
@@ -800,6 +818,9 @@ impl State {
     }
 
     pub fn show(&mut self, tx: &mut Tx) {
+        if !is_shown() && let Some(w) = &mut self.settings && w.settings.step == 2 && let Some(first) = &mut w.first {
+            first.opened();
+        }
         let Some(app) = self.app.clone() else { return };
         if !is_shown() {
             self.before = others::in_front().filter(|&window| others::stays(window));
@@ -838,6 +859,7 @@ impl State {
 
     /// Hides the window and forgets what was typed, so that the next time starts clean.
     fn hide(&mut self, tx: &mut Tx) {
+        if let Some(first) = self.settings.as_mut().and_then(|w| w.first.as_mut()) { first.closed(); }
         IS_SHOWN.store(false, Ordering::Relaxed);
         (self.numbers_due, self.has_numbers) = (None, false);
         self.query = field();

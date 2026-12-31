@@ -97,6 +97,12 @@ fn app() -> App<State> {
     .keep_running()
     // Ctrl alone shows the numbers of the rows.
     .modifier_keys()
+    .on_window_event(|s, event, _| {
+        if let Some(first) = s.settings.as_mut().and_then(|w| w.first.as_mut()) {
+            first.pointer(event);
+        }
+        false
+    })
     .on_clipboard_change(State::on_clipboard)
     .on_quit(|s, _| s.finish_saving())
     .on_focus(|s, is_focused, tx| s.on_focus(is_focused, tx))
@@ -144,6 +150,10 @@ fn main() {
     if !new && !cfg!(debug_assertions) {
         // SAFETY: no other thread is running yet.
         unsafe { std::env::set_var(DRAWS_ON, "only") };
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        // Auto stays on the CPU on Intel Macs, even when Metal is available.
+        // SAFETY: no other thread is running yet.
+        unsafe { std::env::set_var(DRAWS_ON, "gpu") };
     }
     // A debug build runs beside the installed program, and without a window when Rune's `--script` asks for that.
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {

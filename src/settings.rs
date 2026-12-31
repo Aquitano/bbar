@@ -6,17 +6,14 @@ mod film;
 pub(crate) mod first;
 
 use std::collections::HashMap;
-use std::time::Instant;
-
-use rune::tok::motion;
-use rune::{Align, Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, PhysicalKey, PhysicalKeyCode, PointerButton, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, TextStyle, Titlebar, Transition, Tx, WindowEvent, col, el, icon, row, spacer, text, text_input};
+use rune::{Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, PhysicalKey, PhysicalKeyCode, PointerButton, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, TextStyle, Titlebar, Tx, WindowEvent, col, el, icon, row, spacer, text, text_input};
 
 use crate::letters;
 use crate::core::{Row, Setting, Settings};
 use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
 use crate::state::{self, State};
 use crate::theme::*;
-use crate::view::{cap, key_name, keys, picture, switch};
+use crate::view::{key_name, picture, switch};
 
 pub const WINDOW: &str = "settings";
 const SIZE: (f32, f32) = (980.0, 700.0);
@@ -27,9 +24,6 @@ const SIDEBAR: f32 = 250.0;
 const PAGE: f32 = 860.0;
 const LABEL: TextStyle = TextStyle::new(14.5, 500.0).lh(20.0);
 const NOTE: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
-/// How wide the first steps get.
-const CONTENT: f32 = 560.0;
-const STEPS: usize = 4;
 
 /// The feature pages follow these in the order sent by the core.
 const TOP: &[(&str, &str, &str)] = &[
@@ -60,8 +54,7 @@ pub struct Window {
     pub is_in_front: bool,
     /// What is held, which the first steps show on the keys there.
     held: Mods,
-    /// When the large button turned the app letters on. The second click of two is not meant for the next step.
-    turned_on: Option<Instant>,
+    pub handle: Option<rune::WindowHandle>,
     recording: Recording,
     #[cfg(windows)]
     altgr: bool,
@@ -159,13 +152,14 @@ impl Window {
             back: Vec::new(), forward: Vec::new(), drafts: HashMap::new(), confirm: None,
             results: matches(&settings, ""),
             first: (settings.step != 0).then(|| Box::new(first::First::new())),
-            settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0,
+            settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, handle: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0,
         }
     }
 
     pub fn refresh(&mut self, settings: Settings) {
         if settings.step == 0 { self.first = None; }
         else if self.first.is_none() { self.first = Some(Box::new(first::First::new())); }
+        else if settings.step != self.settings.step && let Some(first) = &mut self.first { first.enter(settings.step); }
         self.settings = settings;
         self.results = matches(&self.settings, &self.query.text);
     }
@@ -189,12 +183,6 @@ impl Window {
         self.settings.lines.iter().find(|line| line.id == id)
     }
 
-    /// The name of the key to hold for the app letters.
-    fn letters_key(&self) -> &str {
-        let Some(line) = self.line("letters-key") else { return "" };
-        line.choices.split('|').filter_map(|choice| choice.split_once('=')).find(|(id, _)| *id == line.value).map_or("", |(_, name)| name)
-    }
-
     fn is_on(&self, id: &str) -> bool {
         self.line(id).is_some_and(|line| line.value == "On")
     }
@@ -212,6 +200,7 @@ pub fn spec() -> SharedWindowSpec<State> {
             let Some(window) = &mut s.settings else { return };
             let old = window.held;
             window.held = held;
+            if window.first.is_some() { tx.instant(); }
             if window.settings.records != "letters-key" { return; }
             if held.is_empty() && !old.is_empty() {
                 finish_modifiers(s, tx);
@@ -226,14 +215,20 @@ pub fn spec() -> SharedWindowSpec<State> {
             #[cfg(windows)]
             if is_focused && !window.is_in_front { window.altgr = crate::typist::uses_altgr(); }
             window.is_in_front = is_focused;
+            if !is_focused {
+                window.held = Mods::NONE;
+                if let Some(first) = &mut window.first { first.base(false); }
+            }
             if !is_focused && !window.settings.records.is_empty() {
                 s.stop_recording(tx);
             }
         })
-        .on_close(|s, tx| {
-            s.on("set-closed", "", tx);
-            s.settings = None;
-        })
+        .on_close(close)
+}
+
+fn close(s: &mut State, tx: &mut Tx) {
+    s.on("set-closed", "", tx);
+    s.settings = None;
 }
 
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -267,6 +262,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     match pressed.as_str() {
+        "escape" if window.first.is_some() => tx.close_window(),
         "escape" if !window.query.text.is_empty() => {
             let page = window.page.clone();
             open_page(s, &page, tx);
@@ -297,7 +293,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "enter" if window.first.as_ref().is_some_and(|f| f.falling()) => first::press(s, tx),
         "enter" if window.settings.step == 1 => return false,
         // Unless the keyboard has gone to something else, which a press of the mouse on it does not mean.
-        "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => go_on(s, tx),
+        "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => first::next(s, tx),
         _ => return false,
     }
     true
@@ -319,9 +315,16 @@ fn record_side(s: &mut State, event: &WindowEvent, tx: &mut Tx) -> bool {
         history(s, *button == PointerButton::Forward, tx);
         return true;
     }
-    if window.settings.records != "letters-key" { return false; }
     let WindowEvent::Key(event) = event else { return false };
     let PhysicalKey::Code(code) = event.physical_key else { return false };
+    if let Some(first) = &mut window.first && window.settings.step <= 2 && !event.repeat
+        && let Some(base) = window.settings.hotkey.rsplit('+').next()
+        && base.parse::<rune::Shortcut>().is_ok_and(|key| key.physical_key() == code) {
+        first.base(event.pressed);
+        tx.instant();
+        tx.request_poll();
+    }
+    if window.settings.records != "letters-key" { return false; }
     let (bit, side) = match code {
         Code::Fn | Code::Hyper | Code::Meta => {
             if event.pressed { s.set("key", "", "custom:unsupported", tx); }
@@ -593,6 +596,11 @@ fn sidebar(w: &Window, t: &Theme) -> El {
             .on_press(move |s: &mut State, tx: &mut Tx| if searching { select_match(s, i, tx) } else { open_page(s, &page, tx) });
         list = list.child(if !searching && i == TOP.len() { entry.mt(18.0) } else { entry });
     }
+    #[cfg(debug_assertions)]
+    if !searching {
+        list = list.child(button("first-steps", "First Steps", t).mt(12.0)
+            .on_press(|s: &mut State, tx: &mut Tx| s.set("step", "", "1", tx)));
+    }
     let mut side = col().w(SIDEBAR).min_w(SIDEBAR).h_full().px(12.0).pt(16.0).gap(12.0).child(field).child(list);
     let shown = &w.settings.notice;
     if !shown.is_empty() && w.settings.records != "letters-key" {
@@ -645,7 +653,7 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
         Some(tile(&line.icon, 44.0))
     } else if line.kind == "letter" || !line.file.is_empty() {
         Some(picture(s, &Row { kind: "window".into(), icon: line.icon.clone(), title: line.title.clone(), left: line.file.clone(), ..Row::default() }, scale, t))
-    } else if (line.page == "shortcuts" && line.kind != "note") || line.kind == "command" || window.settings.step == 3 {
+    } else if (line.page == "shortcuts" && line.kind != "note") || line.kind == "command" {
         Some(tile(&line.icon, 24.0))
     } else { None };
     let is_letter = line.kind == "letter";
@@ -674,7 +682,7 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
     let body = row()
         .key(format!("set-{}-{}", line.kind, line.id))
         .w_full()
-        .min_h(if head { 80.0 } else if window.settings.step > 0 { 58.0 } else if detail.is_none() { 56.0 } else { 66.0 })
+        .min_h(if head { 80.0 } else if detail.is_none() { 56.0 } else { 66.0 })
         .px(PAD * 2.0)
         .py(PAD)
         .gap(GAP)
@@ -920,163 +928,6 @@ fn choices(line: &Setting, t: &Theme) -> El {
     all
 }
 
-// The first steps
-
-fn go_on(s: &mut State, tx: &mut Tx) {
-    let Some(window) = &mut s.settings else { return };
-    match window.settings.step {
-        // The step is about this, so the large button does it.
-        2 if !window.is_on("plugin:letters") => {
-            window.turned_on = Some(Instant::now());
-            s.set("change", "plugin:letters", "", tx);
-        }
-        2 if window.turned_on.is_some_and(|at| at.elapsed() < state::DOUBLE) => {}
-        STEPS => s.leave_settings("", tx),
-        step => s.set("step", "", &(step + 1).to_string(), tx),
-    }
-}
-
-fn first_steps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
-    let step = window.settings.step;
-    let some = |ids: &[&str]| card(ids.iter().filter_map(|id| window.line(id)).map(|line| setting(s, window, line, scale, t)), t);
-    let has_letters = window.is_on("plugin:letters");
-    let (says, colour) = if step == 1 { welcome(window, t) } else { (String::new(), t.weak) };
-    let (title, about, body) = match step {
-        1 => ("Welcome to bbar", says, hotkey(window, t)),
-        2 => (
-            "Switch apps with one letter",
-            if has_letters { format!("Try it: hold {}", window.letters_key()) } else { window.line("plugin:letters").map_or(String::new(), |line| line.detail.clone()) },
-            col().w_full().gap(PAD * 2.0).child(open_apps(s, window, has_letters, scale, t)).child(some(&["letters-key"])),
-        ),
-        3 => ("Pick what you want", "You can change all of this later in the settings".to_owned(), some(&["autostart", "plugin:clips", "plugin:snippets", "plugin:files"])),
-        _ => ("You are ready", "Try one of these now".to_owned(), examples(window, t)),
-    };
-    let dots = row().gap(6.0).center_y().motion(motion::SNAP).children(
-        (1..=STEPS).map(|at| el().key(format!("dot-{at}")).size(if at == step { 18.0 } else { 6.0 }, 6.0).radius(3.0).fill(if at == step { t.accent } else { t.weak.alpha(0.45) })),
-    );
-    let large = |key: &'static str, name: &str| control(key, name.to_owned(), t).h(32.0).px(PAD * 1.5).radius(PAD);
-    let back = (step > 1).then(|| {
-        large("back", "Back").fill(t.cap).on_press(move |s: &mut State, tx: &mut Tx| s.set("step", "", &(step - 1).to_string(), tx)).child(text("Back").font(TITLE).color(t.text))
-    });
-    let is_offer = step == 2 && !has_letters;
-    // The way out always stands beside the large button.
-    let later = match step {
-        1 => Some(large("skip", "Skip").on_press(|s: &mut State, tx: &mut Tx| s.leave_settings("", tx)).child(text("Skip").font(TITLE).color(t.weak))),
-        2 if is_offer => Some(large("later", "Not Now").on_press(|s: &mut State, tx: &mut Tx| s.set("step", "", "3", tx)).child(text("Not Now").font(TITLE).color(t.weak))),
-        _ => None,
-    };
-    let name = if is_offer { "Turn On" } else if step == STEPS { "Start Using bbar" } else { "Continue" };
-    let next = large("next", name)
-        .px(PAD * 2.0)
-        .fill(t.accent)
-        .hover_fill(t.accent.alpha(0.88))
-        .on_press(go_on)
-        .child(text(name).font(TITLE).color(t.background))
-        .child(icon(&RETURN, 13.0).color(t.background.alpha(0.7)));
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .child(el().w_full().h(BAND).window_drag())
-        .child(
-            col()
-                .key(format!("step-{step}"))
-                // The next step comes up a little, and the last one is gone at once, or their texts would mix.
-                .transition(Transition::asymmetric(Transition::opacity().combined(Transition::offset(0.0, PAD)), Transition::none()))
-                .w(CONTENT)
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .gap(PAD * 3.0)
-                .children((step == 1).then(|| icon(&MARK, 56.0).color(t.accent)))
-                .child(col().items_center().gap(PAD).child(text(title).font(WELCOME).color(t.text)).child(text(about).font(DETAIL).color(colour).wrap().align(Align::Center)))
-                .child(body),
-        )
-        .child(row().w(CONTENT).h(72.0).center_y().child(row().w(0.0).grow(1.0).children(back)).child(dots).child(row().w(0.0).grow(1.0).gap(PAD).child(spacer()).children(later).child(next)))
-}
-
-/// What the first step says about the hotkey now.
-fn welcome(window: &Window, t: &Theme) -> (String, Color) {
-    let settings = &window.settings;
-    if !settings.notice.is_empty() && settings.is_error {
-        (settings.notice.clone(), t.error)
-    } else if settings.records == "hotkey" {
-        ("Press the new keys, or Esc to keep these".to_owned(), t.accent)
-    } else if settings.has_tried {
-        ("That works".to_owned(), t.on)
-    } else {
-        ("Press these keys to open it from anywhere".to_owned(), t.weak)
-    }
-}
-
-fn hotkey(window: &Window, t: &Theme) -> El {
-    let settings = &window.settings;
-    let caps = settings.hotkey.split('+').map(|key| {
-        // Whoever holds one sees that bbar notices.
-        let is_held = match key {
-            "ctrl" => window.held.cmd,
-            "alt" => window.held.alt,
-            "shift" => window.held.shift,
-            "super" => window.held.logo,
-            _ => false,
-        };
-        let (fill, edge) = if settings.has_tried { (t.on.alpha(0.18), t.on) } else if is_held { (t.accent.alpha(0.18), t.accent) } else { (t.cap, t.edge) };
-        row().key(format!("key-{key}")).h(48.0).min_w(48.0).px(PAD * 2.0).radius(10.0).center().motion(motion::SNAP).fill(fill).border(1.0, edge).child(text(key_name(key)).font(HEADING).color(t.text))
-    });
-    col()
-        .items_center()
-        .gap(PAD * 2.0)
-        .child(row().gap(PAD).children(caps))
-        .child(button("record", "Use Other Keys", t).on_press(|s: &mut State, tx: &mut Tx| s.set("record", "hotkey", "", tx)))
-}
-
-/// Some apps that are open, with their letters.
-fn open_apps(s: &State, window: &Window, is_on: bool, scale: f32, t: &Theme) -> El {
-    let apps = window.settings.lines.iter().filter(|line| line.kind == "letter" && !line.value.is_empty()).take(6).map(|line| {
-        let row_of = Row { kind: "window".to_owned(), icon: line.icon.clone(), title: line.title.clone(), left: line.file.clone(), ..Row::default() };
-        row()
-            .key(format!("app-{}", line.id))
-            .h(40.0)
-            .px(PAD)
-            .gap(PAD)
-            .radius(PAD)
-            .center_y()
-            .fill(t.hover)
-            .child(picture(s, &row_of, scale, t))
-            .child(text(line.title.clone()).font(ASIDE).color(t.text).truncate().max_w(130.0))
-            .child(cap(text(line.value.clone()).font(KEYCAP).color(t.text), t))
-    });
-    row().w_full().gap(PAD).flex_wrap().justify_center().opacity(if is_on { 1.0 } else { 0.5 }).children(apps)
-}
-
-/// What to type, which a press on it does, and two keys.
-fn examples(window: &Window, t: &Theme) -> El {
-    let line = |what: El, does: &'static str| row().w_full().h(48.0).px(PAD * 2.0).gap(GAP).radius(12.0).center_y().child(row().w(150.0).child(what)).child(text(does).font(DETAIL).color(t.weak)).child(spacer());
-    let typed = |what: &'static str, does: &'static str| {
-        line(row().h(24.0).px(PAD).radius(6.0).center().fill(t.cap).child(text(what).font(SMALL).color(t.text)), does)
-            .key(format!("try-{what}"))
-            .role("button")
-            .label(format!("Try {what}"))
-            .focusable(true)
-            .hover_fill(t.hover)
-            .press_fill(t.pressed)
-            .on_press(move |s: &mut State, tx: &mut Tx| s.leave_settings(what, tx))
-            .child(icon(&ARROW, 16.0).color(t.weak))
-    };
-    let mut lines = Vec::new();
-    if window.is_on("plugin:answers") {
-        lines.push(typed("20% off 150", "Sums, units, money and dates"));
-    }
-    if window.is_on("plugin:clips") {
-        lines.push(typed("clipboard history", "What you copied before"));
-    }
-    if window.is_on("plugin:timers") {
-        lines.push(typed("timer 10 min", "Tells you when it ends"));
-    }
-    lines.push(line(keys("ctrl+k", t.text, t), "Everything else you can do with a result"));
-    lines.push(line(keys("ctrl+,", t.text, t), "Opens the settings"));
-    card(lines.into_iter(), t)
-}
 
 #[cfg(test)]
 mod tests {

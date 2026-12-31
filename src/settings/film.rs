@@ -37,11 +37,18 @@ impl Film {
     }
 
     pub fn cut(&mut self, next: Clip, now: f64) {
-        if next == self.current { return; }
+        if next == self.current {
+            if next == Hop {
+                self.players[Hop as usize].seek(0.0);
+                self.switched = now;
+            }
+            return;
+        }
         let old = &self.players[self.current as usize];
-        old.pause();
+        if !matches!(old.state(), PlayerState::Ended) { old.pause(); }
         // A second press can skip the fall before even its first picture arrived.
         if self.landed.is_some() { self.previous = Some(self.current); }
+        if self.previous == Some(next) { self.previous = None; }
         self.current = next;
         self.switched = now;
         self.landed = None;

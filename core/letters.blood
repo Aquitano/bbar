@@ -324,6 +324,21 @@ priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     rows
 }
 
+/// First steps only show letters that can switch to a window right now. As in press, the first match wins.
+pub fn Bar.first_letters(b: Bar, mut out: Vec<Setting>) {
+    out.push(Setting { page: "letters", section: "", kind: "key", id: "letters-key", icon: "keyboard", title: "Key to Hold", value: b.letters_key() })
+    let pins = b.resolved()
+    let shown = ""
+    for w in b.windows {
+        if w.id.starts_with("-") { continue }
+        let app = b.window_pin(pins, w)
+        if app.letter.is_empty() || shown.contains(app.letter) { continue }
+        shown.push(app.letter)
+        out.push(Setting { page: "letters", section: "", kind: "letter", id: w.id.clone(), icon: "windows", title: app.title.clone(), value: std.text.upper(app.letter), file: app_file(w.icon) })
+        if shown.len() == 6 { break }
+    }
+}
+
 pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>, picker: bool) {
     let key = b.held_key()
     out.push(Setting { page: "letters", section: "Keyboard", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold to see all letters" }, value: key.0.clone(), choices: letters_keys(key.0) })

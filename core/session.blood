@@ -31,9 +31,8 @@ pub struct Session {
     pub settings_page: str = ""
     /// A removed pin to put back on Undo. An automatic letter needs no pin.
     pub removed: Option<Pin> = .None
-    /// Where the user is in the first steps, from 1, and whether they pressed the hotkey there.
+    /// Where the user is in the first steps, from 1.
     priv step: u64 = 0
-    priv has_tried: bool = false
     priv prompt: Option<Prompt>
     /// What blood-tree found last. It stays for the next letters until a new answer comes.
     priv files: str
@@ -115,10 +114,15 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     match event {
         "start" => {
             for n in s.bar.usage.names { if n.is_key { out.push("listen\t${n.word}\n") } }
-            if !s.bar.settings.is_set_up { s.step = 1; out.push("settings\tgeneral\n") }
+            if !s.bar.settings.is_set_up && s.step == 0 {
+                // Trying the launcher writes bbar.txt. Keep offering the steps until Done or Skip.
+                s.bar.save_settings()
+                s.step = 1
+                out.push("settings\tgeneral\n")
+            }
         }
         "set" => s.set(mut out, text, now)
-        "set-closed" => if s.step > 0 || !s.records.is_empty() { s.set(mut out, "step\t\t0", now) }
+        "set-closed" => { s.step = 0; s.records = "" }
         "example" => {
             // Emoji names only match inside Search Emoji.
             s.enter(if s.settings_page == "emoji" { "emoji" } else { "" }, now)
