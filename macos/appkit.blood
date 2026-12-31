@@ -74,7 +74,6 @@ pub extern service Kit {
     fn open_dir(path: u64, flags: i32) -> i32 = "open"
     fn lock(fd: i32, mode: i32) -> i32 = "flock"
     fn close(fd: i32) -> i32 = "close"
-    fn set_path(name: std.ffi.CStr, value: u64, replace: i32) -> i32 = "setenv"
     @objc("subtype") fn subtype(o: Obj) -> i16
     @objc("data1") fn data(o: Obj) -> i64
     @objc_class("NSColor") fn color_type() -> Obj

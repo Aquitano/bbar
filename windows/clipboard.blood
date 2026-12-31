@@ -80,15 +80,15 @@ priv fn read_files(drop: u64) -> str needs { Clipboard } {
 
 pub fn WinUI.read_clipboard(mut ui: WinUI) needs { Windows } {
     if !ui.l.follows { return }
-    let owner = Clipboard.owner()
-    let source = program_name(win_file(win_owner(if owner == 0 { WinJobs.foreground() } else { owner })))
-    if password_app(source) { return }
     if Clipboard.open(ui.hwnd) == 0 {
         if ui.attempts < 5 { ui.clip_at = now_ms() + 15; ui.attempts += 1 }
         return
     }
     defer { let _ = Clipboard.close() }
     // Once open, no other app can change the data before we finish reading.
+    let owner = Clipboard.owner()
+    let source = program_name(win_file(win_owner(if owner == 0 { WinJobs.foreground() } else { owner })))
+    if password_app(source) { return }
     if private_clipboard() { return }
     if Clipboard.available(15) != 0 {
         let files = read_files(Clipboard.get(15))
@@ -122,9 +122,10 @@ priv fn clipboard_bytes(text: str, files: bool) -> Vec<u8> {
     data.into_vec()
 }
 
-priv fn set_contents(hwnd: u64, item: Effect) -> bool needs { Windows } {
+priv fn set_contents(hwnd: u64, item: Effect, mut sequence: u32) -> bool needs { Windows } {
     if Clipboard.open(hwnd) == 0 { return false }
     defer { let _ = Clipboard.close() }
+    defer { sequence = Clipboard.sequence() }
     if Clipboard.empty() == 0 { return false }
     if item.b == "private" {
         let no = [0u8; 4]
@@ -148,7 +149,7 @@ priv fn set_contents(hwnd: u64, item: Effect) -> bool needs { Windows } {
 
 pub fn WinUI.put(mut ui: WinUI, job: Effect) needs { Windows } {
     ui.paste_at = 0
-    if !set_contents(ui.hwnd, job) { ui.open(); let _ = ui.l.send("failed", "Windows could not write the clipboard"); return }
+    if !set_contents(ui.hwnd, job, mut ui.sequence) { ui.open(); let _ = ui.l.send("failed", "Windows could not write the clipboard"); return }
     if job.name != "put" || job.a != "paste" { return }
     let front = win_before()
     if front != 0 && job.target != 0 && front != job.target { return }
@@ -156,7 +157,6 @@ pub fn WinUI.put(mut ui: WinUI, job: Effect) needs { Windows } {
     ui.paste_target = if job.target != 0 { job.target } else { front }
     ui.paste_at = now_ms() + 35
     ui.deadline = ui.paste_at + 1000
-    ui.sequence = Clipboard.sequence()
 }
 
 /// INPUT is 40 bytes on x64. dwExtraInfo distinguishes our own input from
@@ -185,7 +185,7 @@ pub fn WinUI.paste(mut ui: WinUI) needs { Windows } {
     input(mut keys, 86, 0, 0)
     input(mut keys, 86, 0, 2)
     input(mut keys, 17, 0, 2)
-    if front == win_before() && Clipboard.send(4, keys.view_of(), 40) != 4 {
+    if front == win_before() && Clipboard.sequence() == ui.sequence && Clipboard.send(4, keys.view_of(), 40) != 4 {
         ui.open()
         let _ = ui.l.send("failed", "Windows blocked the paste. Press Ctrl+V in the other window")
     }

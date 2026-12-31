@@ -112,12 +112,12 @@ pub fn MacBoard.put(mut b: MacBoard, mut l: Launcher, job: Effect) needs { Mac }
     b.paste_at = 0
     if !write_item(pb, job) { l.reply(failed("The clipboard could not be written")); return }
     if job.name != "put" || job.a != "paste" || job.target == 0 { return }
+    b.version = Kit.changes(pb)
     if !ask_access() || !Kit.may_post() {
         l.reply(failed("Copied. Allow bbar in Privacy & Security → Accessibility to paste directly"))
         return
     }
     b.target = job.target
-    b.version = Kit.changes(pb)
     b.paste_at = now_ms() + 70
 }
 

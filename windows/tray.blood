@@ -18,7 +18,7 @@ pub fn dark_windows() -> bool needs { Registry } {
     Registry.read(HKCU, wide(key), wide("AppsUseLightTheme"), 16, 0, mut buf, mut n) == 0 && std.bytes.load_u32_le(buf, 0) == 0
 }
 
-priv fn enabled(name: str) -> bool needs { Registry } {
+pub fn starts_with_windows(name: str) -> bool needs { Registry } {
     let buf = [0u8; 1024]
     let n = 1024u32
     let code = Registry.read(HKCU, wide(RUN_KEY), wide(name), 2, 0, mut buf, mut n)
@@ -26,8 +26,8 @@ priv fn enabled(name: str) -> bool needs { Registry } {
 }
 
 pub fn WinUI.login(mut ui: WinUI, change: bool) needs { Windows } {
-    let name = if enabled(APP_ID) { APP_ID } else { "bbar" }
-    let current = enabled(name)
+    let name = if starts_with_windows(APP_ID) { APP_ID } else { "bbar" }
+    let current = starts_with_windows(name)
     if change {
         let value = wide("\"${ui.paths.program}\" --background")
         let code = if current { Registry.remove(HKCU, wide(RUN_KEY), wide(name)) }

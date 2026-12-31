@@ -2,6 +2,7 @@ namespace bbar
 
 @target(os: "windows")
 pub shareable extern service WinJobs {
+    fn decode(page: u32, flags: u32, @ptr bytes: [u8], n: i32, @ptr mut units: [u16], room: i32) -> i32 = "MultiByteToWideChar"
     fn current() -> u32 = "GetCurrentProcessId"
     fn owner(hwnd: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
     fn visible(hwnd: u64) -> i32 = "IsWindowVisible"

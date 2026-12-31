@@ -16,6 +16,7 @@ pub struct WinUI {
     wheel: i32 = 0
     hook: u64 = 0
     clip_at: u64 = 0
+    tree_at: u64 = 0
     attempts: u32 = 0
     paste_at: u64 = 0
     paste_target: u64 = 0
@@ -66,12 +67,14 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let place = Place { home: paths.home.clone(), has_comma: locale(14) == ",", money: if money.is_empty() { "EUR" } else { money } }
     let ui = WinUI { hwnd, edit, icon, l: Launcher.open(paths.folder, place), paths: paths.clone() }
     let jobs = Jobs.open(paths, hwnd)
-    let _ = ui.tray(0)
     let keys = ui.l.session.bar.usage.hotkey.clone()
     let registered = register_key(hwnd, 1, keys)
     ui.l.start()
     if !background || !registered { ui.open() }
     if !registered { let _ = ui.l.send("hotkey-taken", keys) }
+    // The notification area can take a while to respond at sign-in.
+    if ui.l.shown { ui.redraw(jobs) }
+    let _ = ui.tray(0)
     let result = run(mut ui, jobs)
     ui.learn(false)
     let _ = ui.tray(2)
@@ -116,6 +119,8 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
         if Win.clip(ui.hwnd, shape, 0) == 0 { let _ = Draw.delete(shape) }
     }
     let _ = Win.position(ui.hwnd, -1, x, y, w, h, 0x10)
+    let _ = Win.set(ui.hwnd, BRUSH, 0)
+    let _ = Win.send(ui.edit, 0x30, Draw.stock(17), 0)
     ui.canvas.open(ui.hwnd, dpi)
     ui.hint = ""
     ui.l.dirty = true
@@ -191,6 +196,10 @@ priv fn WinUI.edited(mut ui: WinUI) needs { Windows } {
 pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     loop {
         ui.l.tick()
+        if ui.tree_at != 0 && now_ms() >= ui.tree_at {
+            ui.tree_at = 0
+            let _ = jobs.submit(Effect { name: "blood-tree", a: "quiet" })
+        }
         if ui.clip_at != 0 && now_ms() >= ui.clip_at { ui.clip_at = 0; ui.read_clipboard() }
         if ui.paste_at != 0 && now_ms() >= ui.paste_at { ui.paste() }
         loop {
@@ -203,7 +212,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
                 if !found && reply.target != 0 { let _ = Draw.drop_icon(reply.target) }
                 if found { ui.l.dirty = true }
             } else if reply.name == "put" { ui.l.pending.push(move reply) }
-            else { ui.l.reply(reply) }
+            else { ui.l.reply(move reply) }
         }
         while !ui.l.pending.is_empty() {
             let list = std.mem.take(mut ui.l.pending)
@@ -215,7 +224,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         if Win.peek(mut msg, 0, 0, 0, 1) == 0 {
             let wait = ui.l.delay(0xFFFFFFFF)
             let now = now_ms()
-            for time in [ui.paste_at, ui.clip_at] { if time != 0 { wait = std.num.min(wait, std.num.max(time, now) - now) } }
+            for time in [ui.paste_at, ui.clip_at, ui.tree_at] { if time != 0 { wait = std.num.min(wait, std.num.max(time, now) - now) } }
             let _ = Win.wait(0, 0, wait.to_u32(), 0x04FF, 4)
             continue
         }
@@ -277,6 +286,12 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
 priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows } {
     match job.name {
         "show" => ui.open()
+        // Starting a second copy brings the disk map to the front. Let
+        // Windows finish launching its login items before testing the pipe.
+        "blood-tree" if job.a == "quiet" => {
+            if starts_with_windows("blood-tree") { ui.tree_at = now_ms() + 30_000 }
+            else { let _ = jobs.submit(move job) }
+        }
         "window" => {
             let target = std.num.parse_u64(job.b) ?? 0
             if target != 0 {

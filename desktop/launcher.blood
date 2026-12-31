@@ -24,6 +24,7 @@ pub struct Launcher {
     follows: bool = false
     loaded: bool = false
     loading: bool = false
+    history_locked: bool = false
     cleared: u64 = 0
     image: str = ""
     picture: Vec<u8> = []
@@ -76,6 +77,7 @@ pub fn Launcher.request(mut l: Launcher, move job: Effect) {
             l.cleared += 1
             l.loaded = true
             l.loading = false
+            l.history_locked = false
         }
         "drop" => if !l.loaded { return }
         "keep" | "load" => {
@@ -114,13 +116,19 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
         } else { [] }
     }
     let previous = l.session.at
+    let rows = l.session.rows.len()
     let actions = l.session.panel.is_some()
     let effects = l.session.on(event, text, now)
     if event == "typed-action" { l.action_query = text.clone() }
     if event == "typed" || event == "hidden" { l.top = 0 }
     if actions != l.session.panel.is_some() || event == "typed-action" { l.action_top = 0 }
-    if previous != l.session.at || event == "typed" || event == "hidden" { l.preview_top = 0 }
-    l.preview = l.session.preview()
+    if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
+    let next = l.session.preview()
+    if previous != l.session.at || event == "typed" || event == "hidden" ||
+        (next is .Some(p) && l.preview is .Some(old) && p.body != old.body) {
+        l.preview_top = 0
+    }
+    l.preview = move next
     let image = if l.preview is .Some(p) && p.kind == "image" { p.body.clone() } else { "" }
     if image != l.image {
         l.picture = []
@@ -235,7 +243,7 @@ pub fn Launcher.delay(l: Launcher, maximum: u64) -> u64 {
     wait
 }
 
-pub fn Launcher.reply(mut l: Launcher, result: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if result.name == "ended" {
         if l.shown { l.request(Effect { name: "processes" }); let _ = l.send(result.a, result.b) }
         return
@@ -243,13 +251,14 @@ pub fn Launcher.reply(mut l: Launcher, result: Effect) needs { std.sys.Fs, std.s
     if result.name == "clips" || result.name == "locked" || result.name == "clip" || result.name == "preview" {
         if result.generation != l.cleared { return }
         if result.name == "preview" {
-            if result.a == l.image { l.picture = result.bytes.clone(); l.dirty = true }
+            if result.a == l.image { l.picture = std.mem.take(mut result.bytes); l.dirty = true }
             return
         }
         if result.name != "clip" {
             l.loading = false
             l.loaded = result.name == "clips"
-            if !l.loaded { return }
+            l.history_locked = !l.loaded
+            if !l.loaded { l.dirty = true; return }
         }
     }
     if result.name == "wrote" { l.before = result.target }

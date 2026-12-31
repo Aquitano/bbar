@@ -52,14 +52,19 @@ pub fn Launcher.reveal_row(mut l: Launcher) {
     l.top = std.num.clamp(l.top, std.num.max(0, end - VISIBLE), head)
 }
 
+pub fn Launcher.clamp_scroll(mut l: Launcher) {
+    let n = l.session.position(l.session.rows.len())
+    l.top = std.num.clamp(l.top, 0, std.num.max(0, n - VISIBLE))
+}
+
 pub fn Launcher.wheel(mut l: Launcher, x: i32, lines: i32) {
     if l.session.panel is .Some(p) {
         l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
     } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
         l.preview_top = std.num.clamp(l.preview_top + lines, 0, std.num.max(0, preview_lines(p.body).len().to_i32() - 1))
     } else {
-        let n = l.session.position(l.session.rows.len())
-        l.top = std.num.clamp(l.top + lines, 0, std.num.max(0, n - VISIBLE))
+        l.top += lines
+        l.clamp_scroll()
     }
     l.dirty = true
 }
@@ -243,7 +248,7 @@ priv fn Frame.answer(mut f: Frame, r: Row, y: i32) {
     }
 }
 
-priv fn Frame.footer(mut f: Frame, s: Session, main: str) {
+priv fn Frame.footer(mut f: Frame, s: Session, main: str, locked: bool) {
     let t = f.theme
     f.fill(rect(0, FOOT - 1, WIDTH, 1), t.line)
     f.fill(rect(0, FOOT, WIDTH, HEIGHT - FOOT), t.foot)
@@ -268,30 +273,34 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str) {
         f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
         right -= w
     }
-    f.text(rect(start, FOOT, right - start - 8, 40), s.notice, if s.is_error { t.error } else { t.text }, 12)
+    let warning = locked && s.view_name == "clips" && s.notice.is_empty()
+    let notice = if warning { "History locked. New copies stay in memory." } else { s.notice.clone() }
+    f.text(rect(start, FOOT, right - start - 8, 40), notice, if s.is_error || warning { t.error } else { t.text }, 12)
 }
 
 priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     let t = f.theme
     let h = 89 + 36 * std.num.clamp(p.actions.len().to_i32(), 1, 9)
     let y = FOOT - 8 - h
-    let card = rect(402, y, 340, h)
+    let left: i32 = if is_mac() { 402 } else { 368 }
+    let w = WIDTH - 8 - left
+    let card = rect(left, y, w, h)
     f.hits.clear()
     f.ops.push(Ink { kind: .Shade, box: rect(0, 0, WIDTH, HEIGHT), color: if t.background == 0x1C1C1C { 102 } else { 26 } })
     f.fill(card, t.edge, 12)
-    f.fill(rect(403, y + 1, 338, h - 2), t.panel, 11)
-    f.text(rect(416, y + 3, 312, 34), f.selected, t.weak, 12, .Left, true)
-    if p.actions.is_empty() { f.text(rect(416, y + 42, 312, 36), "No action has this name", t.weak) }
+    f.fill(rect(left + 1, y + 1, w - 2, h - 2), t.panel, 11)
+    f.text(rect(left + 14, y + 3, w - 28, 34), f.selected, t.weak, 12, .Left, true)
+    if p.actions.is_empty() { f.text(rect(left + 14, y + 42, w - 28, 36), "No action has this name", t.weak) }
     for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
         let a = p.actions[i]
         let row = y + 42 + (i.to_i32() - top) * 36
-        f.button(rect(408, row, 328, 36), .Action(i), p.at == i, 6)
-        f.glyph(rect(416, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
+        f.button(rect(left + 6, row, w - 12, 36), .Action(i), p.at == i, 6)
+        f.glyph(rect(left + 14, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
         let x = f.keys(728, row + 8, a.keys)
-        f.text(rect(444, row, x - 450, 36), a.title, t.text, 14, .Left, true)
+        f.text(rect(left + 42, row, x - left - 48, 36), a.title, t.text, 14, .Left, true)
     }
-    f.fill(rect(403, FOOT - 49, 338, 1), t.line)
-    f.field = rect(416, FOOT - 40, 312, 24)
+    f.fill(rect(left + 1, FOOT - 49, w - 2, 1), t.line)
+    f.field = rect(left + 14, FOOT - 40, w - 28, 24)
     f.hits.push(Area { bounds: card, target: .None })
     f.hits.push(Area { bounds: rect(0, 0, WIDTH, HEIGHT), target: .Panel })
 }
@@ -378,7 +387,7 @@ pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
         let actions = l.session.actions_for(l.session.rows[l.session.at])
         if !actions.is_empty() { main = actions[0].title.clone() }
     }
-    f.footer(l.session, main)
+    f.footer(l.session, main, l.history_locked)
     if l.session.panel is .Some(p) { f.actions(p, l.action_top) }
     l.hits = std.mem.take(mut f.hits)
     l.dirty = false

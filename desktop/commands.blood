@@ -1,7 +1,6 @@
 namespace bbar
 
-/// Read environment values on the main thread once. Workers don't inherit
-/// access to Env, and a background launch need not have a working directory.
+/// A background launch need not have a working directory.
 pub struct Paths {
     home: str
     folder: str
@@ -11,6 +10,7 @@ pub struct Paths {
     index: str = ""
     pipe: str = ""
     workspace: str = ""
+    env: Option<Vec<str>> = .None
 }
 
 pub fn Paths.current() -> Paths needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -64,6 +64,10 @@ pub fn launch(command: std.sys.Command) -> bool needs { std.sys.Process } {
     let .Ok(child) = try std.sys.spawn_io(command, std.sys.SpawnOptions {
         stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true,
     }) else { return false }
+    detach(move child)
+}
+
+pub fn detach(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
     match std.sys.IoChild.detach(move child) {
         .Ok(_) => true
         .Err(std.sys.IoDetachError { child: running_child, error: _ }) => { running_child.abort(); false }
@@ -86,7 +90,72 @@ pub fn exchange_rates(paths: Paths, job: Effect) -> Effect needs { std.sys.Proce
     Effect { name: "rates", a: xml ?? "" }
 }
 
-pub fn run_script(paths: Paths, job: Effect) -> Effect needs { std.sys.Process } {
+/// Login items inherit a minimal PATH on macOS. A Windows Python process
+/// writing to a pipe otherwise uses an encoding that loses some characters.
+pub fn script_env(home: str) -> Vec<str> needs { std.sys.Env } {
+    let vars = std.sys.Env.vars()
+    let env: Vec<str> = []
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin"
+    for (key, value) in vars {
+        if key.is_empty() || key.contains("=") { continue }
+        if is_mac() && key == "PATH" { path = value.clone(); continue }
+        if std.os.windows() && std.text.eq_ignore_ascii_case(key, "PYTHONIOENCODING") { continue }
+        env.push("$key=$value")
+    }
+    if std.os.windows() { env.push("PYTHONIOENCODING=utf-8") }
+    if is_mac() { env.push("PATH=$home/.local/bin:$home/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$path") }
+    env
+}
+
+priv fn script_text(bytes: [u8]) -> str needs { WinJobs } {
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(s) { return s.strip_prefix("\u{feff}") ?? s.clone() }
+    match std.os.target() {
+        .Windows => {
+            let buf = Vec.filled(bytes.len(), 0u16)
+            let n = WinJobs.decode(1, 0, bytes, bytes.len().to_i32(), mut buf, bytes.len().to_i32())
+            if n > 0 { return std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()]) }
+        }
+        _ => ()
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn complaint(message: str, status: std.sys.Exit, error: [u8]) -> Effect needs { WinJobs } {
+    for line in script_text(error).lines() {
+        if !line.trim().is_empty() { return failed("$message ${line.trim()}") }
+    }
+    failed("$message $status")
+}
+
+pub linear struct RunningScript { child: std.sys.IoChild, message: str, error: std.bytes.Bytes }
+
+/// A command with no requested output has no deadline. Keep draining its
+/// stderr while other commands run. A grandchild can keep a pipe open long
+/// after the command exits, so finish on the exit status instead of EOF.
+pub fn poll_script(move script: RunningScript, mut active: Vec<RunningScript>) -> Effect needs { std.sys.Process, WinJobs } {
+    let RunningScript { child, message, error } = move script
+    let status = try child.try_wait()
+    let extra = std.bytes.Bytes.new()
+    for _i in 0..16u64 {
+        if error.len() < 4096 {
+            if (child.read_stderr_within(mut error, 100_000) ?? 0) == 0 { break }
+        } else {
+            extra.clear()
+            if (child.read_stderr_within(mut extra, 100_000) ?? 0) == 0 { break }
+        }
+    }
+    match status {
+        .Ok(.None) => active.push_linear(RunningScript { child: move child, message: move message, error: move error })
+        .Ok(.Some(exit)) => {
+            let _ = detach(move child)
+            if exit != .Code(0) { return complaint(message, exit, error.view_of()) }
+        }
+        .Err(_) => { let _ = detach(move child); return failed(message) }
+    }
+    Effect { name: "" }
+}
+
+pub fn run_script(paths: Paths, job: Effect, mut active: Vec<RunningScript>) -> Effect needs { std.sys.Process, WinJobs } {
     let args = runner_words(job.b)
     let file = if std.os.windows() { job.a.replace("/", "\\") } else { job.a.clone() }
     let message = "${job.d} did not work."
@@ -101,7 +170,14 @@ pub fn run_script(paths: Paths, job: Effect) -> Effect needs { std.sys.Process }
         std.sys.argv_command(args)
     }
     if (try std.path.parent_in(std.path.host_flavor(), file)) is .Ok(dir) { std.sys.in_dir(mut cmd, dir) }
-    if job.c.is_empty() { return if launch(cmd) { Effect { name: "" } } else { failed(message) } }
+    cmd.env = paths.env.clone()
+    if job.c.is_empty() {
+        let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: true, detached: true,
+        }) else { return failed(message) }
+        active.push_linear(RunningScript { child: move child, message: move message, error: std.bytes.Bytes.new() })
+        return Effect { name: "" }
+    }
     cmd.stdout = .Capture
     std.sys.timeout(mut cmd, 30_000_000_000)
     match try std.sys.run_bytes(cmd, 4_194_304) {
@@ -109,13 +185,8 @@ pub fn run_script(paths: Paths, job: Effect) -> Effect needs { std.sys.Process }
         .Ok(result) => {
             if result.timed_out { return failed("$message It took longer than 30 seconds") }
             if result.truncated { return failed("$message It wrote more than 4 MB") }
-            if result.status != .Code(0) {
-                for line in std.text.from_utf8_lossy(result.stderr).lines() {
-                    if !line.trim().is_empty() { return failed("$message ${line.trim()}") }
-                }
-                return failed("$message ${result.status}")
-            }
-            let written = std.text.from_utf8_lossy(result.stdout).trim_end()
+            if result.status != .Code(0) { return complaint(message, result.status, result.stderr) }
+            let written = script_text(result.stdout).trim_end()
             Effect { name: "wrote", a: "${job.c}\t${job.d}\n$written", target: job.target }
         }
     }

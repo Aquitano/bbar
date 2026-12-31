@@ -16,6 +16,24 @@ pub fn image_name(name: str) -> bool {
     true
 }
 
+/// Interrupted writes from the old launcher and Fs.write_durable.
+priv fn staging_file(name: str) -> bool {
+    if name.ends_with(".new") {
+        return name == "history.new" || image_name(name[0..name.len() - 4].clone())
+    }
+    if !name.starts_with(".") { return false }
+    let parts = name.split(".blood-tmp-")
+    if parts.len() != 2 || parts[0].is_empty() { return false }
+    if parts[0] != ".history" && !image_name(parts[0][1..parts[0].len()].clone()) { return false }
+    let ids = parts[1].split("-")
+    if ids.len() != 2 { return false }
+    for id in ids {
+        if id.is_empty() { return false }
+        for i in 0..id.len() { if !std.text.is_ascii_digit(id.byte(i)) { return false } }
+    }
+    true
+}
+
 priv fn Vault.write(mut v: Vault, name: str, data: [u8]) -> bool needs { Secrets, std.sys.Fs } {
     let .Some(sealed) = v.cipher.crypt(data, true) else { return false }
     if !(try std.sys.Fs.write_durable(std.path.join(v.folder, name), sealed, .Stable)).is_ok() { return false }
@@ -49,7 +67,7 @@ pub fn Vault.clear(mut v: Vault) needs { std.sys.Fs } {
     v.remove("history.broken")
     let .Ok(entries) = try std.sys.Fs.list(v.folder) else { return }
     for entry in entries {
-        if image_name(entry.name) { v.remove(entry.name) }
+        if image_name(entry.name) || staging_file(entry.name) { v.remove(entry.name) }
     }
 }
 
@@ -67,7 +85,8 @@ priv fn Vault.prune(v: Vault, history: str) needs { std.sys.Fs, std.sys.Clock } 
     let .Ok(entries) = try std.sys.Fs.list(v.folder) else { return }
     let before = std.sys.Clock.wall().ns - 8 * 86400 * 1_000_000_000
     for entry in entries {
-        if !image_name(entry.name) || history.contains("\t${entry.name} ") { continue }
+        let unused = image_name(entry.name) && !history.contains("\t${entry.name} ")
+        if !unused && entry.name != "history.broken" && !staging_file(entry.name) { continue }
         let path = std.path.join(v.folder, entry.name)
         let .Ok(info) = try std.sys.Fs.stat(path) else { continue }
         if info.modified.ns < before { let _ = remove_if_present(path) }

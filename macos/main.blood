@@ -31,9 +31,8 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     let fd = Kit.open_dir(Cocoa.utf8(ns(paths.folder)), 0)
     defer { if fd >= 0 { let _ = Kit.close(fd) } }
     if fd >= 0 && Kit.lock(fd, 6) != 0 { return 0 }
-    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+    let startup = Cocoa.pool()
     let home = paths.home.clone()
-    let _ = Kit.set_path(c"PATH", Cocoa.utf8(ns("$home/.local/bin:$home/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$path")), 1)
     let app = Kit.shared(Kit.application())
     let _ = Kit.policy(app, 1)
     let delegate = make_delegate()
@@ -70,6 +69,7 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     ui.l.start()
     if (!background && !from_login) || handle == 0 { ui.open() }
     if handle == 0 { let _ = ui.l.send("hotkey-taken", key) }
+    Cocoa.drain(startup)
     let result = run(mut ui, jobs)
     ui.hide()
     ui.listener.close()
@@ -183,7 +183,7 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
             if c.received(reply) { ui.l.dirty = true }
             std.hot.box_put(ui.canvas, move c)
         } else if reply.name == "put" { ui.l.pending.push(move reply) }
-        else { ui.l.reply(reply) }
+        else { ui.l.reply(move reply) }
     }
     while !ui.l.pending.is_empty() {
         let list = std.mem.take(mut ui.l.pending)
@@ -234,7 +234,7 @@ priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
     match kind {
         10 => {
             if ui.composing() { return false }
-            let keys = mac_keys(event)
+            let keys = mac_keys(event, ui.l.session.is_recording())
             if ui.l.key(keys, Kit.repeats(event)) { return true }
             let command = match keys {
                 "ctrl+c" => Kit.selector(c"copy:")

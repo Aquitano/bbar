@@ -61,11 +61,13 @@ pub fn mac_key(code: u16) -> str {
     }
 }
 
-pub fn mac_keys(event: Obj) -> str needs { Kit, Cocoa, Memory } {
+pub fn mac_keys(event: Obj, recording: bool) -> str needs { Kit, Cocoa, Memory } {
     let code = Kit.code(event)
     let flags = Kit.flags(event)
     let key = mac_key(code)
-    if key.len() == 1 || key.is_empty() {
+    // Carbon registers physical keys. The translated letter can be a
+    // different key on the US layout, or a symbol with Shift held.
+    if !recording && (key.len() == 1 || key.is_empty()) {
         let chars = ns_text(Kit.chars(event))
         if !chars.is_empty() && chars.byte(0) >= 32 && chars.byte(0) < 127 { key = std.text.lower(chars) }
     }

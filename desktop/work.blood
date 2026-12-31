@@ -23,16 +23,20 @@ pub linear struct Jobs {
     search: Worker
     catalogue: Worker
     commands: Worker
+    scripts: Worker
     replies: std.sync.Channel<Effect>
 }
 
-pub fn Jobs.open(paths: Paths, window: u64) -> Jobs needs { Services, std.sys.Threads } {
+pub fn Jobs.open(paths: Paths, window: u64) -> Jobs needs { Services, std.sys.Env, std.sys.Threads } {
     let replies = std.sync.Channel.unbounded<Effect>()
+    let scripts = paths.clone()
+    scripts.env = .Some(script_env(paths.home))
     Jobs {
         store: worker(paths, window, replies, "bbar storage"),
         search: worker(paths, window, replies, "bbar files"),
         catalogue: worker(paths, window, replies, "bbar catalogue"),
         commands: worker(paths, window, replies, "bbar commands"),
+        scripts: worker(scripts, window, replies, "bbar scripts"),
         replies: move replies,
     }
 }
@@ -64,6 +68,7 @@ pub fn Jobs.submit(jobs: Jobs, move job: Effect) -> bool {
         "find" => jobs.search.submit(move job)
         "keep" | "save" | "load" | "capture" | "preview" | "drop" | "put" | "forget" => jobs.store.submit(move job)
         "apps" | "windows" | "processes" | "end" | "icon" => jobs.catalogue.submit(move job)
+        "script" | "get" => jobs.scripts.submit(move job)
         _ => jobs.commands.submit(move job)
     }
 }
@@ -75,43 +80,61 @@ priv fn stop(move worker: Worker) {
 }
 
 pub fn finish(move jobs: Jobs) {
+    jobs.scripts.sender.close()
     jobs.commands.sender.close()
     jobs.search.sender.close()
     jobs.catalogue.sender.close()
     jobs.store.sender.close()
-    let Jobs { store, search, catalogue, commands, replies } = move jobs
+    let Jobs { store, search, catalogue, commands, scripts, replies } = move jobs
     stop(move store)
     stop(move search)
     stop(move catalogue)
     stop(move commands)
+    stop(move scripts)
     std.sync.Channel.release(move replies)
 }
 
 priv fn consume(move box: Inbox) needs { Services } {
     let Inbox { input, output: results, paths, window, storage } = move box
     let vault = Vault { folder: std.path.join(paths.folder, "clips") }
+    let active = Vec.new_linear<RunningScript>()
     let com = match std.os.target() { .Windows => WinJobs.initialize(0, 6) >= 0, _ => false }
     loop {
         if input.is_closed() && !storage { break }
-        let .Some(job) = next_job(input, mut vault) else { break }
-        let result = if storage { vault.run(move job) } else { perform(paths, move job) }
-        if !result.name.is_empty() && results.send(move result).is_ok() && window != 0 {
-            match std.os.target() {
-                .Windows => { let _ = WinJobs.post(window, 0x8001, 0, 0) }
-                .MacOs => mac_wake(window)
-                _ => ()
-            }
+        if !active.is_empty_linear() {
+            let running = std.mem.replace(mut active, Vec.new_linear<RunningScript>())
+            std.Vec.drain_with(move running, { move item => respond(results, window, poll_script(move item, mut active)) })
         }
+        let job = if active.is_empty_linear() {
+            let .Some(item) = next_job(input, mut vault) else { break }
+            move item
+        } else {
+            let .Ok(item) = input.recv_timeout(40_000_000) else { continue }
+            move item
+        }
+        let result = if storage { vault.run(move job) }
+            else if job.name == "script" { run_script(paths, job, mut active) }
+            else { perform(paths, move job) }
+        respond(results, window, move result)
     }
+    std.Vec.drain_with(move active, { move item => let RunningScript { child, .. } = move item; let _ = detach(move child) })
     match std.os.target() { .Windows => if com { WinJobs.uninitialize() }, _ => () }
     vault.cipher.key.zeroize()
     std.sync.Channel.release(move input)
     std.sync.Sink.release(move results)
 }
 
+priv fn respond(results: std.sync.Sink<Effect>, window: u64, move result: Effect) needs { WinJobs, Cocoa } {
+    if result.name.is_empty() || !results.send(move result).is_ok() || window == 0 { return }
+    match std.os.target() {
+        .Windows => { let _ = WinJobs.post(window, 0x8001, 0, 0) }
+        .MacOs => mac_wake(window)
+        _ => ()
+    }
+}
+
 priv fn perform(paths: Paths, move job: Effect) -> Effect needs { Services } {
     match job.name {
-        "script" => run_script(paths, job)
         "get" => exchange_rates(paths, job)
         _ => match std.os.target() {
             .Windows => windows_job(paths, job)

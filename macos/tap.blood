@@ -154,7 +154,7 @@ pub struct Listener {
 pub fn Listener.close(mut a: Listener) needs { Kit, Cocoa } {
     if a.tap == 0 { return }
     Kit.enable_tap(a.tap, false)
-    Kit.remove_source(Kit.main_loop(), a.source, ns("kCFRunLoopCommonModes"))
+    Kit.remove_source(Kit.main_loop(), a.source, ns("kCFRunLoopDefaultMode"))
     Kit.invalidate_port(a.tap)
     Cocoa.release(a.source)
     Cocoa.release(a.tap)
@@ -176,8 +176,8 @@ pub fn Listener.sync(mut a: Listener, paths: Paths, mut l: Launcher) needs { Mac
         a.modified = modified
     }
     let (active, interactive) = std.hot.with_box<MacTap, (bool, bool)>(a.id, { t => (t.snippets || t.shortcuts(), t.shortcuts()) })
-    if !active || a.interactive != interactive || Cocoa.trusted() == 0 { a.close() }
-    if !active || Cocoa.trusted() == 0 { return }
+    if !active || Cocoa.trusted() == 0 { a.close(); return }
+    if a.interactive != interactive { a.close() }
     if a.tap != 0 {
         if !Kit.active(a.tap) { Kit.enable_tap(a.tap, true) }
         return
@@ -190,7 +190,9 @@ pub fn Listener.sync(mut a: Listener, paths: Paths, mut l: Launcher) needs { Mac
     if source == 0 { Cocoa.release(tap); return }
     a.tap = tap
     a.source = source
-    Kit.add_source(Kit.main_loop(), source, ns("kCFRunLoopCommonModes"))
+    // Use the same concrete mode as nextEventMatchingMask. Core Foundation
+    // recognizes its common-modes sentinel by address, not string contents.
+    Kit.add_source(Kit.main_loop(), source, ns("kCFRunLoopDefaultMode"))
     Kit.enable_tap(tap, true)
 }
 
