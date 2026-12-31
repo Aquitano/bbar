@@ -18,7 +18,7 @@ run = "blood test --skip-tag gui --skip-tag packaged"
 [tasks."test:gui"]
 description = "Open a temporary launcher and exercise the native editor"
 depends = ["fetch"]
-run = "blood test --tag gui"
+run = "blood test --tag gui --show-output"
 
 [tasks.lint]
 description = "Check the whole package"

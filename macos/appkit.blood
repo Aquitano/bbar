@@ -179,6 +179,8 @@ pub extern service Kit {
     @objc("addSubview:") fn child(o: Obj, view: Obj)
     @objc("setNeedsDisplay:") fn invalidate(o: Obj, yes: bool)
     @objc("displayIfNeeded") fn display(o: Obj)
+    @objc_class("CATransaction") fn transaction() -> Obj
+    @objc("flush") fn flush(o: Obj)
     @objc_class("NSTextField") fn field() -> Obj
     @objc("setBordered:") fn border(o: Obj, enabled: bool)
     @objc("setDrawsBackground:") fn draws_background(o: Obj, enabled: bool)

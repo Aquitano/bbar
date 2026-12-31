@@ -80,6 +80,7 @@ pub extern service Win {
     fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow"
     fn front(hwnd: u64) -> i32 = "SetForegroundWindow"
     fn focus(hwnd: u64) -> u64 = "SetFocus"
+    fn focused() -> u64 = "GetFocus"
     fn invalidate(hwnd: u64, area: u64, clear: i32) -> i32 = "InvalidateRect"
     fn update(hwnd: u64) -> i32 = "UpdateWindow"
     fn def(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "DefWindowProcW"

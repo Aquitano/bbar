@@ -122,10 +122,24 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
         if now_ms() >= deadline { return 39 }
     }
     if !capture_mac(ui, folder, "results") { return 32 }
-    post_event(MAC_KEY, 0)
-    let closing = now_ms() + 5000
-    while ui.l.shown && now_ms() < closing { ui.iteration(jobs) }
-    if ui.l.shown || Kit.visible(ui.panel) { return 16 }
+    let reopen: Vec<u64> = []
+    for _i in 0..9u64 {
+        post_event(MAC_KEY, 0)
+        let closing = now_ms() + 5000
+        while ui.l.shown && now_ms() < closing { ui.iteration(jobs) }
+        if ui.l.shown || Kit.visible(ui.panel) { return 16 }
+        let t = std.perf.now_ns()
+        post_event(MAC_KEY, 0)
+        post_event(0, 0)
+        let opening = now_ms() + 5000
+        while !ui.visible && now_ms() < opening { ui.iteration(jobs) }
+        if !Kit.visible(ui.panel) || Kit.editor(ui.field) == 0 || !ui.l.session.query.is_empty() { return 43 }
+        reopen.push((std.perf.now_ns() - t) / 1000)
+    }
+    reopen.sort()
+    std.sys.Stdio.eprintln("Hotkey event to active editor in µs $reopen")
+    type_mac(mut ui, jobs, "2", 19)
+    if ui.l.session.query != "2" { return 44 }
     0
 }
 
@@ -200,8 +214,21 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         let clips = ui.l.session.bar.clips.list
         if clips.is_empty() || clips[0].text != sample { return 42 }
     }
-    let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+    let reopen: Vec<u64> = []
+    for _i in 0..9u64 {
+        let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+        pump_windows(mut ui, jobs)
+        if WinJobs.visible(ui.hwnd) != 0 { return 26 }
+        let t = std.perf.now_ns()
+        let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+        pump_windows(mut ui, jobs)
+        if WinJobs.visible(ui.hwnd) == 0 || Win.focused() != ui.edit || Win.text_len(ui.edit) != 0 { return 45 }
+        reopen.push((std.perf.now_ns() - t) / 1000)
+    }
+    reopen.sort()
+    std.sys.Stdio.eprintln("Hotkey event to active editor in µs $reopen")
+    let _ = WinJobs.post(ui.edit, 0x102, 50, 1)
     pump_windows(mut ui, jobs)
-    if WinJobs.visible(ui.hwnd) != 0 { return 26 }
+    if ui.l.session.query != "2" { return 46 }
     0
 }

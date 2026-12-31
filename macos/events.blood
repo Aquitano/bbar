@@ -129,6 +129,7 @@ pub fn make_field(view: Obj) -> Obj needs { Kit, Cocoa } {
     Kit.border(edit, false)
     Kit.draws_background(edit, false)
     Kit.ring(edit, 1)
+    Kit.ax_label(edit, ns("Search"))
     Kit.single(Kit.cell(edit), true)
     Kit.line_break(edit, 2)
     Kit.child(view, edit)

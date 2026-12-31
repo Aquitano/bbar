@@ -165,7 +165,6 @@ priv fn MacUI.edited(mut ui: MacUI) needs { Mac } {
 priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     ui.l.wrap_preview { text, size, bold => mac_width(text, size, bold) }
     let frame = ui.l.frame(ui.dark)
-    ui.accessibility(frame.actions)
     if !ui.visible || ui.actions != frame.actions || ui.hint != frame.hint {
         let r = frame.field
         Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 2, r.w, r.h)))
@@ -190,8 +189,14 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
         Kit.show(ui.panel, 0)
         Kit.front(ui.panel)
         ui.focus()
+        Kit.display(ui.view)
+        // Our event loop owns the transaction boundary. Present this first
+        // frame before the menu bar and other startup services can block.
+        Kit.flush(Kit.transaction())
+    } else {
+        Kit.display(ui.view)
     }
-    Kit.display(ui.view)
+    ui.accessibility(ui.actions)
 }
 
 priv fn MacUI.display(mut ui: MacUI, jobs: Jobs) needs { Mac } {
