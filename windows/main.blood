@@ -316,8 +316,8 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     let y = points(pt.y, ui.canvas.dpi)
     match msg.id {
         WAKE => ()
-        ACCESS => if ui.controls.list == 0 {
-            ui.controls.open(ui.hwnd)
+        ACCESS => if ui.controls.parent == 0 {
+            ui.controls.parent = ui.hwnd
             ui.l.dirty = true
         }
         PRESS => ui.l.press_control(msg.wp)
