@@ -103,3 +103,23 @@ test "wide clipboard lines wrap without losing text and the next item starts at 
         assert l.preview_lines.len() == 1 && l.preview_lines[0] == "short"
     }
 }
+
+test "a delayed accessibility press cannot open a different file with the same name" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "project.txt")
+        let _ = l.send("files", "/One/project.txt\n")
+        let _ = l.frame(true)
+        assert l.session.rows[0].id == "/One/project.txt"
+        let first = l.control_id(0)
+        let _ = l.send("files", "/Two/project.txt\n")
+        let _ = l.frame(true)
+        assert l.session.rows[0].id == "/Two/project.txt"
+        l.pending.clear()
+        l.press_control(first)
+        assert l.pending.is_empty()
+        l.press_control(l.control_id(0))
+        assert !l.pending.is_empty()
+    }
+}

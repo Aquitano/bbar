@@ -23,7 +23,7 @@ pub enum Target { None, Back, Panel, Row(u64), Action(u64) }
 /// These are also the screen reader's controls. An unlabeled area only
 /// intercepts clicks outside the actions card.
 @derive(std.Eq)
-pub struct Area { bounds: Rect, target: Target, label: str = "", selected: bool = false }
+pub struct Area { bounds: Rect, target: Target, label: str = "", selected: bool = false, id: str = "" }
 
 pub fn Area.option(area: Area) -> bool {
     area.bounds.y < FOOT && area.target is .Row(_) | .Action(_)
@@ -162,8 +162,8 @@ pub fn Frame.glyph(mut f: Frame, box: Rect, name: str, color: u32) {
     f.ops.push(Ink { kind: .Glyph, box, text: name.clone(), color })
 }
 
-priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8) {
-    f.hits.push(Area { bounds, target, label: label.replace("\x01", ""), selected })
+priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8, id: str = "") {
+    f.hits.push(Area { bounds, target, label: label.replace("\x01", ""), selected, id: id.clone() })
     if selected { f.fill(bounds, f.theme.selected, radius) }
     else if target == f.hover { f.fill(bounds, f.theme.hover, radius) }
 }
@@ -207,13 +207,13 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     let t = f.theme
     let bounds = rect(8, y, width - 16, LINE * units(r))
     if r.kind == "answer" {
-        f.hits.push(Area { bounds, target: .Row(i), label: r.title.replace("\x01", ""), selected })
+        f.hits.push(Area { bounds, target: .Row(i), label: r.title.replace("\x01", ""), selected, id: r.id.clone() })
         f.fill(bounds, if selected { t.cap } else { t.hover }, 8)
         f.answer(r, y)
         if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
         return
     }
-    f.button(bounds, .Row(i), r.title, selected)
+    f.button(bounds, .Row(i), r.title, selected, 8, r.id)
     f.picture(r, y)
     let weak = if selected { t.secondary } else { t.weak }
     let right = width - 16
@@ -285,7 +285,7 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, locked: bool) {
             right = 613
         }
         let w = std.num.clamp(letters(main).to_i32() * 7 + 48, 86, 260)
-        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at), main)
+        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at), main, false, 8, s.rows[s.at].id)
         f.cap(right - 30, FOOT + 10, 22, "Enter", t.weak)
         f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
         right -= w
@@ -311,7 +311,7 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
         let a = p.actions[i]
         let row = y + 42 + (i.to_i32() - top) * 36
-        f.button(rect(left + 6, row, w - 12, 36), .Action(i), a.title, p.at == i, 6)
+        f.button(rect(left + 6, row, w - 12, 36), .Action(i), a.title, p.at == i, 6, a.id)
         f.glyph(rect(left + 14, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
         let x = f.keys(728, row + 8, a.keys)
         f.text(rect(left + 42, row, x - left - 48, 36), a.title, t.text, 14, .Left, true)
