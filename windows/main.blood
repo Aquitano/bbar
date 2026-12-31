@@ -58,7 +58,6 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let edit = Win.window(0, wide("EDIT"), wide(""), 0x50000080, 52, 18, 660, 28, hwnd, 1, instance, 0)
     if edit == 0 { return 1 }
     let _ = Win.send(edit, 0xC5, 200_000, 0)
-    let _ = Win.send(edit, 0xD3, 3, 0)
     let _ = Clipboard.listen(hwnd)
     defer { let _ = Clipboard.stop(hwnd) }
     let _ = Win.set(hwnd, TASKBAR, Win.broadcast(wide("TaskbarCreated")).to_u64())
@@ -159,8 +158,10 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     if !ui.visible || ui.panel != frame.actions || ui.hint != frame.hint {
         let font = ui.canvas.face(if frame.actions { 14 } else { 18 }, false)
         let _ = Win.send(ui.edit, 0x30, font, 0)
+        let _ = Win.send(ui.edit, 0xD3, 3, 0)
         let r = frame.field
-        let _ = Win.position(ui.edit, 0, px(r.x, dpi), px(r.y + 3, dpi), px(r.w, dpi), px(r.h, dpi), 0x14)
+        let y = r.y + if frame.actions { 2 } else { 1 }
+        let _ = Win.position(ui.edit, 0, px(r.x, dpi), px(y, dpi), px(r.w, dpi), px(r.h, dpi), 0x14)
         let next = std.hot.box_new<(str, u32)>((frame.hint.clone(), bgr(frame.theme.weak)))
         if Win.subclass(ui.edit, Win.editor().raw(), 1, next) != 0 {
             let _ = std.hot.try_box_drop<(str, u32)>(ui.placeholder)

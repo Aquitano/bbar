@@ -189,9 +189,14 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
                 }
             }
             .Shade => {
+                // AlphaBlend cannot use the scratch DC's default monochrome bitmap.
+                let pixel = Draw.bitmap(c.dc, 1, 1)
+                let old = Draw.select(c.scratch, pixel)
                 let black = Bounds { right: 1, bottom: 1 }
                 let _ = Draw.fill(c.scratch, black, Draw.stock(4))
                 let _ = Draw.blend(c.dc, 0, 0, w, h, c.scratch, 0, 0, 1, 1, op.color << 16)
+                let _ = Draw.select(c.scratch, old)
+                let _ = Draw.delete(pixel)
             }
             .Icon => {
                 let handle = 0u64
