@@ -37,7 +37,42 @@ pub fn program_name(path: str) -> str {
     clean_field(std.path.with_extension(name, "") ?? name.clone())
 }
 
-pub fn win_windows() -> str needs { WinJobs } {
+/// Read the description once per executable in this snapshot. Searching
+/// "Visual Studio Code" should also find a process called Code.exe.
+priv fn display_program(mut names: std.Map<str, str>, path: str) -> str needs { Shell, Memory } {
+    if path.is_empty() { return "" }
+    if (try names.get(path)) is .Ok(name) { return name.clone() }
+    let name = file_description(path)
+    if name.is_empty() { name = program_name(path) }
+    let _ = names.insert(path.clone(), name.clone())
+    name
+}
+
+priv fn window_file(window: u64, pid: u32) -> str needs { WinJobs } {
+    let file = win_file(pid)
+    if !std.text.lower(file).ends_with("\\applicationframehost.exe") { return file }
+    // Store apps can own the content inside a frame owned by Windows.
+    let parents: Vec<u64> = [window]
+    let i = 0u64
+    while i < parents.len() && parents.len() < 256 {
+        let child = WinJobs.first(parents[i])
+        while child != 0 && parents.len() < 256 {
+            if parents.contains(child) { break }
+            let owner = win_owner(child)
+            if owner != pid && owner != 0 {
+                let app = win_file(owner)
+                if !app.is_empty() { return app }
+            }
+            parents.push(child)
+            child = WinJobs.related(child, 2)
+        }
+        i += 1
+    }
+    file
+}
+
+pub fn win_windows() -> str needs { WinJobs, Shell, Memory } {
+    let names: std.Map<str, str> = std.Map.new()
     let list = ""
     let next = WinJobs.first(0)
     // The Z order can change during traversal. A window that has moved to
@@ -58,8 +93,8 @@ pub fn win_windows() -> str needs { WinJobs } {
         if cloaked != 0 || pid == WinJobs.current() { continue }
         let title = clean_field(win_text(w))
         if title.trim().is_empty() { continue }
-        let file = win_file(pid)
-        if !file.is_empty() && safe_field(file) { list.push("$w\t$title\t${program_name(file)}\t$file\n") }
+        let file = window_file(w, pid)
+        if !file.is_empty() && safe_field(file) { list.push("$w\t$title\t${display_program(mut names, file)}\t$file\n") }
     }
     list
 }
@@ -119,7 +154,8 @@ priv fn private_bytes(handle: u64) -> u64 needs { WinJobs } {
 
 /// Re-open the process, check the full executable path and any selected
 /// listening port, and act on that same handle. Never rely on a stale PID.
-pub fn win_processes(job: Effect) -> Effect needs { WinJobs } {
+pub fn win_processes(job: Effect) -> Effect needs { WinJobs, Shell, Memory } {
+    let names: std.Map<str, str> = std.Map.new()
     let ports = listening()
     let list = ""
     let seen: Vec<str> = []
@@ -131,7 +167,7 @@ pub fn win_processes(job: Effect) -> Effect needs { WinJobs } {
         let critical = 1i32
         let can_end = handle != 0 && WinJobs.critical(handle, mut critical) != 0 && critical == 0
         let file = if can_end { process_file(handle) } else { "" }
-        let name = if file.is_empty() { program_name(win_file(pid)) } else { program_name(file) }
+        let name = if file.is_empty() { program_name(win_file(pid)) } else if ending { "" } else { display_program(mut names, file) }
         let listening_here = job.b.is_empty()
         for port in ports {
             if port.0 != pid { continue }

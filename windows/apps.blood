@@ -74,15 +74,26 @@ pub fn shell_item(name: str) -> u64 needs { Shell } {
     item
 }
 
-priv fn target(item: u64) -> str needs { Shell, Memory } {
+priv fn string_property(item: u64, group: str, id: u32) -> str needs { Shell, Memory } {
     let iid = guid("{7e9fb0d3-919f-4307-ab2e-9b1860310c93}")
     let obj = 0u64
     if Shell.query(method(item, 0), item, iid, mut obj) < 0 || obj == 0 { return "" }
     defer release(obj)
-    let key = Property { group: guid("{b9b4b3fc-2b51-4a42-b5d8-324146afcf25}"), id: 2 }
+    let key = Property { group: guid(group), id }
     let p = 0u64
     if Shell.property(method(obj, 17), obj, key, mut p) < 0 { return "" }
     owned_text(p)
+}
+
+priv fn target(item: u64) -> str needs { Shell, Memory } {
+    string_property(item, "{b9b4b3fc-2b51-4a42-b5d8-324146afcf25}", 2)
+}
+
+pub fn file_description(file: str) -> str needs { Shell, Memory } {
+    let item = shell_item(file)
+    if item == 0 { return "" }
+    defer release(item)
+    clean_field(string_property(item, "{0cef7d53-fa64-11d1-a203-0000f81fedee}", 3)).trim()
 }
 
 pub fn win_target(name: str) -> str needs { Shell, Memory } {
