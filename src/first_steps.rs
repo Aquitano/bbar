@@ -87,7 +87,7 @@ fn welcome_mark(t: &Theme) -> El {
         .child(icon(&MARK, 52.0).color(t.accent))
 }
 
-fn outcome_step(_s: &State, window: &Window, _scale: f32, t: &Theme) -> El {
+fn outcome_step(s: &State, window: &Window, _scale: f32, t: &Theme) -> El {
     let cards = [
         ("history", "Get back what you copied an hour ago", "plugin:clips", "clipboard history", "Copied text", "Open the thing you used earlier"),
         ("apps", "Open any app from the keyboard", "", "open apps", "Code", "Type a name and press Enter"),
@@ -111,8 +111,18 @@ fn outcome_step(_s: &State, window: &Window, _scale: f32, t: &Theme) -> El {
         .min_h(0.0)
         .gap(PAD * 4.0)
         .center_y()
-        .child(col().w(190.0).min_w(170.0).gap(PAD).child(text("What gets easier").font(WELCOME).color(t.text).wrap()).child(text("bbar brings the useful part of your tools close to your hands.").font(DETAIL).color(t.weak).wrap()))
+        .child(col().w(190.0).min_w(170.0).gap(PAD).child(text("What gets easier").font(WELCOME).color(t.text).wrap()).child(text("bbar brings the useful part of your tools close to your hands.").font(DETAIL).color(t.weak).wrap()).child(optional_choices(s, window, t)))
         .child(grid)
+}
+
+fn optional_choices(_: &State, window: &Window, t: &Theme) -> El {
+    let choices = [("autostart", "Start with Windows"), ("plugin:clips", "Keep what you copy"), ("plugin:snippets", "Fill snippets"), ("plugin:files", "Search files")];
+    col().gap(4.0).children(choices.into_iter().filter_map(|(id, title)| {
+        let line = window.line(id)?;
+        let is_on = line.value == "On";
+        let id = id.to_owned();
+        Some(row().key(format!("option-{id}")).h(27.0).gap(PAD).center_y().role("switch").label(title).checked(is_on).focusable(true).radius(7.0).hover_fill(t.hover).on_press(move |s: &mut State, tx: &mut Tx| s.set("change", &id, "", tx)).child(text(title).font(KEYCAP).color(t.text)).child(switch(is_on, t)))
+    }))
 }
 
 fn demo_card(id: &str, title: &str, query: &str, answer: &str, detail: &str, enabled: bool, t: &Theme) -> El {
