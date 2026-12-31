@@ -1,0 +1,122 @@
+/// Separate CI entry point. Run the real native event loops on an empty
+/// profile and capture only the views they own. Never types into other apps.
+namespace bbar
+
+@tag("gui")
+@target(os: "macos", os: "windows")
+test "the native editor accepts a calculation and the action panel returns focus" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Kit, Win, Draw, Registry, Clipboard, Pictures, Snapshot } {
+        let dir = std.test.TempDir.new()?
+        let root = dir.path()
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = std.sys.Env.var_non_empty("BBAR_SMOKE_DIR") ?? root.clone()
+        let paths = Paths { folder: root.clone(), home: root.clone(), program: "", system: "", workspace: std.path.join(root, "workspace.json") }
+        std.sys.Fs.make_dir_all(std.path.join(root, "clips"))?
+        std.sys.Fs.make_dir_all(folder)?
+        let result = match std.os.target() {
+            .Windows => with_windows(paths, false, { mut ui, jobs => check_windows(mut ui, jobs, folder) })
+            .MacOs => with_mac(paths, false, { mut ui, jobs => check_mac(mut ui, jobs, folder) })
+            _ => 1u8
+        }
+        let captured = std.sys.Fs.exists(std.path.join(folder, "actions.png")) ?? false
+        assert result == 0
+        assert captured
+    }
+}
+
+priv fn save_panel(folder: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let .Some((w, h)) = png_size(bytes) else { return false }
+    if w < WIDTH || h < HEIGHT { return false }
+    (try std.sys.Fs.write(std.path.join(folder, "$name.png"), bytes)).is_ok()
+}
+
+priv fn calculated(l: Launcher) -> bool {
+    l.shown && l.session.query == "12*7+3" && !l.session.rows.is_empty() && l.session.rows[0].detail == "87"
+}
+
+@target(os: "macos")
+priv extern service Snapshot {
+    @objc("bitmapImageRepForCachingDisplayInRect:") fn bitmap(o: Obj, move r: MRect) -> u64
+    @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache(o: Obj, move r: MRect, image: Obj)
+    @objc("windowNumber") fn number(o: Obj) -> i64
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn key(o: Obj, kind: u64, move point: MPoint, flags: u64, time: f64, window: i64, context: u64,
+        chars: Obj, plain: Obj, repeat: bool, code: u16) -> Obj
+}
+
+priv fn capture_mac(ui: MacUI, folder: str, name: str) -> bool needs { Mac, Snapshot } {
+    let bounds = ns_rect(rect(0, 0, WIDTH, HEIGHT))
+    let rep = Snapshot.bitmap(ui.view, bounds)
+    if rep == 0 { return false }
+    Snapshot.cache(ui.view, bounds, obj(rep))
+    let image = Kit.encode(obj(rep), 4, Kit.dictionary(Kit.dictionary_type()))
+    if image == 0 { return false }
+    save_panel(folder, name, copy_bytes(Cocoa.bytes(obj(image)), Cocoa.length(obj(image))))
+}
+
+priv fn type_mac(mut ui: MacUI, jobs: Jobs, text: str, code: u16, flags: u64 = 0) needs { Mac, Snapshot } {
+    let event = Snapshot.key(Cocoa.event(), 10, MPoint {}, flags, 0.0, Snapshot.number(ui.panel), 0, ns(text), ns(text), false, code)
+    Cocoa.post(ui.app, event, true)
+    ui.iteration(jobs)
+}
+
+priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Snapshot } {
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if !Kit.visible(ui.panel) || Kit.editor(ui.field) == 0 { return 10 }
+    for (text, code) in [("1", 18u16), ("2", 19), ("*", 28), ("7", 26), ("+", 24), ("3", 20)] {
+        type_mac(mut ui, jobs, text, code)
+    }
+    if !calculated(ui.l) { std.sys.Stdio.eprintln("Typed '${ui.l.session.query}'"); return 11 }
+    type_mac(mut ui, jobs, "k", 40, 0x100000)
+    if !capture_mac(ui, folder, "answer") { return 12 }
+    if ui.l.session.panel.is_none() { return 13 }
+    type_mac(mut ui, jobs, "\x1b", 53)
+    if !capture_mac(ui, folder, "actions") { return 14 }
+    if ui.l.session.panel.is_some() { return 15 }
+    post_event(MAC_KEY, 0)
+    for _i in 0..24u64 { if !ui.l.shown { break }; ui.iteration(jobs) }
+    if Kit.visible(ui.panel) { return 16 }
+    0
+}
+
+priv fn capture_windows(ui: WinUI, folder: str, name: str) -> bool needs { Windows } {
+    let r = Bounds {}
+    let _ = Win.bounds(ui.hwnd, mut r)
+    let src = Draw.dc(ui.hwnd)
+    defer { let _ = Draw.release(ui.hwnd, src) }
+    let dc = Draw.compatible(src)
+    defer { let _ = Draw.dispose(dc) }
+    let bmp = Draw.bitmap(src, r.right, r.bottom)
+    defer { let _ = Draw.delete(bmp) }
+    let old = Draw.select(dc, bmp)
+    let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, src, 0, 0, 0x00CC0020)
+    let _ = Draw.select(dc, old)
+    save_panel(folder, name, bitmap_png(bmp))
+}
+
+priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    let _ = WinJobs.post(ui.hwnd, 0x12, 0, 0)
+    ui.loop_messages(jobs)
+}
+
+priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
+    pump_windows(mut ui, jobs)
+    if WinJobs.visible(ui.hwnd) == 0 { return 20 }
+    for c in std.utf16.utf8_to_utf16("12*7+3") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }
+    pump_windows(mut ui, jobs)
+    if !calculated(ui.l) { return 21 }
+    if !capture_windows(ui, folder, "answer") { return 22 }
+    let _ = ui.l.key("ctrl+k", false)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.panel.is_none() { return 23 }
+    if !capture_windows(ui, folder, "actions") { return 24 }
+    let _ = WinJobs.post(ui.edit, 0x100, 27, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.panel.is_some() { return 25 }
+    let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+    pump_windows(mut ui, jobs)
+    if WinJobs.visible(ui.hwnd) != 0 { return 26 }
+    0
+}

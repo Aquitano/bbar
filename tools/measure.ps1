@@ -14,10 +14,13 @@ function Measure-Bbar([string]$Path, [string]$Build, [bool]$Hidden) {
         while ($clock.ElapsedMilliseconds -lt 5000) {
             $process.Refresh()
             if ($process.HasExited) { throw "$Build exited with $($process.ExitCode) while $state." }
-            if (-not $visible -and $process.MainWindowHandle) { $visible = $clock.ElapsedMilliseconds }
+            if (-not $visible -and $process.MainWindowHandle -ne [IntPtr]::Zero) {
+                $visible = $clock.ElapsedMilliseconds
+            }
             Start-Sleep -Milliseconds 20
         }
         if (-not $Hidden -and -not $visible) { throw "$Build did not show a window." }
+        if ($Hidden -and $visible) { Write-Warning "$Build showed a window while starting in the tray." }
         [pscustomobject]@{
             Build = $Build
             State = $state
@@ -31,6 +34,11 @@ function Measure-Bbar([string]$Path, [string]$Build, [bool]$Hidden) {
     }
 }
 $previous = "$env:RUNNER_TEMP\bbar-old.zip"
+$main = "$env:RUNNER_TEMP\main\bbar-windows-x64.zip"
+if (Test-Path $main) {
+    Expand-Archive $main "$env:RUNNER_TEMP\main-package"
+    foreach ($hidden in $true, $false) { Measure-Bbar "$env:RUNNER_TEMP\main-package\bbar\bbar.exe" 'main' $hidden }
+}
 $latest = Get-Item target\bbar-windows-x64.zip
 Expand-Archive $latest.FullName "$env:RUNNER_TEMP\current"
 try {

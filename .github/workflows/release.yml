@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -45,8 +46,30 @@ jobs:
           working_directory: bbar
       - run: mise run lint
       - run: mise run test
+      - run: mise run test:gui
+        env:
+          BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && github.event_name == 'pull_request'
+        with:
+          name: panels-${{ runner.os }}
+          path: ${{ runner.temp }}/panels/*.png
+          if-no-files-found: warn
       - run: ./tools/package.ps1
         shell: pwsh
+      - name: Compare with the last successful run on main
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52856096285
+          name: bbar-windows-x64
+          path: ${{ runner.temp }}/main
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          name: launcher-Windows
+          path: bbar/target/bbar.exe
       - name: Launch the zip in the tray and with a window
         shell: pwsh
         run: ./tools/measure.ps1
@@ -73,16 +96,47 @@ jobs:
           working_directory: bbar
       - run: mise run lint
       - run: mise run test
+      - run: mise run test:gui
+        env:
+          BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && github.event_name == 'pull_request'
+        with:
+          name: panels-${{ runner.os }}
+          path: ${{ runner.temp }}/panels/*.png
+          if-no-files-found: warn
       - run: mise run dist:mac
+      - name: Compare with the last successful run on main
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52856096285
+          name: bbar-macos
+          path: ${{ runner.temp }}/main
       - name: Check deployment target and benchmark the shipped executable
         run: |
           xcrun vtool -show-build target/bbar
           target/bbar --benchmark
-          target/bbar --background &
-          pid=$!
-          sleep 5
-          ps -o pid,rss,comm -p "$pid"
-          kill "$pid"
+          measure() {
+            local exe=$1
+            shift
+            echo "Testing $exe $*"
+            BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
+            pid=$!
+            sleep 5
+            ps -o pid,rss,comm -p "$pid"
+            vmmap -summary "$pid" | grep -i 'Physical footprint' || true
+            kill "$pid"
+            wait "$pid" || true
+          }
+          if test -f "$RUNNER_TEMP/main/bbar-macos.zip"; then
+            ditto -x -k "$RUNNER_TEMP/main/bbar-macos.zip" "$RUNNER_TEMP/main"
+            measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar" --background
+            measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
+          fi
+          measure "$PWD/dist/bbar.app/Contents/MacOS/bbar" --background
+          measure "$PWD/dist/bbar.app/Contents/MacOS/bbar"
       - name: Install it and update it
         run: |
           (cd dist && exec python3 -m http.server 8791 --bind 127.0.0.1) &

@@ -24,6 +24,10 @@ pub struct WinUI {
 }
 
 pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
+    with_windows(paths, background, { mut ui, jobs => ui.loop_messages(jobs); 0u8 })
+}
+
+pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8 from { run }) -> u8 needs { Windows } {
     let _ = Win.dpi_mode(-4)
     let id = wide("dev.aquitano.bbar")
     let lock = Win.mutex(0, 0, id)
@@ -68,14 +72,14 @@ pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
     ui.l.start()
     if !background || !registered { ui.open() }
     if !registered { let _ = ui.l.send("hotkey-taken", keys) }
-    ui.loop_messages(jobs)
+    let result = run(mut ui, jobs)
     ui.learn(false)
     let _ = ui.tray(2)
     let _ = Win.release(hwnd, 1)
     for i in 0..ui.shortcuts.len() { let _ = Win.release(hwnd, i.to_i32() + 2) }
     ui.hide()
     finish(move jobs)
-    0
+    result
 }
 
 pub fn WinUI.open(mut ui: WinUI) needs { Windows } {
@@ -184,7 +188,7 @@ priv fn WinUI.edited(mut ui: WinUI) needs { Windows } {
     } else if text != ui.l.session.query { let _ = ui.l.send("typed", text) }
 }
 
-priv fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     loop {
         ui.l.tick()
         if ui.clip_at != 0 && now_ms() >= ui.clip_at { ui.clip_at = 0; ui.read_clipboard() }

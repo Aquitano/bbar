@@ -1,6 +1,6 @@
 namespace bbar
 
-priv struct MacUI {
+pub struct MacUI {
     app: Obj
     panel: Obj
     view: Obj
@@ -19,6 +19,13 @@ priv struct MacUI {
 }
 
 pub fn mac_main(paths: Paths, background: bool) -> u8 needs { Mac } {
+    with_mac(paths, background, { mut ui, jobs =>
+        while !ui.l.quit { ui.iteration(jobs) }
+        0u8
+    })
+}
+
+pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 from { run }) -> u8 needs { Mac } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     let fd = Kit.open_dir(Cocoa.utf8(ns(paths.folder)), 0)
@@ -63,13 +70,13 @@ pub fn mac_main(paths: Paths, background: bool) -> u8 needs { Mac } {
     ui.l.start()
     if (!background && !from_login) || handle == 0 { ui.open() }
     if handle == 0 { let _ = ui.l.send("hotkey-taken", key) }
-    while !ui.l.quit { ui.iteration(jobs) }
+    let result = run(mut ui, jobs)
     ui.hide()
     ui.listener.close()
     std.hot.box_drop<MacTap>(ui.listener.id)
     for k in ui.keys { if k.handle != 0 { let _ = Kit.unregister(k.handle) } }
     finish(move jobs)
-    0
+    result
 }
 
 priv fn place_panel(panel: Obj) needs { Kit, Cocoa } {
@@ -163,7 +170,7 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     Kit.display(ui.view)
 }
 
-priv fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
+pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     ui.l.tick()
