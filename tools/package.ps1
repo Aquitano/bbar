@@ -14,33 +14,39 @@ blood build --release -o target\bbar.exe
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 "bbar built in $([math]::Round($build.Elapsed.TotalSeconds, 2)) s, $((Get-Item target\bbar.exe).Length) bytes"
 
-# The published companion speaks the same named-pipe protocol. The
-# launcher never loads its DLL and does not need it to start.
-$version = '0.2.0'
-$sha256 = '28a12ec94bfa75811fd8268e4ecbb822ca9eb694ca01f10c5be04efb8eb1b1c9'
-$archive = "$PWD\target\blood-tree-$version.zip"
-if (-not (Test-Path $archive) -or (Get-FileHash $archive).Hash -ne $sha256) {
-    Invoke-WebRequest "https://github.com/Aquitano/blood-tree/releases/download/v$version/blood-tree-windows-x64.zip" -OutFile $archive
-}
-if ((Get-FileHash $archive).Hash -ne $sha256) { throw 'The downloaded blood-tree archive failed its checksum.' }
-
 $folder = if ($Portable) { "$PWD\dist" } else { "$PWD\target\package-$([guid]::NewGuid())\bbar" }
 New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item target\bbar.exe $folder -Force
-$zip = [IO.Compression.ZipFile]::OpenRead($archive)
-try {
-    foreach ($name in 'blood-tree.exe', 'bloodtree.dll', 'vcruntime140.dll') {
-        $entry = $zip.GetEntry("blood-tree/$name")
-        if (-not $entry) { throw "Missing $name in the blood-tree download." }
-        $dest = "$folder\$name"
-        if ($Portable -and (Test-Path $dest)) {
-            $stream = $entry.Open()
-            try { $hash = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
-            if ((Get-FileHash $dest).Hash -eq $hash) { continue }
+
+# The separate blood-tree release predates ef503bd's fix for losing settings
+# on forced shutdown. Use exactly the three companion files shipped in bbar
+# 0.2.1, skipping the download when a local dist already has them.
+$files = @{
+    'blood-tree.exe' = '249fa5181a5084dd19291308dcadff6f5c55f3c554811de49c24323a9076871e'
+    'bloodtree.dll' = 'c5395ff614feaa352fce353f8b286f2ec0ee904acf11f37b97f0da88c8d99aa5'
+    'vcruntime140.dll' = 'eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0'
+}
+$needed = @($files.Keys | Where-Object {
+    -not (Test-Path -LiteralPath "$folder\$_") -or (Get-FileHash -LiteralPath "$folder\$_").Hash -ne $files[$_]
+})
+if ($needed.Count) {
+    $archive = [IO.Path]::GetTempFileName()
+    try {
+        Invoke-WebRequest 'https://github.com/Aquitano/bbar/releases/download/v0.2.1/bbar-windows-x64.zip' -OutFile $archive
+        if ((Get-FileHash $archive).Hash -ne '4ccb0b9c1494c607e0972d6f3da23ee11986d169d71bbba5bcfe511ebf3d50b0') {
+            throw 'The companion download failed its checksum.'
         }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
-    }
-} finally { $zip.Dispose() }
+        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            foreach ($name in $needed) {
+                $entry = $zip.GetEntry("bbar/$name")
+                if (-not $entry) { throw "Missing $name in the companion download." }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$folder\$name", $true)
+                if ((Get-FileHash -LiteralPath "$folder\$name").Hash -ne $files[$name]) { throw "Unexpected $name." }
+            }
+        } finally { $zip.Dispose() }
+    } finally { Remove-Item -LiteralPath $archive -Force }
+}
 if ($Portable) { return }
 
 $inno = (Get-Command iscc -ErrorAction Ignore).Source ?? "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
