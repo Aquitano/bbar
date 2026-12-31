@@ -1,0 +1,203 @@
+namespace bbar
+
+@repr(C) @derive(Copy)
+pub struct Extent { w: i32 = 0, h: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct BitmapInfo {
+    size: u32 = 40
+    width: i32
+    height: i32
+    planes: u16 = 1
+    bits: u16 = 32
+    compression: u32 = 0
+    bytes: u32 = 0
+    x_resolution: i32 = 0
+    y_resolution: i32 = 0
+    colors: u32 = 0
+    important: u32 = 0
+}
+
+@target(os: "windows")
+pub extern service Draw {
+    fn dc(hwnd: u64) -> u64 = "GetDC"
+    fn release(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn compatible(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn dispose(dc: u64) -> i32 = "DeleteDC"
+    fn bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn dib(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
+    fn select(dc: u64, obj: u64) -> u64 = "SelectObject"
+    fn delete(obj: u64) -> i32 = "DeleteObject"
+    fn blit(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, op: u32) -> i32 = "BitBlt"
+    fn blend(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, mode: u32) -> i32 = "AlphaBlend"
+    fn fill(dc: u64, r: Bounds, brush: u64) -> i32 = "FillRect"
+    fn stock(id: i32) -> u64 = "GetStockObject"
+    fn color(dc: u64, color: u32) -> u32 = "SetDCBrushColor"
+    fn brush(color: u32) -> u64 = "CreateSolidBrush"
+    fn rounded(dc: u64, x: i32, y: i32, right: i32, bottom: i32, rw: i32, rh: i32) -> i32 = "RoundRect"
+    fn font(height: i32, width: i32, degrees: i32, angle: i32, weight: i32, italic: u32, underline: u32, strike: u32,
+        charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr family: [u16]) -> u64 = "CreateFontW"
+    fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn text_color(dc: u64, c: u32) -> u32 = "SetTextColor"
+    fn back_color(dc: u64, c: u32) -> u32 = "SetBkColor"
+    fn measure(dc: u64, @ptr text: [u16], n: i32, mut result: Extent) -> i32 = "GetTextExtentPoint32W"
+    fn text(dc: u64, @ptr text: [u16], n: i32, mut r: Bounds, mode: u32) -> i32 = "DrawTextW"
+    fn icon(dc: u64, x: i32, y: i32, icon: u64, w: i32, h: i32, step: u32, brush: u64, flags: u32) -> i32 = "DrawIconEx"
+    fn drop_icon(icon: u64) -> i32 = "DestroyIcon"
+}
+
+pub fn bgr(rgb: u32) -> u32 { (rgb & 0xFF00) | ((rgb & 255) << 16) | ((rgb >> 16) & 255) }
+pub fn px(n: i32, dpi: i32) -> i32 { (n * dpi + 48) / 96 }
+pub fn points(n: i32, dpi: i32) -> i32 { (n * 96 + dpi / 2) / dpi }
+
+priv fn Rect.device(r: Rect, dpi: i32) -> Bounds {
+    Bounds { left: px(r.x, dpi), top: px(r.y, dpi), right: px(r.x + r.w, dpi), bottom: px(r.y + r.h, dpi) }
+}
+
+pub struct Face { size: i32, bold: bool, handle: u64 }
+pub struct Glyph { name: str, side: i32, color: u32, bitmap: u64 }
+pub struct WinIcon { path: str, handle: u64 }
+
+pub struct Canvas {
+    dc: u64 = 0
+    dpi: i32 = 96
+    bitmap: u64 = 0
+    previous: u64 = 0
+    scratch: u64 = 0
+    fonts: Vec<Face> = []
+    glyphs: Vec<Glyph> = []
+    icons: Vec<WinIcon> = []
+    bg: u64 = 0
+    bg_color: u32 = 0
+    photo: Photo = Photo {}
+}
+
+pub fn Canvas.close(mut c: Canvas) needs { Windows } {
+    if c.dc == 0 { return }
+    let _ = Draw.select(c.dc, c.previous)
+    let _ = Draw.dispose(c.dc)
+    let _ = Draw.dispose(c.scratch)
+    let _ = Draw.delete(c.bitmap)
+    if c.bg != 0 { let _ = Draw.delete(c.bg) }
+    for f in c.fonts { let _ = Draw.delete(f.handle) }
+    for g in c.glyphs { let _ = Draw.delete(g.bitmap) }
+    for item in c.icons { if item.handle != 0 { let _ = Draw.drop_icon(item.handle) } }
+    c.photo.close()
+    c = Canvas {}
+}
+
+pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
+    let _ = Win.set(hwnd, SURFACE, 0)
+    c.close()
+    let screen = Draw.dc(hwnd)
+    defer { let _ = Draw.release(hwnd, screen) }
+    c.dpi = dpi
+    c.dc = Draw.compatible(screen)
+    c.scratch = Draw.compatible(screen)
+    c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi), px(HEIGHT, dpi))
+    c.previous = Draw.select(c.dc, c.bitmap)
+    let _ = Draw.back_mode(c.dc, 1)
+    let _ = Draw.select(c.dc, Draw.stock(8))
+    let _ = Draw.select(c.dc, Draw.stock(18))
+}
+
+pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool) -> u64 needs { Draw } {
+    for f in c.fonts { if f.size == size && f.bold == bold { return f.handle } }
+    let handle = Draw.font(-px(size, c.dpi), 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))
+    c.fonts.push(Face { size, bold, handle })
+    handle
+}
+
+priv fn Canvas.width(mut c: Canvas, text: str, size: i32, bold: bool) -> i32 needs { Draw } {
+    let font = c.face(size, bold)
+    let _ = Draw.select(c.dc, font)
+    let extent = Extent {}
+    let chars = wide(text)
+    let _ = Draw.measure(c.dc, chars, chars.len().to_i32() - 1, mut extent)
+    points(extent.w, c.dpi)
+}
+
+pub fn Canvas.label(mut c: Canvas, op: Ink) needs { Draw } {
+    let runs = op.runs { text, size, bold => c.width(text, size, bold) }
+    for run in runs {
+        let font = c.face(run.size, run.bold)
+        let _ = Draw.select(c.dc, font)
+        let _ = Draw.text_color(c.dc, bgr(run.color))
+        let r = run.box.device(c.dpi)
+        let _ = Draw.text(c.dc, wide(run.text), -1, mut r, 0x924)
+    }
+}
+
+pub fn Canvas.fill(c: Canvas, box: Rect, color: u32, radius: i32) needs { Draw } {
+    let r = box.device(c.dpi)
+    let _ = Draw.color(c.dc, bgr(color))
+    if radius > 0 {
+        let d = px(radius * 2, c.dpi)
+        let _ = Draw.rounded(c.dc, r.left, r.top, r.right + 1, r.bottom + 1, d, d)
+    } else { let _ = Draw.fill(c.dc, r, Draw.stock(18)) }
+}
+
+/// GDI's AlphaBlend expects premultiplied BGRA, while svg returns straight RGBA.
+priv fn Canvas.glyph(mut c: Canvas, name: str, side: i32, color: u32) -> u64 needs { Draw, Memory } {
+    for g in c.glyphs { if g.name == name && g.color == color && g.side == side { return g.bitmap } }
+    let data = glyph_pixels(name, color, side.to_u64())
+    if data.is_empty() { return 0 }
+    for i in 0..data.len() / 4 {
+        let p = i * 4
+        let a = data[p + 3].to_u32()
+        let red = data[p]
+        data[p] = ((data[p + 2].to_u32() * a + 127) / 255).to_u8()
+        data[p + 1] = ((data[p + 1].to_u32() * a + 127) / 255).to_u8()
+        data[p + 2] = ((red.to_u32() * a + 127) / 255).to_u8()
+    }
+    let ptr = 0u64
+    let bitmap = Draw.dib(c.dc, BitmapInfo { width: side, height: -side }, 0, mut ptr, 0, 0)
+    if bitmap == 0 || ptr == 0 { return 0 }
+    let _ = Memory.write(ptr, data, data.len())
+    c.glyphs.push(Glyph { name: name.clone(), side, color, bitmap })
+    bitmap
+}
+
+pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) needs { Windows } {
+    if picture.is_empty() && c.photo.image != 0 { c.photo.close() }
+    for op in frame.ops {
+        let r = op.box.device(c.dpi)
+        let w = r.right - r.left
+        let h = r.bottom - r.top
+        match op.kind {
+            .Fill => c.fill(op.box, op.color, op.radius)
+            .Text => c.label(op)
+            .Glyph => {
+                let bitmap = c.glyph(op.text, w, op.color)
+                if bitmap != 0 {
+                    let old = Draw.select(c.scratch, bitmap)
+                    let _ = Draw.blend(c.dc, r.left, r.top, w, h, c.scratch, 0, 0, w, w, 0x01FF0000)
+                    let _ = Draw.select(c.scratch, old)
+                }
+            }
+            .Shade => {
+                let black = Bounds { right: 1, bottom: 1 }
+                let _ = Draw.fill(c.scratch, black, Draw.stock(4))
+                let _ = Draw.blend(c.dc, 0, 0, w, h, c.scratch, 0, 0, 1, 1, op.color << 16)
+            }
+            .Icon => {
+                let handle = 0u64
+                let known = false
+                for item in c.icons { if item.path == op.text { handle = item.handle; known = true; break } }
+                if !known && c.icons.len() < 128 {
+                    c.icons.push(WinIcon { path: op.text.clone(), handle: 0 })
+                    let _ = jobs.submit(Effect { name: "icon", a: op.text.clone() })
+                }
+                if handle != 0 { let _ = Draw.icon(c.dc, r.left, r.top, handle, w, h, 0, 0, 3) }
+                else {
+                    c.fill(op.box, op.secondary, 5)
+                    c.label(Ink { kind: .Text, box: op.box, text: op.detail.clone(), bold: true, color: op.color, align: .Center })
+                }
+            }
+            .Image => {
+                if op.text != c.photo.name && !picture.is_empty() { c.photo.open(op.text, picture) }
+                c.photo.paint(c.dc, rect(r.left, r.top, w, h))
+            }
+        }
+    }
+}

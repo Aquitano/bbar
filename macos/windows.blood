@@ -1,0 +1,147 @@
+namespace bbar
+
+pub struct MacWindow {
+    number: u64
+    owner: i32
+    app: str
+    file: str
+    center: MPoint
+}
+
+priv fn window_number(dict: Obj, field: str) -> i64 needs { Cocoa } {
+    let n = Cocoa.get(dict, ns(field))
+    if n == 0 { -1 } else { Cocoa.number(obj(n)) }
+}
+
+priv fn position(dict: Obj, key: str) -> f64 needs { Cocoa } {
+    let v = Cocoa.get(dict, ns(key))
+    if v == 0 { 0.0 } else { Cocoa.decimal(obj(v)) }
+}
+
+priv fn center_of(dict: Obj) -> MPoint needs { Cocoa } {
+    let bounds = Cocoa.get(dict, ns("kCGWindowBounds"))
+    if bounds == 0 { return MPoint {} }
+    let b = obj(bounds)
+    MPoint { x: position(b, "X") + position(b, "Width") / 2.0, y: position(b, "Y") + position(b, "Height") / 2.0 }
+}
+
+/// WindowServer supplies front-to-back order without contacting other apps.
+pub fn on_screen() -> Vec<MacWindow> needs { Cocoa, Memory } {
+    let list: Vec<MacWindow> = []
+    let array = Cocoa.windows(17, 0)
+    if array == 0 { return list }
+    defer Cocoa.release(array)
+    for i in 0..Cocoa.count(obj(array)) {
+        let w = Cocoa.at(obj(array), i)
+        if window_number(w, "kCGWindowLayer") != 0 { continue }
+        let pid = window_number(w, "kCGWindowOwnerPID").to_i32()
+        let id = window_number(w, "kCGWindowNumber")
+        if pid <= 0 || pid == Cocoa.current() || id <= 0 { continue }
+        let name = clean_field(ns_text(Cocoa.get(w, ns("kCGWindowOwnerName"))))
+        let file = mac_file(pid)
+        if name.is_empty() || file.is_empty() { continue }
+        list.push(MacWindow { number: id.to_u64(), owner: pid, app: name, file, center: center_of(w) })
+    }
+    list
+}
+
+/// Identify the document as well as the app. A script can finish after the
+/// user has switched to a different document in the same process.
+pub fn mac_target_window() -> u64 needs { Cocoa } {
+    let pid = mac_front()
+    if pid <= 0 || pid == Cocoa.current() { return 0 }
+    let array = Cocoa.windows(17, 0)
+    if array == 0 { return 0 }
+    defer Cocoa.release(array)
+    for i in 0..Cocoa.count(obj(array)) {
+        let w = Cocoa.at(obj(array), i)
+        if window_number(w, "kCGWindowLayer") == 0 && window_number(w, "kCGWindowOwnerPID") == pid.to_i64() {
+            let id = window_number(w, "kCGWindowNumber")
+            if id > 0 { return (pid.to_u64() << 32) | id.to_u64() }
+        }
+    }
+    0
+}
+
+priv fn ax_read(element: u64, attribute: str) -> u64 needs { Cocoa } {
+    let p = 0u64
+    if Cocoa.read(element, ns(attribute), mut p) != 0 { 0 } else { p }
+}
+
+/// Accessibility elements do not publicly expose their window number.
+/// Resolve the same optional mapping as 0.2 at runtime and keep app-level
+/// switching available when it is absent or access is denied.
+priv fn ax_window(app: u64, number: u64) -> u64 needs { Cocoa } {
+    if app == 0 { return 0 }
+    let identify = Cocoa.symbol(-2, c"_AXUIElementGetWindow")
+    if identify == 0 { return 0 }
+    let _ = Cocoa.timeout(app, 0.2)
+    let windows = ax_read(app, "AXWindows")
+    if windows == 0 { return 0 }
+    defer Cocoa.release(windows)
+    for j in 0..Cocoa.count(obj(windows)) {
+        let element = Cocoa.at(obj(windows), j).id()
+        let n = 0u32
+        if Cocoa.number_of(identify, element, mut n) == 0 && n.to_u64() == number { return Cocoa.retain(element) }
+    }
+    0
+}
+
+priv fn ax_title(w: MacWindow) -> str needs { Cocoa, Memory } {
+    let app = Cocoa.application(w.owner)
+    if app == 0 { return "" }
+    defer Cocoa.release(app)
+    let element = ax_window(app, w.number)
+    if element == 0 { return "" }
+    defer Cocoa.release(element)
+    let title = ax_read(element, "AXTitle")
+    if title == 0 { return "" }
+    defer Cocoa.release(title)
+    clean_field(ns_text(title))
+}
+
+pub fn mac_windows() -> str needs { Cocoa, Memory } {
+    let list = ""
+    let trusted = Cocoa.trusted() != 0
+    for w in on_screen() {
+        let title = if trusted { ax_title(w) } else { "" }
+        if title.trim().is_empty() { title = w.app.clone() }
+        list.push("${w.number}\t$title\t${w.app}\t${w.file}\n")
+    }
+    list
+}
+
+pub fn focus_window(w: MacWindow, close: bool, warp: bool) -> Effect needs { Cocoa } {
+    let app = Cocoa.application(w.owner)
+    let trusted = Cocoa.trusted() != 0
+    let element = if trusted { ax_window(app, w.number) } else { 0u64 }
+    defer {
+        if app != 0 { Cocoa.release(app) }
+        if element != 0 { Cocoa.release(element) }
+    }
+    if close {
+        if !trusted { return failed("Allow bbar in System Settings → Privacy & Security → Accessibility to close windows") }
+        let button = if element != 0 { ax_read(element, "AXCloseButton") } else { 0u64 }
+        if button == 0 { return failed("This window has no available close button") }
+        defer Cocoa.release(button)
+        if Cocoa.action(button, ns("AXPress")) != 0 { return failed("The window could not be closed") }
+    } else {
+        let yes = Cocoa.boolean(Cocoa.number_type(), true)
+        if element != 0 {
+            let _ = Cocoa.change(element, ns("AXMain"), yes)
+            let _ = Cocoa.action(element, ns("AXRaise"))
+        }
+        if app != 0 && trusted { let _ = Cocoa.change(app, ns("AXFrontmost"), yes) }
+        let running = Cocoa.process(Cocoa.running_type(), w.owner)
+        if running != 0 { let _ = Cocoa.activate(obj(running), 0) }
+        if warp { let _ = Cocoa.warp(w.center) }
+    }
+    Effect { name: "" }
+}
+
+pub fn mac_window(job: Effect) -> Effect needs { Cocoa, Memory } {
+    for w in on_screen() {
+        if "${w.number}" == job.b { return focus_window(w, job.a == "close", false) }
+    }
+    failed("That window is no longer open")
+}

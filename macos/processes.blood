@@ -1,0 +1,80 @@
+namespace bbar
+
+pub fn mac_file(pid: i32) -> str needs { Cocoa } {
+    let path = [0u8; 4096]
+    let n = Cocoa.file(pid, mut path, 4096)
+    if n <= 0 || n > 4096 { return "" }
+    let file = std.text.from_utf8_lossy(path[0..n.to_u64()])
+    if safe_field(file) { file } else { "" }
+}
+
+priv fn resident(pid: i32) -> u64 needs { Cocoa } {
+    // PROC_PIDTASKINFO starts with virtual and resident sizes.
+    let task = [0u8; 128]
+    if Cocoa.info(pid, 4, 0, mut task, 128) < 16 { return 0 }
+    std.bytes.load_u64_le(task, 8)
+}
+
+pub fn listeners(text: str) -> Vec<(i32, u64)> {
+    let ports: Vec<(i32, u64)> = []
+    let pid = 0i32
+    for line in text.lines() {
+        if line.starts_with("p") {
+            let n = std.num.parse_u64(line[1..line.len()].clone()) ?? 0
+            pid = if n > 0x7FFFFFFF { 0 } else { n.to_i32() }
+        } else if pid != 0 && line.starts_with("n") {
+            let .Ok(split) = try std.text.rfind(line, ":") else { continue }
+            let port = std.num.parse_u64(line[split + 1..line.len()].clone()) ?? 0
+            if port > 0 && port <= 65535 && !ports.contains((pid, port)) { ports.push((pid, port)) }
+        }
+    }
+    ports
+}
+
+priv fn stop_program(pid: i32, file: str) -> bool needs { Cocoa, std.sys.Clock } {
+    for signal in [15i32, 9] {
+        if mac_file(pid) != file { return true }
+        if Cocoa.signal_to(pid, signal) != 0 { return false }
+        let deadline = now_ms() + if signal == 15 { 1000u64 } else { 200u64 }
+        while now_ms() < deadline {
+            if mac_file(pid) != file { return true }
+            std.time.sleep(std.time.millis(20))
+        }
+    }
+    false
+}
+
+pub fn mac_processes(job: Effect) -> Effect needs { Services } {
+    let ports = listeners(output(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"]) ?? "")
+    let pids = Vec.filled(4096, 0i32)
+    let n = Cocoa.list_pids(mut pids, 16384)
+    let self_pid = Cocoa.current()
+    let list = ""
+    let stopped = 0u64
+    let refused = false
+    let seen: Vec<str> = []
+    for i in 0..std.num.clamp(n, 0, 4096).to_u64() {
+        let pid = pids[i]
+        let file = mac_file(pid)
+        if file.is_empty() { continue }
+        let can_end = pid > 1 && pid != self_pid && Cocoa.signal_to(pid, 0) == 0
+        let name = program_name(app_around(file))
+        let owner = if can_end { file.clone() } else { "" }
+        let relevant = job.b.is_empty()
+        for port in ports {
+            if port.0 != pid { continue }
+            if "${port.1}" == job.b { relevant = true }
+            let row = "port\t${port.1}\t$owner\t$name\n"
+            if !seen.contains(row) { list.push(row); seen.push(row) }
+        }
+        if !can_end { continue }
+        if job.name == "end" {
+            if file == job.a && relevant {
+                if stop_program(pid, file) { stopped += 1 } else { refused = true }
+            }
+        } else {
+            list.push("program\t$file\t$name\t${resident(pid)}\n")
+        }
+    }
+    process_result(job, list, stopped, refused)
+}

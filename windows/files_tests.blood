@@ -1,0 +1,9 @@
+namespace bbar
+
+test "file search quotes the query and keeps directories, non-ASCII paths and query errors distinct" {
+    let request = tree_request("name:\"my docs\"")
+    assert request.contains("\"query\":\"name:\\\"my docs\\\"\"")
+    let data = r#"{"Ok":{"rows":[{"path":"D:\\Urlaub\\","flags":3,"size":12,"modified":4},{"path":"D:\\夏.txt","flags":0},{"path":"bad\nrow","flags":1}],"total":3}}"#
+    assert tree_results(std.bytes.of_str(data)) == "D:\\Urlaub\\\nD:\\夏.txt\n"
+    assert tree_results(std.bytes.of_str(r#"{"Err":"incomplete"}"#)) == ""
+}

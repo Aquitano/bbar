@@ -1,0 +1,82 @@
+namespace bbar
+
+priv const HKCU: i64 = -2147483647
+priv const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+priv const APP_ID: str = "dev.aquitano.bbar"
+
+@target(os: "windows")
+pub extern service Registry {
+    fn read(root: i64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut bytes: [u8], mut size: u32) -> i32 = "RegGetValueW"
+    fn set(root: i64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u16], n: u32) -> i32 = "RegSetKeyValueW"
+    fn remove(root: i64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+}
+
+pub fn dark_windows() -> bool needs { Registry } {
+    let buf = [0u8; 4]
+    let n = 4u32
+    let key = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+    Registry.read(HKCU, wide(key), wide("AppsUseLightTheme"), 16, 0, mut buf, mut n) == 0 && std.bytes.load_u32_le(buf, 0) == 0
+}
+
+priv fn enabled(name: str) -> bool needs { Registry } {
+    let buf = [0u8; 1024]
+    let n = 1024u32
+    let code = Registry.read(HKCU, wide(RUN_KEY), wide(name), 2, 0, mut buf, mut n)
+    code == 0 || code == 234
+}
+
+pub fn WinUI.login(mut ui: WinUI, change: bool) needs { Windows } {
+    let name = if enabled(APP_ID) { APP_ID } else { "bbar" }
+    let current = enabled(name)
+    if change {
+        let value = wide("\"${ui.paths.program}\" --background")
+        let code = if current { Registry.remove(HKCU, wide(RUN_KEY), wide(name)) }
+            else { Registry.set(HKCU, wide(RUN_KEY), wide(APP_ID), 1, value, value.len().to_u32() * 2) }
+        if code != 0 { let _ = ui.l.send("failed", "Windows did not change the startup setting"); return }
+    }
+    let on = if change { !current } else { current }
+    let _ = ui.l.send("autostart", if on { "1" } else { "0" })
+    if change { let _ = ui.l.send("say", if on { "bbar now starts by itself" } else { "bbar no longer starts by itself" }) }
+}
+
+priv fn tray_text(mut data: [u8], offset: u64, units: u64, text: str) {
+    let chars = wide(text)
+    for i in 0..std.num.min(chars.len(), units - 1) { std.bytes.store_u16_le_slice(mut data, offset + i * 2, chars[i]) }
+}
+
+pub fn WinUI.tray(ui: WinUI, action: u32, title: str = "", body: str = "") -> bool needs { Win } {
+    // NOTIFYICONDATAW on x64, including its inline UTF-16 arrays.
+    let data = [0u8; 976]
+    std.bytes.store_u32_le_slice(mut data, 0, 976)
+    std.bytes.store_u64_le_slice(mut data, 8, ui.hwnd)
+    std.bytes.store_u32_le_slice(mut data, 16, 1)
+    std.bytes.store_u32_le_slice(mut data, 20, if action == 1 { 16 } else { 7 })
+    std.bytes.store_u32_le_slice(mut data, 24, TRAY)
+    std.bytes.store_u64_le_slice(mut data, 32, ui.icon)
+    tray_text(mut data, 40, 128, "bbar")
+    if action == 1 {
+        tray_text(mut data, 304, 256, body)
+        tray_text(mut data, 820, 64, title)
+        std.bytes.store_u32_le_slice(mut data, 948, 1)
+    }
+    Win.tray(action, data) != 0
+}
+
+pub fn WinUI.menu(mut ui: WinUI, msg: u64) needs { Windows } {
+    if msg == 0 { let _ = ui.tray(0); return }
+    if msg == 0x202 { ui.open(); return }
+    if msg != 0x205 { return }
+    let menu = Win.menu()
+    defer { let _ = Win.close_menu(menu) }
+    let _ = Win.append(menu, 0, 1, wide("Open bbar"))
+    let _ = Win.append(menu, 0, 2, wide("Quit"))
+    let point = Point {}
+    let _ = Win.mouse(mut point)
+    let before = WinJobs.foreground()
+    let _ = Win.front(ui.hwnd)
+    match Win.popup(menu, 0x102, point.x, point.y, 0, ui.hwnd, 0) {
+        1 => { ui.open(); if before != ui.hwnd { ui.l.before = before } }
+        2 => ui.l.quit = true
+        _ => ()
+    }
+}

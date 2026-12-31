@@ -1,0 +1,210 @@
+/// One event tap, installed only while there are shortcuts or snippets.
+/// The callback matches keys. App launching, disk I/O and text insertion
+/// happen later in the normal event loop.
+namespace bbar
+
+pub struct MacTap {
+    config: Workspaces = Workspaces {}
+    keyboard: Typist = Typist.new()
+    snippets: bool = false
+    shown: bool = false
+    front: i32 = 0
+    right: bool = false
+    leader: bool = false
+    armed: u64 = 0
+    last: str = ""
+    cycle: u64 = 0
+    stage: str = ""
+    consumed: Vec<u16> = []
+    pending: Vec<Effect> = []
+}
+
+pub fn MacTap.shortcuts(t: MacTap) -> bool { !t.config.assignments.is_empty() || !t.config.stages.is_empty() }
+
+pub fn MacTap.reset(mut t: MacTap, shown: bool) {
+    t.shown = shown
+    t.right = false
+    t.leader = false
+    t.armed = 0
+    t.last = ""
+    t.consumed.clear()
+    let _ = t.keyboard.key("")
+}
+
+priv fn MacTap.match_key(mut t: MacTap, code: u16, repeat: bool, at: u64) -> bool {
+    if repeat && t.consumed.contains(code) { return true }
+    let letter = mac_key(code)
+    if t.right {
+        for pair in t.config.assignments {
+            if pair.0 != letter { continue }
+            if !repeat {
+                t.cycle = if t.last == letter { t.cycle + 1 } else { 0 }
+                t.last = letter.clone()
+                t.pending.push(Effect { name: "workspace", a: "app", b: letter, generation: t.cycle })
+            }
+            return true
+        }
+        return false
+    }
+    let armed = t.armed > at
+    t.armed = 0
+    if !armed { return false }
+    if code == 24 {
+        if !repeat { t.pending.push(Effect { name: "workspace", a: "save" }) }
+        return true
+    }
+    if code == 27 && !t.stage.is_empty() {
+        if !repeat { t.pending.push(Effect { name: "workspace", a: "close", b: std.mem.take(mut t.stage) }) }
+        return true
+    }
+    for stage in t.config.stages {
+        if stage.letter != letter { continue }
+        if !repeat {
+            t.stage = letter.clone()
+            t.pending.push(Effect { name: "workspace", a: "stage", b: letter })
+        }
+        return true
+    }
+    false
+}
+
+pub fn MacTap.shortcut(mut t: MacTap, kind: u32, code: u16, flags: u64, repeat: bool, at: u64) -> bool {
+    if kind == 12 {
+        if code == 54 {
+            // Let unassigned Command chords through unchanged.
+            t.right = flags & 0x10 != 0
+            if !t.right { t.last = "" }
+            return false
+        }
+        if (code == 57 && t.config.leader == "capsLock") || (code == 60 && t.config.leader == "rightShift") {
+            let down = flags & (if code == 57 { 0x10000u64 } else { 0x20000u64 }) != 0
+            let handled = down || t.leader
+            if down { t.armed = at + 3000 }
+            t.leader = down
+            return handled
+        }
+    }
+    if kind == 11 && t.consumed.contains(code) {
+        t.consumed.retain({ k => k != code })
+        return true
+    }
+    if kind == 10 && t.match_key(code, repeat, at) {
+        if !t.consumed.contains(code) { t.consumed.push(code) }
+        return true
+    }
+    false
+}
+
+priv fn mac_letter(event: u64, code: u16, flags: u64) -> str needs { Kit } {
+    if flags & 0x140000 != 0 { return "" }
+    if code == 51 { return "\x08" }
+    let text = [0u16; 8]
+    let n = 0u64
+    Kit.unicode(event, 8, mut n, mut text)
+    if n == 0 || n > 8 || text[0] == 127 || (text[0] >= 0xF700 && text[0] <= 0xF8FF) { return "" }
+    std.utf16.utf16_to_utf8_lossy(text[0..n])
+}
+
+priv fn MacTap.event(mut t: MacTap, kind: u32, event: u64) -> bool needs { Kit, Cocoa } {
+    if kind > 12 || event == 0 || Kit.secure() != 0 { t.reset(t.shown); return false }
+    if Kit.integer(event, 42) == 0x62626172 { return false }
+    if kind == 1 || kind == 3 { let _ = t.keyboard.key(""); return false }
+    let code = (Kit.integer(event, 9) & 65535).to_u16()
+    let flags = Kit.key_flags(event)
+    if t.shortcuts() && t.shortcut(kind, code, flags, Kit.integer(event, 8) != 0, now_ms()) {
+        let _ = t.keyboard.key("")
+        return true
+    }
+    if kind != 10 || t.shown || !t.snippets { return false }
+    let front = mac_front()
+    if front != t.front { t.front = front; let _ = t.keyboard.key("") }
+    if front <= 0 || front == Cocoa.current() { return false }
+    if t.keyboard.key(mac_letter(event, code, flags)) is .Some(expansion) {
+        // A listen-only tap cannot suppress the trailing space.
+        let erase = expansion.letters + if t.shortcuts() { 0u64 } else { 1u64 }
+        t.pending.push(Effect { name: "expand", a: expansion.text.clone(), target: front.to_u64(), generation: erase })
+        return t.shortcuts()
+    }
+    false
+}
+
+@target(os: "macos")
+@c_fn("bbar_key_event")
+pub fn mac_key_event(_proxy: u64, kind: u32, event: u64, id: u64) -> u64 {
+    provide { std.Unsafe, Kit, Cocoa } {
+        let (consume, wake) = std.hot.try_with_box_mut<MacTap, (bool, bool)>(id, { mut t =>
+            let n = t.pending.len()
+            let consumed = t.event(kind, event)
+            (consumed, t.pending.len() != n)
+        }) ?? (false, false)
+        if wake { post_event(MAC_TAP, 0) }
+        if consume { 0u64 } else { event }
+    }
+}
+
+pub struct Listener {
+    id: u64
+    tap: u64 = 0
+    source: u64 = 0
+    interactive: bool = false
+    modified: i64 = -1
+    refresh: u64 = 0
+}
+
+pub fn Listener.close(mut a: Listener) needs { Kit, Cocoa } {
+    if a.tap == 0 { return }
+    Kit.enable_tap(a.tap, false)
+    Kit.remove_source(Kit.main_loop(), a.source, ns("kCFRunLoopCommonModes"))
+    Kit.invalidate_port(a.tap)
+    Cocoa.release(a.source)
+    Cocoa.release(a.tap)
+    a.tap = 0
+}
+
+pub fn Listener.sync(mut a: Listener, paths: Paths, mut l: Launcher) needs { Mac } {
+    let now = now_ms()
+    if now < a.refresh { return }
+    a.refresh = now + 1000
+    let modified = if (try std.sys.Fs.stat(paths.workspace)) is .Ok(info) { info.modified.ns } else { 0i64 }
+    if modified != a.modified {
+        let config = Workspaces.load(paths)
+        let _ = l.send("workspaces", config.snapshot())
+        let state = std.hot.box_take<MacTap>(a.id)
+        state.reset(l.shown)
+        state.config = move config
+        std.hot.box_put(a.id, move state)
+        a.modified = modified
+    }
+    let (active, interactive) = std.hot.with_box<MacTap, (bool, bool)>(a.id, { t => (t.snippets || t.shortcuts(), t.shortcuts()) })
+    if !active || a.interactive != interactive || Cocoa.trusted() == 0 { a.close() }
+    if !active || Cocoa.trusted() == 0 { return }
+    if a.tap != 0 {
+        if !Kit.active(a.tap) { Kit.enable_tap(a.tap, true) }
+        return
+    }
+    a.interactive = interactive
+    let mask = (1u64 << 1) | (1u64 << 3) | (1u64 << 10) | (1u64 << 11) | (1u64 << 12)
+    let tap = Kit.tap(1, 0, if interactive { 0u32 } else { 1u32 }, mask, Kit.listener().raw(), a.id)
+    if tap == 0 { return }
+    let source = Kit.port(0, tap, 0)
+    if source == 0 { Cocoa.release(tap); return }
+    a.tap = tap
+    a.source = source
+    Kit.add_source(Kit.main_loop(), source, ns("kCFRunLoopCommonModes"))
+    Kit.enable_tap(tap, true)
+}
+
+pub fn mac_expand(job: Effect) needs { Kit, Cocoa, std.sys.Clock } {
+    if Kit.secure() != 0 || mac_front().to_i64() != job.target.to_i64() || !Kit.may_post() { return }
+    let now = seconds()
+    let text = filled(job.a, now, offset(now)).replace("\r\n", "\n").replace("\n", "\r")
+    let units = std.utf16.utf8_to_utf16(text)
+    for _i in 0..job.generation { mac_press(51, 0, []) }
+    let i = 0u64
+    while i < units.len() {
+        let end = std.num.min(i + 20, units.len())
+        if std.utf16.is_high_surrogate(units[end - 1]) { end -= 1 }
+        mac_press(0, 0, units[i..end])
+        i = end
+    }
+}

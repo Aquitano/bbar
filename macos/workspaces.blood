@@ -1,0 +1,192 @@
+namespace bbar
+
+@derive(std.Json)
+pub struct Member { app: str, open: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct Stage { letter: str, name: str, apps: Vec<Member> = [] }
+
+pub struct Workspaces {
+    assignments: Vec<(str, str)> = []
+    stages: Vec<Stage> = []
+    launch: bool = true
+    follows: bool = false
+    leader: str = "capsLock"
+}
+
+priv fn single_letter(s: str) -> bool { s.len() == 1 && std.text.is_ascii_alpha(s.byte(0)) }
+
+pub fn workspaces_from(text: str) -> Option<Workspaces> {
+    let .Ok(config) = try std.json.Value.parse(text) else { return .None }
+    if !config.is_object() { return .None }
+    let w = Workspaces {}
+    if config.get_view("launchIfNotRunning") is .Some(value) { w.launch = value.as_bool() ?? true }
+    if config.get_view("mouseFollowsFocus") is .Some(value) { w.follows = value.as_bool() ?? false }
+    if config.get_view("stagesLeader") is .Some(value) { w.leader = value.as_str() ?? "capsLock" }
+    if (try config.get("assignments")) is .Ok(values) {
+        for i in 0..26u64 {
+            let letter = std.text.from_scalar(97 + i.to_u32())
+            let value = values.get(letter) ?? (values.get(std.text.upper(letter)) ?? .Null)
+            let app = value.as_str() ?? ""
+            if !app.is_empty() && safe_field(app) { w.assignments.push((letter, app)) }
+        }
+    }
+    let stages = config.get("stages") ?? .Null
+    if stages.is_array() {
+        for i in 0..stages.len() {
+            let .Some(s) = stages.at_view(i) else { continue }
+            let letter = std.text.lower((s.get("letter") ?? .Null).as_str() ?? "")
+            if !single_letter(letter) { continue }
+            let name = (s.get("name") ?? .Null).as_str() ?? ""
+            if !safe_field(name) { continue }
+            let stage = Stage { letter: letter.clone(), name: if name.is_empty() { "Stage ${std.text.upper(letter)}" } else { name } }
+            let apps = s.get("apps") ?? .Null
+            if apps.is_array() {
+                for j in 0..apps.len() {
+                    let .Some(member) = apps.at_view(j) else { continue }
+                    let app = (member.get("app") ?? .Null).as_str() ?? ""
+                    if app.is_empty() || !safe_field(app) { continue }
+                    let open = member.get("open") ?? .Null
+                    let documents: Vec<str> = []
+                    if open.is_array() {
+                        for k in 0..open.len() {
+                            if open.at_view(k) is .Some(value) && value.as_str() is .Some(path) { documents.push(path.clone()) }
+                        }
+                    }
+                    stage.apps.push(Member { app, open: documents })
+                }
+            }
+            w.stages.push(stage)
+        }
+    }
+    .Some(w)
+}
+
+pub fn Workspaces.snapshot(w: Workspaces) -> str {
+    let s = ""
+    for pair in w.assignments { s.push("app\t${pair.0}\t${pair.1}\n") }
+    for stage in w.stages { s.push("stage\t${stage.letter}\t${stage.name}\n") }
+    s
+}
+
+pub fn Workspaces.load(paths: Paths) -> Workspaces needs { std.sys.Fs } {
+    let file = paths.workspace.clone()
+    if !(std.sys.Fs.exists(file) ?? true) {
+        let legacy = std.path.join(paths.home, ".config/starboard/config.json")
+        let old: Option<str> = try std.sys.Fs.read_text(legacy)
+        if old is .Some(text) && workspaces_from(text) is .Some(w) {
+            let _ = save_text(file, text)
+            return w.clone()
+        }
+    }
+    workspaces_from(std.sys.Fs.read_text(file) ?? "") ?? Workspaces {}
+}
+
+/// Keep unknown fields and entries from other versions when appending a
+/// stage. A malformed file or a full alphabet must never lose a workspace.
+pub fn add_stage(text: str, apps: Vec<str>) -> Option<str> {
+    let .Ok(config) = try std.json.decode<std.Map<str, std.json.Value>>(text) else { return .None }
+    let stages: Vec<std.json.Value> = []
+    if (try config.get("stages")) is .Ok(old) {
+        if !old.is_array() { return .None }
+        for i in 0..old.len() { stages.push(old.at(i) ?? .Null) }
+    }
+    let used: Vec<str> = []
+    for stage in stages { used.push(std.text.lower((stage.get("letter") ?? .Null).as_str() ?? "")) }
+    let members: Vec<Member> = []
+    for app in apps { if safe_field(app) && !app.is_empty() { members.push(Member { app: app.clone() }) } }
+    if members.is_empty() { return .None }
+    for i in 0..26u64 {
+        let letter = std.text.from_scalar(97 + i.to_u32())
+        if used.contains(letter) { continue }
+        let stage = Stage { letter, name: "Saved Workspace", apps: members.clone() }
+        let .Ok(value) = try std.json.Value.parse(std.json.encode(stage)) else { return .None }
+        stages.push(value)
+        let .Ok(updated) = try std.json.Value.parse(std.json.encode(stages)) else { return .None }
+        let _ = config.insert("stages", updated)
+        return .Some(std.json.encode_pretty(config))
+    }
+    .None
+}
+
+priv fn save_stage(paths: Paths) -> Effect needs { Services } {
+    let apps: Vec<str> = []
+    for w in on_screen() {
+        let path = app_around(w.file)
+        if !apps.contains(path) { apps.push(path) }
+    }
+    let original: Option<str> = try std.sys.Fs.read_text(paths.workspace)
+    let .Some(before) = original else { return failed("The workspace file could not be read") }
+    let .Some(text) = add_stage(before, apps) else { return failed("No free workspace letter or no visible apps") }
+    if !save_text(paths.workspace, text) { return failed("The workspace could not be saved") }
+    Effect { name: "workspaces", a: Workspaces.load(paths).snapshot() }
+}
+
+priv fn open_app(paths: Paths, name: str) -> bool needs { Services } {
+    let path = mac_target(paths, name)
+    if path.is_empty() { output(["/usr/bin/open", "-a", name.clone()]).is_some() }
+    else { output(["/usr/bin/open", "--", path]).is_some() }
+}
+
+priv fn restore(paths: Paths, stage: Stage) -> Effect needs { Services } {
+    let keep: Vec<str> = []
+    let opened = false
+    for member in stage.apps {
+        keep.push(std.text.lower(member.app))
+        if !open_app(paths, member.app) { continue }
+        opened = true
+        for doc in member.open {
+            let path = if doc.starts_with("~/") { std.path.join(paths.home, doc[2..doc.len()].clone()) } else { doc.clone() }
+            let _ = output(["/usr/bin/open", "--", path])
+        }
+    }
+    if !opened { return failed("No app in ${stage.name} could be opened") }
+    let apps = Cocoa.running(workspace())
+    for i in 0..Cocoa.count(apps) {
+        let app = Cocoa.at(apps, i)
+        if Cocoa.policy(app) != 0 { continue }
+        if !keep.contains(std.text.lower(ns_text(Cocoa.name(app)))) &&
+            !keep.contains(std.text.lower(ns_text(Cocoa.identifier(app)))) &&
+            !keep.contains(std.text.lower(ns_path(Cocoa.bundle(app)))) { let _ = Cocoa.hide(app) }
+    }
+    Effect { name: "" }
+}
+
+priv fn close_stage(paths: Paths, stage: Stage) -> Effect needs { Services } {
+    let targets: Vec<str> = []
+    for member in stage.apps {
+        let path = mac_target(paths, member.app)
+        if path.is_empty() { return failed("${member.app} could not be found") }
+        targets.push(path)
+    }
+    for window in on_screen() {
+        if targets.contains(app_around(window.file)) || targets.contains(window.file) {
+            let result = focus_window(window, true, false)
+            if result.name == "failed" { return result }
+        }
+    }
+    Effect { name: "" }
+}
+
+pub fn mac_workspace(paths: Paths, job: Effect) -> Effect needs { Services } {
+    if job.a == "save" { return save_stage(paths) }
+    let config = Workspaces.load(paths)
+    if job.a == "app" {
+        for pair in config.assignments {
+            if pair.0 != job.b { continue }
+            let app = mac_target(paths, pair.1)
+            let matches: Vec<MacWindow> = []
+            for window in on_screen() {
+                if app == window.file || app == app_around(window.file) { matches.push(window.clone()) }
+            }
+            if !matches.is_empty() { return focus_window(matches[job.generation % matches.len()], false, config.follows) }
+            if config.launch && !open_app(paths, pair.1) { return failed("${pair.1} did not open") }
+            return Effect { name: "" }
+        }
+    } else {
+        for stage in config.stages {
+            if stage.letter == job.b { return if job.a == "close" { close_stage(paths, stage) } else { restore(paths, stage) } }
+        }
+    }
+    failed("That workspace shortcut is no longer assigned")
+}

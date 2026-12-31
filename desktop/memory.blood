@@ -1,0 +1,18 @@
+namespace bbar
+
+/// Copy OS-owned data into a Blood buffer before releasing the OS object.
+/// In the other direction the caller owns the destination and checks its size.
+pub shareable extern service Memory {
+    fn read(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+    fn write(dst: u64, @ptr src: [u8], n: u64) -> u64 = "memmove"
+}
+
+pub fn copy_bytes(src: u64, size: u64) -> Vec<u8> needs { Memory } {
+    if src == 0 || size == 0 { return [] }
+    let bytes = Vec.zeroed_u8(size)
+    let _ = Memory.read(mut bytes, src, size)
+    bytes
+}
+
+/// Keep a buffer that an OS struct points into alive until its last use.
+pub fn keep<T>(_value: T) {}

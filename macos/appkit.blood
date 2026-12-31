@@ -1,0 +1,211 @@
+namespace bbar
+
+pub layer Mac = { Desktop, Kit }
+
+@repr(C) @derive(Copy)
+pub struct MSize { w: f64 = 0.0, h: f64 = 0.0 }
+
+@repr(C) @derive(Copy)
+pub struct MRect { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+pub fn ns_rect(r: Rect) -> MRect { MRect { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() } }
+
+/// Only the event loop and AppKit callbacks provide this service. The
+/// background service in jobs.blood is restricted to thread-safe APIs.
+@target(os: "macos")
+pub extern service Kit {
+    @objc_class("NSUserNotificationCenter") fn notification_type() -> Obj
+    @objc("defaultUserNotificationCenter") fn notifications(o: Obj) -> u64
+    @objc_class("NSUserNotification") fn note() -> Obj
+    @objc("setInformativeText:") fn message(o: Obj, text: Obj)
+    @objc("setSoundName:") fn sound(o: Obj, name: Obj)
+    @objc("deliverNotification:") fn deliver(o: Obj, note: Obj)
+    fn beep() = "NSBeep"
+    @objc("cell") fn cell(o: Obj) -> Obj
+    @c_symbol("bbar_key_event") fn listener() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    fn tap(where_: u32, position: u32, option: u32, mask: u64, callback: u64, user: u64) -> u64 = "CGEventTapCreate"
+    fn enable_tap(tap: u64, enabled: bool) = "CGEventTapEnable"
+    fn active(tap: u64) -> bool = "CGEventTapIsEnabled"
+    fn port(allocator: u64, tap: u64, order: i64) -> u64 = "CFMachPortCreateRunLoopSource"
+    fn invalidate_port(tap: u64) = "CFMachPortInvalidate"
+    fn main_loop() -> u64 = "CFRunLoopGetMain"
+    fn add_source(run: u64, source: u64, mode: Obj) = "CFRunLoopAddSource"
+    fn remove_source(run: u64, source: u64, mode: Obj) = "CFRunLoopRemoveSource"
+    fn integer(event: u64, field: i32) -> i64 = "CGEventGetIntegerValueField"
+    fn key_flags(event: u64) -> u64 = "CGEventGetFlags"
+    fn unicode(event: u64, max: u64, mut size: u64, @ptr mut text: [u16]) = "CGEventKeyboardGetUnicodeString"
+    fn secure() -> u8 = "IsSecureEventInputEnabled"
+    @objc_class("NSPasteboard") fn pasteboard_type() -> Obj
+    @objc("generalPasteboard") fn pasteboard(o: Obj) -> Obj
+    @objc("changeCount") fn changes(o: Obj) -> i64
+    @objc("types") fn types(o: Obj) -> u64
+    @objc("clearContents") fn empty_board(o: Obj) -> i64
+    @objc("stringForType:") fn read_string(o: Obj, kind: Obj) -> u64
+    @objc("dataForType:") fn read_data(o: Obj, kind: Obj) -> u64
+    @objc("readObjectsForClasses:options:") fn urls(o: Obj, classes: Obj, options: u64) -> u64
+    @objc("isFileURL") fn is_file(o: Obj) -> bool
+    @objc("setString:forType:") fn write_string(o: Obj, text: Obj, kind: Obj) -> bool
+    @objc("setData:forType:") fn write_data(o: Obj, data: Obj, kind: Obj) -> bool
+    @objc("writeObjects:") fn write_urls(o: Obj, urls: Obj) -> bool
+    @objc_class("NSBitmapImageRep") fn bitmap() -> Obj
+    @objc("imageRepWithData:") fn rep(o: Obj, data: Obj) -> u64
+    @objc("representationUsingType:properties:") fn encode(o: Obj, kind: u64, settings: Obj) -> u64
+    @objc("TIFFRepresentation") fn tiff(o: Obj) -> u64
+    fn may_post() -> bool = "CGPreflightPostEventAccess"
+    fn ask(options: Obj) -> u8 = "AXIsProcessTrustedWithOptions"
+    fn key_event(source: u64, vk: u16, pressed: bool) -> u64 = "CGEventCreateKeyboardEvent"
+    fn modifiers(event: u64, flags: u64) = "CGEventSetFlags"
+    fn mark(event: u64, field: i32, value: i64) = "CGEventSetIntegerValueField"
+    fn insert(event: u64, count: u64, @ptr units: [u16]) = "CGEventKeyboardSetUnicodeString"
+    fn post_key(tap: u32, event: u64) = "CGEventPost"
+    @c_symbol("bbar_yes") fn yes() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("bbar_open") fn open_action() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_quit") fn quit_action() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_blur") fn blur_action() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_reopen") fn reopen() -> std.ffi.CFn<fn(u64, u64, u64, bool) -> bool>
+    @c_symbol("bbar_launched") fn launched() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_fired") fn fired() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    fn event_target() -> u64 = "GetApplicationEventTarget"
+    fn handler(target: u64, callback: u64, n: u32, spec: HotKey, user: u64, mut handle: u64) -> i32 = "InstallEventHandler"
+    fn remove_handler(handle: u64) -> i32 = "RemoveEventHandler"
+    fn parameter(event: u64, name: u32, kind: u32, actual: u64, size: u32, written: u64, mut key: HotKey) -> i32 = "GetEventParameter"
+    fn hotkey(code: u32, modifiers: u32, move id: HotKey, target: u64, flags: u32, mut handle: u64) -> i32 = "RegisterEventHotKey"
+    fn unregister(key: u64) -> i32 = "UnregisterEventHotKey"
+    fn open_dir(path: u64, flags: i32) -> i32 = "open"
+    fn lock(fd: i32, mode: i32) -> i32 = "flock"
+    fn close(fd: i32) -> i32 = "close"
+    fn set_path(name: std.ffi.CStr, value: u64, replace: i32) -> i32 = "setenv"
+    @objc("subtype") fn subtype(o: Obj) -> i16
+    @objc("data1") fn data(o: Obj) -> i64
+    @objc_class("NSColor") fn color_type() -> Obj
+    @objc("clearColor") fn clear(o: Obj) -> Obj
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn color(o: Obj, red: f64, green: f64, blue: f64, alpha: f64) -> Obj
+    @objc("setFill") fn fill(o: Obj)
+    @objc_class("NSBezierPath") fn path_type() -> Obj
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(o: Obj, move r: MRect, x: f64, y: f64) -> Obj
+    @objc("fill") fn paint_path(o: Obj)
+    @objc_class("NSFont") fn font_type() -> Obj
+    @objc("systemFontOfSize:weight:") fn system_font(o: Obj, size: f64, weight: f64) -> Obj
+    @objc_class("NSMutableDictionary") fn dictionary_type() -> Obj
+    @objc("dictionary") fn dictionary(o: Obj) -> Obj
+    @objc("setObject:forKey:") fn set(o: Obj, value: Obj, key: Obj)
+    @objc("sizeWithAttributes:") fn measure(o: Obj, attributes: Obj) -> MSize
+    @objc("drawAtPoint:withAttributes:") fn text_at(o: Obj, move at: MPoint, attributes: Obj)
+    @objc_class("NSImage") fn image_type() -> Obj
+    @objc("initWithCGImage:size:") fn image_from_cg(o: Obj, image: u64, move size: MSize) -> Obj
+    @objc("initWithData:") fn image_from_data(o: Obj, bytes: Obj) -> u64
+    @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:") fn paint_image(o: Obj, move dest: MRect, move from_rect: MRect, op: u64, opacity: f64, flipped: bool, hints: u64)
+    @objc("setTemplate:") fn template(o: Obj, yes: bool)
+    fn provider(data: Obj) -> u64 = "CGDataProviderCreateWithCFData"
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn cg_image(width: u64, height: u64, component: u64, bits: u64, row: u64, space: u64, format: u32,
+        provider: u64, decode: u64, interpolate: bool, intent: i32) -> u64 = "CGImageCreate"
+    @c_symbol("bbar_draw") fn draw() -> std.ffi.CFn<fn(u64, u64, move MRect)>
+    fn subclass(parent: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
+    fn register(cls: Obj) = "objc_registerClassPair"
+    fn method(cls: Obj, sel: u64, impl_addr: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn attach(target: Obj, key: u64, handle: Obj, policy: u64) = "objc_setAssociatedObject"
+    fn lookup(target: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    @objc("numberWithUnsignedLongLong:") fn handle(o: Obj, raw: u64) -> Obj
+    @objc("unsignedLongLongValue") fn raw(o: Obj) -> u64
+    @objc_class("NSObject") fn object() -> Obj
+    @objc_class("NSApplication") fn application() -> Obj
+    @objc("sharedApplication") fn shared(o: Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(o: Obj, policy: i64) -> bool
+    @objc("setDelegate:") fn delegate(o: Obj, delegate: u64)
+    @objc("finishLaunching") fn finish(o: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(o: Obj, mask: u64, date: Obj, mode: Obj, dequeue: bool) -> u64
+    @objc("sendEvent:") fn send(o: Obj, event: Obj)
+    @objc("updateWindows") fn update(o: Obj)
+    @objc("sendAction:to:from:") fn action(o: Obj, sel: u64, target: u64, sender: Obj) -> bool
+    @objc_class("NSDate") fn date() -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn until(o: Obj, delay: f64) -> Obj
+    @objc("type") fn kind(o: Obj) -> u64
+    @objc("window") fn window(o: Obj) -> u64
+    @objc("locationInWindow") fn point(o: Obj) -> MPoint
+    @objc("modifierFlags") fn flags(o: Obj) -> u64
+    @objc("keyCode") fn code(o: Obj) -> u16
+    @objc("charactersIgnoringModifiers") fn chars(o: Obj) -> u64
+    @objc("isARepeat") fn repeats(o: Obj) -> bool
+    @objc("scrollingDeltaY") fn wheel(o: Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") fn precise(o: Obj) -> bool
+    @objc_class("NSPanel") fn panel() -> Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") fn make(o: Obj, move r: MRect, mask: u64, backing: u64, deferred: bool) -> Obj
+    @objc("setLevel:") fn level(o: Obj, level: i64)
+    @objc("setTitle:") fn title(o: Obj, text: Obj)
+    @objc("setCollectionBehavior:") fn behavior(o: Obj, flags: u64)
+    @objc("setHidesOnDeactivate:") fn hides(o: Obj, hides: bool)
+    @objc("setReleasedWhenClosed:") fn release_on_close(o: Obj, release: bool)
+    @objc("setOpaque:") fn opaque(o: Obj, yes: bool)
+    @objc("setBackgroundColor:") fn background(o: Obj, color: Obj)
+    @objc("setHasShadow:") fn shadow(o: Obj, enabled: bool)
+    @objc("setAcceptsMouseMovedEvents:") fn moved(o: Obj, enabled: bool)
+    @objc("setAnimationBehavior:") fn animation(o: Obj, behavior: i64)
+    @objc("setContentView:") fn content(o: Obj, view: Obj)
+    @objc("setFrameOrigin:") fn origin(o: Obj, move pt: MPoint)
+    @objc("backingScaleFactor") fn scale(o: Obj) -> f64
+    @objc("makeFirstResponder:") fn focus(o: Obj, view: Obj) -> bool
+    @objc("makeKeyAndOrderFront:") fn show(o: Obj, sender: u64)
+    @objc("orderFrontRegardless") fn front(o: Obj)
+    @objc("orderOut:") fn hide(o: Obj, sender: u64)
+    @objc("isKeyWindow") fn is_key(o: Obj) -> bool
+    @objc("isVisible") fn visible(o: Obj) -> bool
+    @objc("effectiveAppearance") fn appearance(o: Obj) -> Obj
+    @objc("name") fn appearance_name(o: Obj) -> Obj
+    @objc_class("NSScreen") fn screen() -> Obj
+    @objc("screens") fn screens(o: Obj) -> Obj
+    @objc("visibleFrame") fn visible_frame(o: Obj) -> MRect
+    @objc("frame") fn frame(o: Obj) -> MRect
+    @objc("mouseLocation") fn mouse(o: Obj) -> MPoint
+    @objc_class("NSView") fn view() -> Obj
+    @objc("initWithFrame:") fn init_view(o: Obj, move bounds: MRect) -> Obj
+    @objc("setFrame:") fn resize(o: Obj, move r: MRect)
+    @objc("setWantsLayer:") fn wants_layer(o: Obj, enabled: bool)
+    @objc("layer") fn layer_of(o: Obj) -> Obj
+    @objc("setCornerRadius:") fn radius(o: Obj, r: f64)
+    @objc("setMasksToBounds:") fn clip(o: Obj, enabled: bool)
+    @objc("addSubview:") fn child(o: Obj, view: Obj)
+    @objc("setNeedsDisplay:") fn invalidate(o: Obj, yes: bool)
+    @objc("displayIfNeeded") fn display(o: Obj)
+    @objc_class("NSTextField") fn field() -> Obj
+    @objc("setBordered:") fn border(o: Obj, enabled: bool)
+    @objc("setDrawsBackground:") fn draws_background(o: Obj, enabled: bool)
+    @objc("setFocusRingType:") fn ring(o: Obj, kind: u64)
+    @objc("setUsesSingleLineMode:") fn single(o: Obj, yes: bool)
+    @objc("setLineBreakMode:") fn line_break(o: Obj, mode: u64)
+    @objc("setFont:") fn font(o: Obj, font: Obj)
+    @objc("setTextColor:") fn text_color(o: Obj, color: Obj)
+    @objc("setPlaceholderString:") fn hint(o: Obj, hint: Obj)
+    @objc("stringValue") fn text(o: Obj) -> Obj
+    @objc("setStringValue:") fn set_text(o: Obj, text: Obj)
+    @objc("currentEditor") fn editor(o: Obj) -> u64
+    @objc("string") fn editor_text(o: Obj) -> Obj
+    @objc("hasMarkedText") fn composing(o: Obj) -> bool
+    @objc("setAutomaticQuoteSubstitutionEnabled:") fn smart_quotes(o: Obj, enabled: bool)
+    @objc("setAutomaticDashSubstitutionEnabled:") fn smart_dashes(o: Obj, enabled: bool)
+    @objc("setAutomaticTextReplacementEnabled:") fn replacements(o: Obj, enabled: bool)
+    @objc("setAutomaticSpellingCorrectionEnabled:") fn spelling(o: Obj, enabled: bool)
+    @objc_class("NSStatusBar") fn bar_type() -> Obj
+    @objc("systemStatusBar") fn bar(o: Obj) -> Obj
+    @objc("statusItemWithLength:") fn item(o: Obj, length: f64) -> Obj
+    @objc("button") fn button(o: Obj) -> Obj
+    @objc("setImage:") fn image(o: Obj, image: Obj)
+    @objc("setToolTip:") fn tooltip(o: Obj, title: Obj)
+    @objc("removeStatusItem:") fn remove_item(o: Obj, item: Obj)
+    @objc_class("NSMenu") fn menu_type() -> Obj
+    @objc("initWithTitle:") fn menu(o: Obj, title: Obj) -> Obj
+    @objc("addItemWithTitle:action:keyEquivalent:") fn entry(o: Obj, title: Obj, action: u64, key: Obj) -> Obj
+    @objc("setTarget:") fn target(o: Obj, target: Obj)
+    @objc("setMenu:") fn set_menu(o: Obj, menu: Obj)
+    @objc_class("SMAppService") fn login_type() -> Obj
+    @objc("mainAppService") fn login(o: Obj) -> Obj
+    @objc("status") fn status(o: Obj) -> i64
+    @objc("registerAndReturnError:") fn enable(o: Obj, error: u64) -> bool
+    @objc("unregisterAndReturnError:") fn disable(o: Obj, error: u64) -> bool
+    @objc_class("NSAppleEventManager") fn apple_events() -> Obj
+    @objc("sharedAppleEventManager") fn manager(o: Obj) -> Obj
+    @objc("currentAppleEvent") fn current(o: Obj) -> u64
+    @objc("paramDescriptorForKeyword:") fn descriptor(o: Obj, key: u32) -> u64
+    @objc("enumCodeValue") fn event_code(o: Obj) -> u32
+}

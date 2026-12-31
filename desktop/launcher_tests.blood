@@ -1,0 +1,70 @@
+namespace bbar
+
+test "a click after a scroll acts on the visible result, and a second click cannot confirm a destructive action" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let apps = ""
+        for i in 0..30u64 { apps.push("editor$i\tEditor $i\tEditor.exe\n") }
+        let _ = l.send("apps", apps)
+        let _ = l.frame(true)
+        assert l.hit(64, 100) == .None
+        assert l.hit(64, 108) == .Row(0)
+        l.wheel(50, 7)
+        let _ = l.frame(true)
+        assert l.hit(64, 108) == .Row(7)
+        let _ = l.send("typed", "shut down")
+        let _ = l.frame(true)
+        l.pending.clear()
+        l.click(66, 122)
+        assert l.session.notice.contains("again")
+        l.click(66, 122)
+        assert l.pending.is_empty()
+    }
+}
+
+test "typing again or hiding cancels a late file answer, matching files can still arrive" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "note")
+        let old = l.generation
+        let _ = l.send("typed", "notes")
+        l.reply(Effect { name: "files", a: "/notes-old.md\n", generation: old })
+        for row in l.session.rows { assert row.kind != "file" }
+        l.reply(Effect { name: "files", a: "/notes-new.md\n", generation: l.generation })
+        assert l.session.rows[0].title == "notes-new.md"
+        let current = l.generation
+        l.hide()
+        l.reply(Effect { name: "files", a: "/notes-late.md\n", generation: current })
+        let _ = l.send("typed", "notes")
+        for row in l.session.rows { assert row.kind != "file" }
+    }
+}
+
+test "the actions popover takes input and a click on the dimmed results only dismisses it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("typed", "12*7+3")
+        assert l.frame(true).selected == "12 × 7 + 3"
+        assert l.hit(72, 254) == .Row(0)
+        assert l.key("ctrl+k", false)
+        let _ = l.send("typed-action", "paste")
+        let card = l.frame(false)
+        assert card.actions && card.query == "paste"
+        l.click(56, 125)
+        let back = l.frame(false)
+        assert !back.actions && back.query == "12*7+3" && l.pending.is_empty()
+        assert l.key("enter", false)
+        assert l.pending[0].name == "copy" && l.pending[0].a == "87"
+    }
+}
+
+test "generated passwords reach the private clipboard path with no history entry" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("typed", "password 20")
+        assert l.key("enter", false)
+        assert l.pending[1].name == "put" && l.pending[1].b == "private" && l.pending[1].d.len() == 20
+    }
+}

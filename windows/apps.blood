@@ -1,0 +1,132 @@
+/// shell:AppsFolder includes both Start menu shortcuts and Store apps.
+/// All interfaces stay in the apartment in which they were acquired.
+namespace bbar
+
+@repr(C) @derive(Copy)
+pub struct Guid { low: u64 = 0, high: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Property { group: Guid, id: u32 }
+
+@target(os: "windows")
+pub shareable extern service Shell {
+    fn guid(@ptr text: [u16], mut id: Guid) -> i32 = "CLSIDFromString"
+    fn item(@ptr name: [u16], ctx: u64, id: Guid, mut item: u64) -> i32 = "SHCreateItemFromParsingName"
+    fn free(p: u64) = "CoTaskMemFree"
+    fn length(p: u64) -> i32 = "lstrlenW"
+    @indirect fn release(method: u64, obj: u64) -> u32
+    @indirect fn query(method: u64, obj: u64, iid: Guid, mut item: u64) -> i32
+    @indirect fn bind(method: u64, obj: u64, ctx: u64, handler: Guid, iid: Guid, mut items: u64) -> i32
+    @indirect fn next(method: u64, items: u64, n: u32, mut item: u64, mut fetched: u32) -> i32
+    @indirect fn name(method: u64, item: u64, flags: u32, mut text: u64) -> i32
+    @indirect fn property(method: u64, item: u64, key: Property, mut text: u64) -> i32
+    fn parse(@ptr name: [u16], ctx: u64, mut pidl: u64, attrs: u32, result: u64) -> i32 = "SHParseDisplayName"
+    fn icon(pidl: u64, attrs: u32, @ptr mut info: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
+}
+
+pub fn pointer(p: u64) -> u64 needs { Memory } {
+    let bytes = [0u8; 8]
+    let _ = Memory.read(mut bytes, p, 8)
+    std.bytes.load_u64_le(bytes, 0)
+}
+
+/// COM interface pointers start with the address of their vtable on x64.
+pub fn method(obj: u64, index: u64) -> u64 needs { Memory } { pointer(pointer(obj) + index * 8) }
+
+pub fn release(obj: u64) needs { Shell, Memory } {
+    if obj != 0 { let _ = Shell.release(method(obj, 2), obj) }
+}
+
+pub fn guid(text: str) -> Guid needs { Shell } {
+    let id = Guid {}
+    let _ = Shell.guid(wide(text), mut id)
+    id
+}
+
+pub fn from_wide_bytes(bytes: [u8]) -> str {
+    let chars: Vec<u16> = []
+    for i in 0..bytes.len() / 2 {
+        let c = std.bytes.load_u16_le(bytes, i * 2)
+        if c == 0 { break }
+        chars.push(c)
+    }
+    std.utf16.utf16_to_utf8_lossy(chars)
+}
+
+priv fn owned_text(p: u64) -> str needs { Shell, Memory } {
+    if p == 0 { return "" }
+    defer Shell.free(p)
+    let size = Shell.length(p)
+    if size < 1 { return "" }
+    from_wide_bytes(copy_bytes(p, size.to_u64() * 2))
+}
+
+priv fn display_name(item: u64, kind: u32) -> str needs { Shell, Memory } {
+    let p = 0u64
+    if Shell.name(method(item, 5), item, kind, mut p) < 0 { return "" }
+    owned_text(p)
+}
+
+pub fn shell_item(name: str) -> u64 needs { Shell } {
+    let item = 0u64
+    let iid = guid("{43826d1e-e718-42ee-bc55-a1e261c37bfe}")
+    if Shell.item(wide(name), 0, iid, mut item) < 0 { return 0 }
+    item
+}
+
+priv fn target(item: u64) -> str needs { Shell, Memory } {
+    let iid = guid("{7e9fb0d3-919f-4307-ab2e-9b1860310c93}")
+    let obj = 0u64
+    if Shell.query(method(item, 0), item, iid, mut obj) < 0 || obj == 0 { return "" }
+    defer release(obj)
+    let key = Property { group: guid("{b9b4b3fc-2b51-4a42-b5d8-324146afcf25}"), id: 2 }
+    let p = 0u64
+    if Shell.property(method(obj, 17), obj, key, mut p) < 0 { return "" }
+    owned_text(p)
+}
+
+pub fn win_target(name: str) -> str needs { Shell, Memory } {
+    let item = shell_item(name)
+    if item == 0 { return "" }
+    defer release(item)
+    target(item)
+}
+
+pub fn clean_field(value: str) -> str { value.replace("\t", " ").replace("\n", " ").replace("\r", " ") }
+pub fn safe_field(value: str) -> bool { !value.contains("\t") && !value.contains("\n") && !value.contains("\r") }
+
+pub fn win_apps() -> str needs { Shell, Memory } {
+    let folder = shell_item("shell:AppsFolder")
+    if folder == 0 { return "" }
+    defer release(folder)
+    let handler = guid("{94f60519-2850-4924-aa5a-d15e84868039}")
+    let iid = guid("{70629033-e363-4a28-a567-0db78006e6d7}")
+    let items = 0u64
+    if Shell.bind(method(folder, 3), folder, 0, handler, iid, mut items) < 0 || items == 0 { return "" }
+    defer release(items)
+    let list = ""
+    loop {
+        let app = 0u64
+        let n = 0u32
+        if Shell.next(method(items, 3), items, 1, mut app, mut n) != 0 || n == 0 || app == 0 { break }
+        let id = display_name(app, 0x80018001)
+        let title = display_name(app, 0)
+        let file = target(app)
+        release(app)
+        if !id.is_empty() && !title.is_empty() && safe_field(id) && safe_field(title) && safe_field(file) {
+            list.push("$id\t$title\t$file\n")
+        }
+    }
+    list
+}
+
+/// Resolve shell names and normal paths the same way. The returned HICON
+/// belongs to the window, which destroys it when it releases the frame.
+pub fn win_icon(name: str) -> u64 needs { Shell } {
+    let pidl = 0u64
+    if Shell.parse(wide(name), 0, mut pidl, 0, 0) < 0 || pidl == 0 { return 0 }
+    defer Shell.free(pidl)
+    let info = [0u8; 696]
+    if Shell.icon(pidl, 0, mut info, 696, 0x108) == 0 { return 0 }
+    std.bytes.load_u64_le(info, 0)
+}

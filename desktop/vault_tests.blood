@@ -1,0 +1,57 @@
+namespace bbar
+
+test "a copy while history is locked retries reading and never replaces an unseen pinned item" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.request(Effect { name: "load" })
+        l.pending.clear()
+        l.reply(Effect { name: "locked" })
+        let _ = l.send("clip", "text\tEditor\nnew")
+        assert l.pending.len() == 1 && l.pending[0].name == "load"
+        l.pending.clear()
+        l.reply(Effect { name: "clips", a: "text\tMail\t1\tearlier\tpinned\n" })
+        assert l.pending.len() == 1 && l.pending[0].name == "keep"
+        assert l.pending[0].a.contains("new") && l.pending[0].a.contains("earlier\tpinned")
+    }
+}
+
+test "clearing an unreadable history needs no key and late reads cannot undo it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let v = Vault { folder: "clips" }
+        let _ = try std.sys.Fs.make_dir_all("clips")
+        for file in ["history", "history.broken", "1234abcd1234abcd", "unrelated"] {
+            assert (try std.sys.write_text(std.path.join("clips", file), "unreadable")).is_ok()
+        }
+        l.request(Effect { name: "forget" })
+        v.clear()
+        assert !v.clearing
+        assert (std.sys.Fs.list("clips") ?? []).len() == 1
+        assert std.sys.Fs.exists(std.path.join("clips", "unrelated")) ?? false
+        l.reply(Effect { name: "clips", a: "text\tMail\t1\tearlier\tpinned\n" })
+        l.reply(Effect { name: "clip", a: "image\tMail\n1234abcd1234abcd 1 × 1" })
+        assert l.session.bar.clips.list.is_empty()
+    }
+}
+
+test "clipboard image references cannot name other files" {
+    assert image_name("9384dabb812bb23e")
+    for path in ["", "history", "../settings.json", "/123456789012345", "123456789abcde:f"] {
+        assert !image_name(path)
+    }
+}
+
+@target(os: "macos", os: "windows")
+test "the OS protects text, empty data and images and refuses truncated ciphertext" {
+    provide { std.sys.Random.Live, Memory, DPAPI, Keychain } {
+        // The test key never touches the user's Keychain.
+        let c = Cipher { key: Vec.zeroed_u8(32) }
+        for n in [0u64, 1, 16, 1024, 4000000] {
+            let plain = std.sys.Random.bytes(n) ?? []
+            let sealed = c.crypt(plain, true) ?? []
+            assert sealed.len() > n
+            assert c.crypt(sealed, false) == .Some(plain.clone())
+            assert c.crypt(sealed[0..sealed.len() - 1], false).is_none()
+        }
+    }
+}

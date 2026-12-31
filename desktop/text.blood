@@ -1,0 +1,66 @@
+namespace bbar
+
+/// The painter supplies widths from the exact font it will draw with. Keep
+/// highlights, aliases and details on the same baseline on both platforms.
+pub struct Run { text: str, box: Rect, size: i32, bold: bool, color: u32 }
+
+priv fn fit(text: str, width: i32, size: i32, bold: bool, measure: |str, i32, bool| -> i32 from { measure }) -> str {
+    if width <= 0 { return "" }
+    if measure(text, size, bold) <= width { return text.clone() }
+    let room = width - measure("…", size, bold)
+    if room < 1 { return "" }
+    let a = 0u64
+    let b = text.len()
+    while a < b {
+        let middle = (a + b + 1) / 2
+        let end = text.floor_char_boundary(middle)
+        if measure(text[0..end].clone(), size, bold) <= room { a = middle } else { b = middle - 1 }
+    }
+    "${text[0..text.floor_char_boundary(a)]}…"
+}
+
+pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> Vec<Run> {
+    let list: Vec<Run> = []
+    let r = op.box
+    let text = op.text.replace("\r", " ").replace("\n", " ").replace("\t", "    ")
+    let raw = text.replace("\x01", "")
+    let size = op.size
+    if r.h == 96 && op.align == .Center {
+        while size > 15 && measure(raw, size, op.bold) > r.w { size -= 2 }
+    }
+    let title = fit(raw, r.w, size, op.bold, measure)
+    let w = measure(title, size, op.bold)
+    let x = r.x + match op.align { .Left => 0, .Center => (r.w - w) / 2, .Right => r.w - w }
+    if raw != text && raw == title && op.highlight != 0 {
+        let on = false
+        for part in text.split("\x01") {
+            if !part.is_empty() {
+                let width = measure(part, size, op.bold)
+                list.push(Run { text: part.clone(), box: rect(x, r.y, width, r.h), size, bold: op.bold, color: if on { op.highlight } else { op.color } })
+                x += width
+            }
+            on = !on
+        }
+    } else {
+        list.push(Run { text: title, box: rect(x, r.y, w, r.h), size, bold: op.bold, color: op.color })
+        x += w
+    }
+    for pair in [(op.tag.clone(), 12i32), (op.detail.clone(), 13i32)] {
+        let room = r.x + r.w - x - 10
+        if room < 16 || pair.0.is_empty() { continue }
+        let sub = fit(pair.0, room, pair.1, false, measure)
+        let width = measure(sub, pair.1, false)
+        x += 10
+        list.push(Run { text: sub, box: rect(x, r.y, width, r.h), size: pair.1, bold: false, color: op.secondary })
+        x += width
+    }
+    list
+}
+
+pub fn Rect.fit_image(box: Rect, width: i32, height: i32) -> Rect {
+    if width <= 0 || height <= 0 { return rect(0, 0, 0, 0) }
+    let k = std.num.min(box.w.to_f64() / width.to_f64(), box.h.to_f64() / height.to_f64())
+    let w = (width.to_f64() * k).to_i32()
+    let h = (height.to_f64() * k).to_i32()
+    rect(box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h)
+}

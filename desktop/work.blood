@@ -1,0 +1,148 @@
+/// Keep blocking calls off the UI thread. File searches supersede one
+/// another, storage writes stay ordered, and neither waits for user scripts.
+namespace bbar
+
+pub layer Services = { std.sys.Fs, std.sys.Process, std.sys.Clock, Secrets, WinJobs, Shell, Pipe, Actions, Cocoa }
+pub layer Desktop = { Services, std.sys.Threads, std.sys.Env, std.sys.Stdio }
+
+priv linear struct Inbox {
+    input: std.sync.Channel<Effect>
+    output: std.sync.Sink<Effect>
+    paths: Paths
+    window: u64
+    storage: bool
+}
+
+pub linear struct Worker {
+    sender: std.sync.Sink<Effect>
+    thread: Option<std.sys.Thread<()>>
+}
+
+pub linear struct Jobs {
+    store: Worker
+    search: Worker
+    catalogue: Worker
+    commands: Worker
+    replies: std.sync.Channel<Effect>
+}
+
+pub fn Jobs.open(paths: Paths, window: u64) -> Jobs needs { Services, std.sys.Threads } {
+    let replies = std.sync.Channel.unbounded<Effect>()
+    Jobs {
+        store: worker(paths, window, replies, "bbar storage"),
+        search: worker(paths, window, replies, "bbar files"),
+        catalogue: worker(paths, window, replies, "bbar catalogue"),
+        commands: worker(paths, window, replies, "bbar commands"),
+        replies: move replies,
+    }
+}
+
+priv fn worker(paths: Paths, window: u64, replies: std.sync.Channel<Effect>, name: str) -> Worker needs { Services, std.sys.Threads } {
+    let input = std.sync.Channel.unbounded<Effect>()
+    let sender = input.sink()
+    let inbox = Inbox { input: move input, output: replies.sink(), paths: paths.clone(), window, storage: name == "bbar storage" }
+    let options = std.sys.Thread.Options { name: .Some(name.clone()), stack_bytes: .Some(2_097_152) }
+    match std.sys.Thread.spawn(move inbox, options, { move job => consume(move job) }) {
+        .Ok(t) => Worker { sender: move sender, thread: .Some(move t) }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move err
+            let Inbox { input: rx, output: tx, .. } = move arg
+            std.sync.Channel.release(move rx)
+            std.sync.Sink.release(move tx)
+            Worker { sender: move sender, thread: .None }
+        }
+    }
+}
+
+priv fn Worker.submit(w: Worker, move job: Effect) -> bool {
+    if w.thread.is_none() { return false }
+    w.sender.send(move job).is_ok()
+}
+
+pub fn Jobs.submit(jobs: Jobs, move job: Effect) -> bool {
+    match job.name {
+        "find" => jobs.search.submit(move job)
+        "keep" | "save" | "load" | "capture" | "preview" | "drop" | "put" | "forget" => jobs.store.submit(move job)
+        "apps" | "windows" | "processes" | "end" | "icon" => jobs.catalogue.submit(move job)
+        _ => jobs.commands.submit(move job)
+    }
+}
+
+priv fn stop(move worker: Worker) {
+    let Worker { sender, thread } = move worker
+    std.sync.Sink.release(move sender)
+    match move thread { .Some(t) => std.sys.Thread.join(move t), .None => () }
+}
+
+pub fn finish(move jobs: Jobs) {
+    jobs.commands.sender.close()
+    jobs.search.sender.close()
+    jobs.catalogue.sender.close()
+    jobs.store.sender.close()
+    let Jobs { store, search, catalogue, commands, replies } = move jobs
+    stop(move store)
+    stop(move search)
+    stop(move catalogue)
+    stop(move commands)
+    std.sync.Channel.release(move replies)
+}
+
+priv fn consume(move box: Inbox) needs { Services } {
+    let Inbox { input, output: results, paths, window, storage } = move box
+    let vault = Vault { folder: std.path.join(paths.folder, "clips") }
+    let com = match std.os.target() { .Windows => WinJobs.initialize(0, 6) >= 0, _ => false }
+    loop {
+        if input.is_closed() && !storage { break }
+        let .Some(job) = next_job(input, mut vault) else { break }
+        let result = if storage { vault.run(move job) } else { perform(paths, move job) }
+        if !result.name.is_empty() && results.send(move result).is_ok() && window != 0 {
+            match std.os.target() {
+                .Windows => { let _ = WinJobs.post(window, 0x8001, 0, 0) }
+                .MacOs => mac_wake(window)
+                _ => ()
+            }
+        }
+    }
+    match std.os.target() { .Windows => if com { WinJobs.uninitialize() }, _ => () }
+    vault.cipher.key.zeroize()
+    std.sync.Channel.release(move input)
+    std.sync.Sink.release(move results)
+}
+
+priv fn perform(paths: Paths, move job: Effect) -> Effect needs { Services } {
+    match job.name {
+        "script" => run_script(paths, job)
+        "get" => exchange_rates(paths, job)
+        _ => match std.os.target() {
+            .Windows => windows_job(paths, job)
+            .MacOs => {
+                let pool = Cocoa.pool()
+                defer Cocoa.drain(pool)
+                mac_job(paths, job)
+            }
+            _ => Effect { name: "" }
+        }
+    }
+}
+
+priv fn next_job(input: std.sync.Channel<Effect>, mut vault: Vault) -> Option<Effect> needs { std.sys.Fs } {
+    while vault.clearing {
+        let received = input.recv_timeout(1_000_000_000)
+        match move received {
+            .Ok(item) => return .Some(item.clone())
+            .Err(.Timeout) => vault.clear()
+            .Err(.Closed) => return .None
+        }
+    }
+    let .Ok(item) = try input.recv() else { return .None }
+    if item.name == "find" {
+        loop { let .Ok(next) = input.try_recv() else { break }; item = move next }
+    }
+    .Some(move item)
+}
+
+pub fn process_result(job: Effect, list: str, stopped: u64, refused: bool) -> Effect {
+    if job.name != "end" { return Effect { name: "processes", a: list.clone() } }
+    let status = if refused { "still runs" } else if stopped == 0 { "had already stopped" } else { "was stopped" }
+    Effect { name: "ended", a: if refused { "failed" } else { "say" }, b: "${job.c} $status" }
+}

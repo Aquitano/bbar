@@ -29,6 +29,10 @@ CloseApplications=no
 ; An update leaves alone what the user chose in bbar since.
 Name: autostart; Description: "Start bbar with Windows"; Check: IsNew
 
+[InstallDelete]
+; Removed from the launcher in the single-executable build.
+Type: files; Name: "{app}\bbar_core.dll"
+
 [Files]
 Source: "{#Folder}\*"; DestDir: "{app}"; Excludes: "\assets,\README.md"; Flags: ignoreversion
 

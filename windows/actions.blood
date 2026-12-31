@@ -1,0 +1,101 @@
+namespace bbar
+
+@repr(C) @derive(Copy)
+pub struct Execute {
+    size: u32 = 112
+    mask: u32 = 0x500
+    owner: u64 = 0
+    verb: u64 = 0
+    file: u64
+    parameters: u64 = 0
+    directory: u64 = 0
+    show: i32 = 1
+    instance: u64 = 0
+    pidl: u64 = 0
+    class_name: u64 = 0
+    key: u64 = 0
+    hotkey: u32 = 0
+    icon: u64 = 0
+    process: u64 = 0
+}
+
+@target(os: "windows")
+pub shareable extern service Actions {
+    fn open(mut info: Execute) -> i32 = "ShellExecuteExW"
+    fn select(pidl: u64, count: u32, items: u64, flags: u32) -> i32 = "SHOpenFolderAndSelectItems"
+    fn foreground(pid: u32) -> i32 = "AllowSetForegroundWindow"
+    fn recycle_bin(hwnd: u64, path: u64, flags: u32) -> i32 = "SHEmptyRecycleBinW"
+    fn object(cls: Guid, outer: u64, flags: u32, iid: Guid, mut obj: u64) -> i32 = "CoCreateInstance"
+    @indirect fn flags(fn_ptr: u64, op: u64, flags: u32) -> i32
+    @indirect fn remove(fn_ptr: u64, op: u64, item: u64, sink: u64) -> i32
+    @indirect fn perform(fn_ptr: u64, op: u64) -> i32
+    @indirect fn aborted(fn_ptr: u64, op: u64, mut stopped: i32) -> i32
+    fn lock() -> i32 = "LockWorkStation"
+    fn suspend(hibernate: u8, force: u8, disable_wake: u8) -> u8 = "SetSuspendState"
+}
+
+/// Ask the shell to recycle the item. Never fall back to removing it
+/// ourselves. WANTNUKEWARNING leaves a non-recyclable file up to the user.
+priv fn recycle(path: str) -> bool needs { Actions, Shell, Memory } {
+    let item = shell_item(path)
+    if item == 0 { return false }
+    defer release(item)
+    let cls = guid("{3ad05575-8857-4850-9277-11b85bdb8e09}")
+    let iid = guid("{947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8}")
+    let op = 0u64
+    if Actions.object(cls, 0, 1, iid, mut op) < 0 || op == 0 { return false }
+    defer release(op)
+    let aborted = 0i32
+    Actions.flags(method(op, 5), op, 0x80000 | 0x4000 | 0x40) >= 0 &&
+        Actions.remove(method(op, 18), op, item, 0) >= 0 &&
+        Actions.perform(method(op, 21), op) >= 0 &&
+        Actions.aborted(method(op, 22), op, mut aborted) >= 0 && aborted == 0
+}
+
+priv fn reveal(path: str) -> bool needs { Shell, Actions } {
+    let pidl = 0u64
+    if path.is_empty() || Shell.parse(wide(path), 0, mut pidl, 0, 0) < 0 || pidl == 0 { return false }
+    defer Shell.free(pidl)
+    Actions.select(pidl, 0, 0, 0) >= 0
+}
+
+priv fn execute(file: str, verb: str = "", cwd: str = "") -> bool needs { Actions, WinJobs } {
+    if file.is_empty() || file.contains("\0") { return false }
+    let path = WinJobs.string(wide(file))
+    let mode = if verb.is_empty() { 0u64 } else { WinJobs.string(wide(verb)) }
+    let dir = if cwd.is_empty() { 0u64 } else { WinJobs.string(wide(cwd)) }
+    defer WinJobs.free_string(path)
+    defer WinJobs.free_string(mode)
+    defer WinJobs.free_string(dir)
+    let info = Execute { file: path, verb: mode, directory: dir, mask: if verb == "properties" { 0x50C } else { 0x500 } }
+    Actions.open(mut info) != 0 || WinJobs.error() == 1223
+}
+
+pub fn windows_action(paths: Paths, job: Effect) -> Effect needs { Services } {
+    let file = job.b.clone()
+    let shutdown = std.path.join_in(.Windows, paths.system, "shutdown.exe")
+    let _ = Actions.foreground(std.u32.MAX)
+    let ok = match job.a {
+        "usage" => start_tree(paths, "usage", file)
+        "admin" => execute(file, "runas")
+        "properties" => execute(file, "properties")
+        "reveal-app" => reveal(win_target(file))
+        "reveal" => reveal(file)
+        "trash" => recycle(file)
+        "terminal" => {
+            let folder = if (try std.sys.Fs.stat(file)) is .Ok(info) && info.kind == .Dir { file.clone() } else { std.path.parent_in(.Windows, file) ?? "" }
+            execute(std.path.join_in(.Windows, paths.system, "WindowsPowerShell\\v1.0\\powershell.exe"), "", folder)
+        }
+        _ => match file {
+            "os:lock" => Actions.lock() != 0
+            "os:sleep" => Actions.suspend(0, 0, 0) != 0
+            "os:logout" => launch(std.sys.argv_command([shutdown, "/l"]))
+            "os:restart" => launch(std.sys.argv_command([shutdown, "/r", "/t", "0"]))
+            "os:shutdown" => launch(std.sys.argv_command([shutdown, "/s", "/t", "0"]))
+            "os:empty-bin" => { let _ = Actions.recycle_bin(0, 0, 0); true }
+            "taskmgr.exe" => execute(std.path.join_in(.Windows, paths.system, file))
+            _ => execute(file)
+        }
+    }
+    if ok { Effect { name: "" } } else { failed("Windows could not complete the action for ${job.c}") }
+}

@@ -1,0 +1,128 @@
+namespace bbar
+
+@repr(C) @derive(Copy)
+pub struct HotKey { signature: u32 = 0x62626172, id: u32 }
+
+pub struct MacKey { keys: str, handle: u64 }
+
+@target(os: "macos")
+@c_fn("bbar_fired")
+pub fn mac_fired(_next: u64, event: u64, _context: u64) -> i32 {
+    provide { std.Unsafe, Kit, Cocoa } {
+        let key = HotKey { id: 0 }
+        if Kit.parameter(event, 0x2D2D2D2D, 0x686B6964, 0, 8, 0, mut key) != 0 || key.signature != 0x62626172 { return -9874 }
+        post_event(MAC_KEY, key.id.to_i64())
+        0
+    }
+}
+
+pub fn install_keys() -> u64 needs { Kit } {
+    let handler = 0u64
+    let spec = HotKey { signature: 0x6B657962, id: 5 }
+    let _ = Kit.handler(Kit.event_target(), Kit.fired().raw(), 1, spec, 0, mut handler)
+    handler
+}
+
+/// Hardware keys for Carbon shortcuts and the workspace leader.
+pub fn mac_key(code: u16) -> str {
+    let names = ["a","s","d","f","h","g","z","x","c","v","","b","q","w","e","r","y","t",
+        "1","2","3","4","6","5","=","9","7","-","8","0","]","o","u","[","i","p",
+        "enter","l","j","'","k",";","\\",",","/","n","m",".","","space","`","backspace"]
+    if code.to_u64() < names.len() { return names[code.to_u64()].clone() }
+    match code {
+        53 => "escape"
+        76 => "enter"
+        122 => "f1"
+        120 => "f2"
+        99 => "f3"
+        118 => "f4"
+        96 => "f5"
+        97 => "f6"
+        98 => "f7"
+        100 => "f8"
+        101 => "f9"
+        109 => "f10"
+        103 => "f11"
+        111 => "f12"
+        105 => "f13"
+        107 => "f14"
+        113 => "f15"
+        106 => "f16"
+        64 => "f17"
+        79 => "f18"
+        80 => "f19"
+        90 => "f20"
+        116 => "pageup"
+        121 => "pagedown"
+        117 => "delete"
+        125 => "down"
+        126 => "up"
+        _ => ""
+    }
+}
+
+pub fn mac_keys(event: Obj) -> str needs { Kit, Cocoa, Memory } {
+    let code = Kit.code(event)
+    let flags = Kit.flags(event)
+    let key = mac_key(code)
+    if key.len() == 1 || key.is_empty() {
+        let chars = ns_text(Kit.chars(event))
+        if !chars.is_empty() && chars.byte(0) >= 32 && chars.byte(0) < 127 { key = std.text.lower(chars) }
+    }
+    chord(key, flags & 0x100000 != 0, flags & 0x80000 != 0, flags & 0x20000 != 0, false, flags & 0x40000 != 0)
+}
+
+pub fn mac_register(keys: str, id: u32) -> u64 needs { Kit } {
+    let mods = 0u32
+    let key = ""
+    for part in keys.split("+") {
+        match part {
+            "ctrl" => mods |= 256
+            "shift" => mods |= 512
+            "alt" => mods |= 2048
+            "control" => mods |= 4096
+            _ => key = part.clone()
+        }
+    }
+    if key.is_empty() { return 0 }
+    for i in 0..127u64 {
+        if mac_key(i.to_u16()) != key { continue }
+        let handle = 0u64
+        if Kit.hotkey(i.to_u32(), mods, HotKey { id }, Kit.event_target(), 0, mut handle) == 0 { return handle }
+        break
+    }
+    0
+}
+
+pub fn mac_shortcut(mut l: Launcher, mut keys: Vec<MacKey>, job: Effect) needs { Mac } {
+    if job.name == "hotkey" {
+        let old = keys[0].keys.clone()
+        if keys[0].handle != 0 { let _ = Kit.unregister(keys[0].handle) }
+        let handle = mac_register(job.a, 0)
+        if handle != 0 {
+            keys[0] = MacKey { keys: job.a.clone(), handle }
+            let _ = l.send("hotkey-set", job.a)
+            return
+        }
+        keys[0].handle = mac_register(old, 0)
+    } else {
+        for i in 1..keys.len() {
+            if keys[i].keys != job.a { continue }
+            if job.name == "unlisten" {
+                let _ = Kit.unregister(keys[i].handle)
+                keys[i] = MacKey { keys: "", handle: 0 }
+            }
+            return
+        }
+        if job.name == "unlisten" { return }
+        let id = 1u64
+        while id < keys.len() && keys[id].handle != 0 { id += 1 }
+        let handle = mac_register(job.a, id.to_u32())
+        if handle != 0 {
+            let item = MacKey { keys: job.a.clone(), handle }
+            if id == keys.len() { keys.push(item) } else { keys[id] = item }
+            return
+        }
+    }
+    let _ = l.send("hotkey-taken", job.a)
+}

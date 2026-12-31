@@ -1,0 +1,35 @@
+namespace bbar
+
+test "quitting waits for the last settings edit, even if a previous write was still pending" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: "" }
+        let file = std.path.join(dir.path(), "settings")
+        let jobs = Jobs.open(paths, 0)
+        for i in 0..15u64 { assert jobs.submit(Effect { name: "save", a: file.clone(), b: "edit $i" }) }
+        finish(move jobs)
+        assert (std.sys.Fs.read_text(file) ?? "") == "edit 14"
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "runner paths with spaces and quoted arguments reach the script unchanged" {
+    let args = runner_words("  \"C:\\My Software\\py.exe\" -X utf8  \"© hello\"")
+    assert args.len() == 4 && args[0] == "C:\\My Software\\py.exe" && args[3] == "© hello"
+}
+
+test "a command runs from its directory with its output and original paste destination" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: std.path.join(std.sys.Env.var("SystemRoot") ?? "", "System32") }
+        let file = std.path.join(dir.path(), platform_text("my script.sh", "my script.cmd"))
+        let runner = if std.os.windows() { "" } else { "/bin/sh" }
+        let source = if std.os.windows() { "@type sample.txt\r\n" } else { "cat sample.txt\n" }
+        assert (try std.sys.write_text(file, source)).is_ok()
+        assert (try std.sys.write_text(std.path.join(dir.path(), "sample.txt"), "hello\tworld\nsecond line\n")).is_ok()
+        let result = run_script(paths, Effect { name: "script", a: file, b: runner, c: "paste", d: "Test", target: 34 })
+        assert result.name == "wrote" && result.a == "paste\tTest\nhello\tworld\nsecond line" && result.target == 34
+        std.test.TempDir.close_quiet(move dir)
+    }
+}

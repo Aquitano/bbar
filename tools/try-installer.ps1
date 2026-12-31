@@ -22,7 +22,9 @@ if ((Get-ItemProperty $start).'dev.aquitano.bbar' -ne "`"$folder\bbar.exe`" --ba
 if (-not (Test-Path "$folder\blood-tree.exe")) { throw 'blood-tree is missing.' }
 
 Remove-ItemProperty $start 'dev.aquitano.bbar'
+New-Item -ItemType File -Path "$folder\bbar_core.dll" | Out-Null
 Invoke-Silent "$PSScriptRoot\..\target\bbar-windows-x64-setup.exe"
+if (Test-Path "$folder\bbar_core.dll") { throw 'The update left the old core DLL behind.' }
 if ((Get-Bbar) -eq $first) { throw 'The update left the old bbar running.' }
 if ((Get-ItemProperty $start -ErrorAction Ignore).'dev.aquitano.bbar') { throw 'The update starts bbar with Windows again.' }
 

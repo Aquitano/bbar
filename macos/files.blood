@@ -1,0 +1,134 @@
+namespace bbar
+
+pub fn mac_named(home: str, target: str) -> str {
+    match target {
+        "shell:Downloads" => std.path.join(home, "Downloads")
+        "shell:Personal" => std.path.join(home, "Documents")
+        "shell:Desktop" => std.path.join(home, "Desktop")
+        "shell:RecycleBinFolder" => std.path.join(home, ".Trash")
+        "taskmgr.exe" => "/System/Applications/Utilities/Activity Monitor.app"
+        "ms-settings:" => "/System/Applications/System Settings.app"
+        "ms-settings:display" => "x-apple.systempreferences:com.apple.Displays-Settings.extension"
+        "ms-settings:sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension"
+        "ms-settings:bluetooth" => "x-apple.systempreferences:com.apple.BluetoothSettings"
+        "ms-settings:network" => "x-apple.systempreferences:com.apple.Network-Settings.extension"
+        "ms-settings:appsfeatures" => "/Applications"
+        "ms-settings:windowsupdate" => "x-apple.systempreferences:com.apple.Software-Update-Settings.extension"
+        _ => if target.starts_with("shell:AppsFolder\\") { target[17..target.len()].clone() } else { target.clone() }
+    }
+}
+
+pub fn app_around(file: str) -> str {
+    let path = file.clone()
+    while path.len() > 1 {
+        if path.ends_with(".app") { return path }
+        let .Ok(parent) = try std.path.parent(path) else { break }
+        if parent.len() >= path.len() { break }
+        path = move parent
+    }
+    file.clone()
+}
+
+priv fn collect_apps(mut list: str, folder: str, depth: u64) needs { std.sys.Fs, Cocoa, Memory } {
+    let .Ok(files) = try std.sys.Fs.list(folder) else { return }
+    for entry in files {
+        let path = std.path.join(folder, entry.name)
+        if path.ends_with(".app") {
+            if !safe_field(path) { continue }
+            let display = Cocoa.display_name(Cocoa.files(Cocoa.manager()), ns(path))
+            let name = clean_field(ns_text(display.id()))
+            if name.ends_with(".app") { name = name[0..name.len() - 4].clone() }
+            list.push("$path\t$name\t$path\n")
+        } else if depth > 0 && entry.kind == .Dir { collect_apps(mut list, path, depth - 1) }
+    }
+}
+
+pub fn mac_apps(home: str) -> str needs { std.sys.Fs, Cocoa, Memory } {
+    let finder = "/System/Library/CoreServices/Finder.app"
+    let list = "$finder\tFinder\t$finder\n"
+    for folder in ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications", std.path.join(home, "Applications")] {
+        collect_apps(mut list, folder, 2)
+    }
+    list
+}
+
+pub fn mac_target(paths: Paths, name: str) -> str needs { Services } {
+    let path = mac_named(paths.home, name)
+    if std.path.is_abs(path) && (std.sys.Fs.exists(path) ?? false) { return path }
+    let located = ns_path(Cocoa.locate(workspace(), ns(path)))
+    if !located.is_empty() { return located }
+    for line in mac_apps(paths.home).lines() {
+        let fields = line.split("\t")
+        if fields.len() == 3 && std.text.eq_ignore_ascii_case(path, fields[1]) { return fields[0].clone() }
+    }
+    ""
+}
+
+pub fn spotlight_expression(query: str) -> str {
+    let parts: Vec<str> = []
+    for word in std.text.split_whitespace(query) {
+        let value = word.replace("\\", "\\\\").replace("\"", "\\\"").replace("*", "\\*").replace("?", "\\?")
+        parts.push("kMDItemFSName == \"$value*\"cdw")
+    }
+    if parts.is_empty() { return "" }
+    parts.push("kMDItemContentType != \"com.apple.application-bundle\"")
+    std.text.join(parts, " && ")
+}
+
+pub fn mac_files(text: str) -> str needs { Services } {
+    let expression = spotlight_expression(text)
+    if expression.is_empty() { return "" }
+    let changed = ns("kMDItemFSContentChangeDate")
+    let query = Cocoa.query(0, ns(expression), 0, Cocoa.one(Cocoa.array(), changed))
+    if query == 0 { return "" }
+    defer Cocoa.release(query)
+    let _ = Cocoa.sort(query, changed, 1)
+    Cocoa.limit(query, 300)
+    if Cocoa.search(query, 1) == 0 { return "" }
+    let list = ""
+    let field = ns("kMDItemPath")
+    let count = std.num.clamp(Cocoa.found(query), 0, 300).to_u64()
+    for i in 0..count {
+        let item = Cocoa.result(query, i)
+        if item == 0 { continue }
+        let p = Cocoa.attribute(item, field)
+        if p == 0 { continue }
+        let path = ns_text(p)
+        Cocoa.release(p)
+        if path.is_empty() || !safe_field(path) { continue }
+        list.push(path)
+        if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind == .Dir && !path.ends_with("/") { list.push("/") }
+        list.push("\n")
+    }
+    list
+}
+
+priv fn events(command: str) -> bool needs { std.sys.Process } {
+    output(["/usr/bin/osascript", "-e", "tell application \"System Events\" to $command"], 4096, 60_000).is_some()
+}
+
+pub fn mac_action(paths: Paths, job: Effect) -> Effect needs { Services } {
+    let path = mac_named(paths.home, job.b)
+    let ok = match job.a {
+        "reveal" | "reveal-app" => output(["/usr/bin/open", "-R", "--", path]).is_some()
+        "terminal" => {
+            let folder = if (try std.sys.Fs.stat(path)) is .Ok(info) && info.kind == .Dir { path.clone() } else { std.path.parent(path) ?? path.clone() }
+            output(["/usr/bin/open", "-a", "Terminal", "--", folder]).is_some()
+        }
+        "trash" => std.path.is_abs(path) && Cocoa.trash(Cocoa.files(Cocoa.manager()), ns_file(path), 0, 0)
+        "properties" => {
+            let script = "on run argv\ntell application \"Finder\"\nopen information window of (POSIX file (item 1 of argv) as alias)\nactivate\nend tell\nend run"
+            output(["/usr/bin/osascript", "-e", script, path], 4096, 60_000).is_some()
+        }
+        _ => match path {
+            "os:lock" => events("keystroke \"q\" using {control down, command down}")
+            "os:sleep" => { std.time.sleep(std.time.millis(300)); output(["/usr/bin/pmset", "sleepnow"]).is_some() }
+            "os:restart" => events("restart")
+            "os:shutdown" => events("shut down")
+            "os:logout" => events("log out")
+            "os:empty-bin" => output(["/usr/bin/osascript", "-e", "tell application \"Finder\" to empty trash"], 4096, 60_000).is_some()
+            _ => output(["/usr/bin/open", "--", path]).is_some()
+        }
+    }
+    if ok { Effect { name: "" } } else { failed("macOS could not complete the action for ${job.c}") }
+}

@@ -153,7 +153,7 @@ priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
             // The window can only read the file later when another program was using it.
             let is_late = !b.clips.list.is_empty()
             b.clips.load(text)
-            if is_late { b.tidy_clips(now, true) }
+            b.tidy_clips(now, is_late)
         }
         "clip" => {
             if !b.settings.is_on("clips") { return }

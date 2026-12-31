@@ -1,7 +1,7 @@
 name: Release
 
-# Lint and tests run locally, with `mise run lint` and `mise run test`.
 on:
+  pull_request:
   push:
     tags: ["v*.*.*"]
   # Packages without a release, to try it out.
@@ -9,11 +9,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  CARGO_INCREMENTAL: 0
-  # The commit of blood-tree that bbar is built and shipped with.
-  BLOOD_TREE: ef503bddee4c97fdc97b96b7bd3560f0196c857b
 
 defaults:
   run:
@@ -23,6 +18,8 @@ jobs:
   package:
     name: Package
     runs-on: windows-2025
+    env:
+      BLOOD_CPU: x86-64-v2
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,19 +27,13 @@ jobs:
           path: bbar
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Aquitano/blood-tree
-          ref: ${{ env.BLOOD_TREE }}
-          path: blood-tree
-          persist-credentials: false
       - name: Check the release tag
         if: github.ref_type == 'tag'
         shell: bash
         run: |
-          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          version=$(sed -n 's/^ *version: "\([^"]*\)"/\1/p' package.blood | head -n 1)
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::The release tag must match the version in Cargo.toml ($version)"
+            echo "::error::The release tag must match the version in package.blood ($version)"
             exit 1
           fi
           if ! git merge-base --is-ancestor HEAD origin/main; then
@@ -52,8 +43,13 @@ jobs:
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.2.9
         with:
           working_directory: bbar
+      - run: mise run lint
+      - run: mise run test
       - run: ./tools/package.ps1
         shell: pwsh
+      - name: Launch the zip in the tray and with a window
+        shell: pwsh
+        run: ./tools/measure.ps1
       - name: Install it, update it, and take it away again
         shell: pwsh
         run: ./tools/try-installer.ps1
@@ -72,24 +68,36 @@ jobs:
         with:
           path: bbar
           persist-credentials: false
-      # Cargo looks for its folder, although nothing of it is built for a Mac.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Aquitano/blood-tree
-          ref: ${{ env.BLOOD_TREE }}
-          path: blood-tree
-          persist-credentials: false
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.2.9
         with:
           working_directory: bbar
+      - run: mise run lint
+      - run: mise run test
       - run: mise run dist:mac
-      # On Windows these run before a release, but only this is a Mac.
-      - run: mise run lint && mise run test
+      - name: Check deployment target and benchmark the shipped executable
+        run: |
+          xcrun vtool -show-build target/bbar
+          target/bbar --benchmark
+          target/bbar --background &
+          pid=$!
+          sleep 5
+          ps -o pid,rss,comm -p "$pid"
+          kill "$pid"
       - name: Install it and update it
         run: |
           (cd dist && exec python3 -m http.server 8791 --bind 127.0.0.1) &
           sleep 2
-          for _ in 1 2; do BBAR_FROM=http://127.0.0.1:8791 sh install.sh; sleep 5; pgrep -x bbar; done
+          for _ in 1 2; do
+            BBAR_FROM=http://127.0.0.1:8791 sh install.sh
+            sleep 5
+            ps -o pid,rss,comm -p "$(pgrep -x bbar)"
+          done
+      - name: Show crash reports on failure
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/bbar-*.ips; do
+            if test -f "$f"; then head -c 15000 "$f"; fi
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:

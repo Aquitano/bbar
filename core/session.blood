@@ -23,14 +23,14 @@ pub struct Session {
     pub view_name: str
     /// Whether a hotkey opened this view, so that Escape closes the window.
     priv is_direct: bool
-    priv prompt: Option<Prompt>
+    pub prompt: Option<Prompt>
     /// What blood-tree found last. It stays for the next letters until a new answer comes.
     priv files: str
     pub rows: Vec<Row>
     pub at: u64
     /// Whether the user moved in this list, also when that led back to the first row.
     priv has_moved: bool
-    priv panel: Option<Panel>
+    pub panel: Option<Panel>
     pub notice: str
     pub is_error: bool
     /// What Enter has to be pressed a second time for, as `name_of` calls it.
@@ -38,14 +38,12 @@ pub struct Session {
     /// The hotkey that a row got last, until Windows says whether it is free.
     priv new_keys: str
     /// Vim mode: whether letters move instead of being typed, and the first of two keys such as `gg`.
-    priv is_normal: bool
+    pub is_normal: bool
     priv first_key: str
-    /// Kept for a caller without enough room for them.
-    pub effects: str
 }
 
 pub fn Session.new(move bar: Bar, now: u64) -> Session {
-    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, has_moved: false, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "", effects: "" }
+    let s = Session { bar: move bar, query: "", view_name: "", is_direct: false, prompt: .None, files: "", rows: [], at: 0, has_moved: false, panel: .None, notice: "", is_error: false, unsure: "", new_keys: "", is_normal: false, first_key: "" }
     s.make(now)
     s
 }
@@ -162,31 +160,8 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
     out
 }
 
-/// The first line is what the window has to know, then come the rows, the actions and what stands beside the list.
-pub fn Session.model(s: Session) -> str {
-    let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
-    let flag = if s.is_error { "1" } else { "0" }
-    let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
-    let back = if s.prompt.is_some() || !s.view_name.is_empty() { "1" } else { "0" }
-    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\t$back\n"
-    for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
-    if s.panel is .Some(p) {
-        for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
-    }
-    // Only a view of its own has room for it.
-    if !s.view_name.is_empty() && s.prompt.is_none() && s.rows.get_view(s.at) is .Some(r) {
-        if s.bar.preview_of(r) is .Some(p) {
-            // Nobody reads more than this beside a list.
-            let body = p.body[0..p.body.floor_char_boundary(std.num.min(p.body.len(), 6000))].clone()
-            out.push("preview\t${p.kind}\t${escape(body)}\n")
-            for f in p.facts { out.push("fact\t${f.0}\t${escape(f.1)}\n") }
-        }
-    }
-    out
-}
-
 /// What stands in place of an empty list. Some lists only come a moment after their view, so those say nothing yet.
-priv fn Session.nothing(s: Session) -> str {
+pub fn Session.nothing(s: Session) -> str {
     if !s.rows.is_empty() || s.prompt.is_some() { return "" }
     let typed = first_line(s.query)
     if !typed.is_empty() { "Nothing fits “$typed”" } else if s.view_name == "clips" { "What you copy shows up here" } else { "" }
@@ -198,7 +173,7 @@ pub fn Session.marked(mut s: Session, title: str) -> str {
     s.bar.marked(std.text.split_whitespace(std.text.lower(s.query)), title)
 }
 
-priv fn Session.hint(s: Session) -> str {
+pub fn Session.hint(s: Session) -> str {
     let .Some(p) = s.prompt else { return hint_of(s.view_name) }
     match p.what {
         "hotkey" => "Press the new keys, or Esc to keep ${label(s.bar.usage.hotkey)}"
@@ -580,7 +555,7 @@ priv fn is_lasting(kind: str) -> bool {
 }
 
 /// What the plugin can do with a row, and what bbar can do with every row of that kind. There is always a first one.
-priv fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
+pub fn Session.actions_for(s: Session, row: Row) -> Vec<Action> {
     if row.kind == "prompt" { return [Action { id: "answer", title: "Continue", icon: "open", keys: "enter" }] }
     let list = actions_of(row)
     if list.is_empty() { return [Action { id: "", title: "", icon: "", keys: "" }] }

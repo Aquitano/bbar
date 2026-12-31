@@ -1,0 +1,65 @@
+/// Keep image clipboard data in memory. The vault receives only PNGs and
+/// does not need to understand GDI bitmap formats or open temporary files.
+namespace bbar
+
+@repr(C) @derive(Copy)
+pub struct GdiOptions { version: u32 = 1, callback: u64 = 0, background: i32 = 0, codecs: i32 = 0 }
+
+@target(os: "windows")
+pub extern service Pictures {
+    fn start(mut token: u64, options: GdiOptions, out: u64) -> i32 = "GdiplusStartup"
+    fn stop(token: u64) = "GdiplusShutdown"
+    fn stream(memory: u64, on_release: i32, mut stream: u64) -> i32 = "CreateStreamOnHGlobal"
+    fn bytes(stream: u64, mut memory: u64) -> i32 = "GetHGlobalFromStream"
+    fn load(stream: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromStream"
+    fn bitmap(image: u64, mut bitmap: u64, color: u32) -> i32 = "GdipCreateHBITMAPFromBitmap"
+    fn from_bitmap(bitmap: u64, palette: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromHBITMAP"
+    fn save(image: u64, stream: u64, format: Guid, params: u64) -> i32 = "GdipSaveImageToStream"
+    fn dispose(image: u64) -> i32 = "GdipDisposeImage"
+    fn graphics(dc: u64, mut graphics: u64) -> i32 = "GdipCreateFromHDC"
+    fn draw(graphics: u64, image: u64, x: i32, y: i32, w: i32, h: i32) -> i32 = "GdipDrawImageRectI"
+    fn end(graphics: u64) -> i32 = "GdipDeleteGraphics"
+}
+
+pub struct Photo { name: str = "", stream: u64 = 0, image: u64 = 0, width: i32 = 0, height: i32 = 0 }
+
+pub fn Photo.close(mut photo: Photo) needs { Pictures, Shell, Memory } {
+    if photo.image != 0 { let _ = Pictures.dispose(photo.image) }
+    release(photo.stream)
+    photo = Photo {}
+}
+
+pub fn Photo.open(mut photo: Photo, name: str, bytes: Vec<u8>) needs { Pictures, Clipboard, Shell, Memory } {
+    photo.close()
+    let .Some(dim) = png_size(bytes) else { return }
+    let mem = global_data(bytes)
+    if mem == 0 { return }
+    if Pictures.stream(mem, 1, mut photo.stream) < 0 { let _ = Clipboard.free(mem); return }
+    if Pictures.load(photo.stream, mut photo.image) != 0 { photo.close(); return }
+    photo.width = dim.0
+    photo.height = dim.1
+    photo.name = name.clone()
+}
+
+pub fn Photo.paint(p: Photo, dc: u64, area: Rect) needs { Pictures } {
+    if p.image == 0 { return }
+    let r = area.fit_image(p.width, p.height)
+    let g = 0u64
+    if Pictures.graphics(dc, mut g) != 0 { return }
+    let _ = Pictures.draw(g, p.image, r.x, r.y, r.w, r.h)
+    let _ = Pictures.end(g)
+}
+
+pub fn bitmap_png(bitmap: u64) -> Vec<u8> needs { Clipboard, Pictures, Memory, Shell } {
+    let image = 0u64
+    if bitmap == 0 || Pictures.from_bitmap(bitmap, 0, mut image) != 0 { return [] }
+    defer { let _ = Pictures.dispose(image) }
+    let stream = 0u64
+    if Pictures.stream(0, 1, mut stream) < 0 { return [] }
+    defer release(stream)
+    let png = guid("{557cf406-1a04-11d3-9a73-0000f81ef32e}")
+    if Pictures.save(image, stream, png, 0) != 0 { return [] }
+    let mem = 0u64
+    if Pictures.bytes(stream, mut mem) < 0 { return [] }
+    read_global(mem, MAX_IMAGE)
+}

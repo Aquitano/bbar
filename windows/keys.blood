@@ -1,0 +1,85 @@
+namespace bbar
+
+pub fn key_of(vk: u32) -> str needs { Win } {
+    match vk {
+        8 => "backspace"
+        13 => "enter"
+        17 | 162 | 163 => "ctrl"
+        27 => "escape"
+        32 => "space"
+        33 => "pageup"
+        34 => "pagedown"
+        38 => "up"
+        40 => "down"
+        46 => "delete"
+        _ => {
+            if vk >= 112 && vk <= 135 { return "f${vk - 111}" }
+            let c = Win.letter(vk, 2)
+            if c < 33 || c > 0xFFFF { "" } else { std.text.lower(std.text.from_scalar(c)) }
+        }
+    }
+}
+
+pub fn keys_of(vk: u32) -> str needs { Win } {
+    chord(key_of(vk), Win.down(17) < 0, Win.down(18) < 0, Win.down(16) < 0, Win.down(91) < 0 || Win.down(92) < 0)
+}
+
+pub fn register_key(hwnd: u64, index: i32, keys: str) -> bool needs { Win } {
+    let mods = 0x4000u32
+    let vk = 0u32
+    for part in keys.split("+") {
+        match part {
+            "alt" => mods |= 1
+            "ctrl" => mods |= 2
+            "shift" => mods |= 4
+            "super" => mods |= 8
+            "space" => vk = 32
+            "enter" => vk = 13
+            "up" => vk = 38
+            "down" => vk = 40
+            "pageup" => vk = 33
+            "pagedown" => vk = 34
+            "delete" => vk = 46
+            _ => {
+                if part.starts_with("f") && part.len() > 1 {
+                    let n = std.num.parse_u64(part[1..part.len()].clone()) ?? 0
+                    if n < 1 || n > 24 { return false }
+                    vk = n.to_u32() + 111
+                } else {
+                    let chars = wide(if part.is_empty() { "+" } else { part.clone() })
+                    if chars.len() != 2 { return false }
+                    let code = Win.vk(chars[0])
+                    if code < 0 { return false }
+                    vk = code.to_u32() & 255
+                }
+            }
+        }
+    }
+    vk != 0 && Win.hotkey(hwnd, index, mods, vk) != 0
+}
+
+pub fn WinUI.shortcut(mut ui: WinUI, job: Effect) needs { Windows } {
+    let lkey = job.a.clone()
+    if job.name == "hotkey" {
+        let _ = Win.release(ui.hwnd, 1)
+        if register_key(ui.hwnd, 1, lkey) { let _ = ui.l.send("hotkey-set", lkey); return }
+        let _ = register_key(ui.hwnd, 1, ui.l.session.bar.usage.hotkey)
+    } else {
+        for i in 0..ui.shortcuts.len() {
+            if ui.shortcuts[i] != lkey { continue }
+            if job.name == "unlisten" {
+                let _ = Win.release(ui.hwnd, i.to_i32() + 2)
+                ui.shortcuts[i] = ""
+            }
+            return
+        }
+        if job.name == "unlisten" { return }
+        let at = 0u64
+        while at < ui.shortcuts.len() && !ui.shortcuts[at].is_empty() { at += 1 }
+        if register_key(ui.hwnd, at.to_i32() + 2, lkey) {
+            if at == ui.shortcuts.len() { ui.shortcuts.push(lkey) } else { ui.shortcuts[at] = lkey }
+            return
+        }
+    }
+    let _ = ui.l.send("hotkey-taken", lkey)
+}

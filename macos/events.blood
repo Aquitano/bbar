@@ -1,0 +1,128 @@
+/// AppKit can call the delegate inside an editor or menu interaction.
+/// Send application-defined events back through the normal event queue.
+namespace bbar
+
+pub const MAC_OPEN: i16 = 0x6201
+pub const MAC_BLUR: i16 = 0x6202
+pub const MAC_QUIT: i16 = 0x6203
+pub const MAC_KEY: i16 = 0x6204
+pub const MAC_TAP: i16 = 0x6205
+
+pub fn post_event(kind: i16, data: i64) needs { Kit, Cocoa } {
+    let event = Cocoa.message(Cocoa.event(), 15, MPoint {}, 0, 0.0, 0, 0, kind, data, 0)
+    Cocoa.post(Kit.shared(Kit.application()), event, false)
+}
+
+@target(os: "macos")
+@c_fn("bbar_yes")
+pub fn mac_yes(_o: u64, _sel: u64) -> bool { true }
+
+@target(os: "macos")
+@c_fn("bbar_open")
+pub fn mac_opened(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_OPEN, 0) }
+}
+
+@target(os: "macos")
+@c_fn("bbar_quit")
+pub fn mac_quit(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_QUIT, 0) }
+}
+
+@target(os: "macos")
+@c_fn("bbar_blur")
+pub fn mac_blur(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_BLUR, 0) }
+}
+
+@target(os: "macos")
+@c_fn("bbar_reopen")
+pub fn mac_reopen(_o: u64, _sel: u64, _app: u64, _visible: bool) -> bool {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_OPEN, 0) }
+    false
+}
+
+@target(os: "macos")
+@c_fn("bbar_launched")
+pub fn mac_launched(o: u64, _sel: u64, _note: u64) {
+    provide { std.Unsafe, Kit, Cocoa } {
+        let event = Kit.current(Kit.manager(Kit.apple_events()))
+        if event != 0 {
+            let item = Kit.descriptor(obj(event), 0x70726474)
+            if item != 0 && Kit.event_code(obj(item)) == 0x6C676974 { attach(obj(o), 1) }
+        }
+    }
+}
+
+pub fn make_delegate() -> Obj needs { Kit, Cocoa } {
+    let cls = Kit.subclass(Kit.object(), c"BBDelegate", 0)
+    let _ = Kit.method(cls, Kit.selector(c"applicationDidFinishLaunching:"), Kit.launched().raw(), c"v@:@")
+    let _ = Kit.method(cls, Kit.selector(c"applicationShouldHandleReopen:hasVisibleWindows:"), Kit.reopen().raw(), c"B@:@B")
+    let _ = Kit.method(cls, Kit.selector(c"windowDidResignKey:"), Kit.blur_action().raw(), c"v@:@")
+    let _ = Kit.method(cls, Kit.selector(c"showBar:"), Kit.open_action().raw(), c"v@:@")
+    let _ = Kit.method(cls, Kit.selector(c"quitBar:"), Kit.quit_action().raw(), c"v@:@")
+    Kit.register(cls)
+    Cocoa.init(Cocoa.alloc(cls))
+}
+
+pub fn status_item(delegate: Obj) -> Obj needs { Kit, Cocoa } {
+    let item = Cocoa.hold(Kit.item(Kit.bar(Kit.bar_type()), -1.0))
+    let icon = mac_glyph("drop", 0, 18, 2.0)
+    let button = Kit.button(item)
+    if icon != 0 {
+        Kit.template(obj(icon), true)
+        Kit.image(button, obj(icon))
+        Cocoa.drop(obj(icon))
+    } else { Kit.title(button, ns("bbar")) }
+    Kit.tooltip(button, ns("bbar"))
+    let menu = Kit.menu(Cocoa.alloc(Kit.menu_type()), ns("bbar"))
+    Kit.target(Kit.entry(menu, ns("Open bbar"), Kit.selector(c"showBar:"), ns("")), delegate)
+    Kit.target(Kit.entry(menu, ns("Quit"), Kit.selector(c"quitBar:"), ns("q")), delegate)
+    Kit.set_menu(item, menu)
+    Cocoa.drop(menu)
+    item
+}
+
+pub fn make_panel(delegate: Obj) -> Obj needs { Kit, Cocoa } {
+    let cls = Kit.subclass(Kit.panel(), c"BBPanel", 0)
+    let _ = Kit.method(cls, Kit.selector(c"canBecomeKeyWindow"), Kit.yes().raw(), c"B@:")
+    Kit.register(cls)
+    let panel = Kit.make(Cocoa.alloc(cls), ns_rect(rect(0, 0, WIDTH, HEIGHT)), 128, 2, false)
+    Kit.delegate(panel, delegate.id())
+    Kit.title(panel, ns("bbar"))
+    Kit.level(panel, 25)
+    Kit.behavior(panel, 1 | 64 | 256)
+    Kit.opaque(panel, false)
+    Kit.background(panel, Kit.clear(Kit.color_type()))
+    Kit.hides(panel, false)
+    Kit.release_on_close(panel, false)
+    Kit.moved(panel, true)
+    Kit.shadow(panel, true)
+    Kit.animation(panel, 2)
+    panel
+}
+
+pub fn make_view(panel: Obj, canvas: u64) -> Obj needs { Kit, Cocoa } {
+    let cls = Kit.subclass(Kit.view(), c"BBView", 0)
+    let _ = Kit.method(cls, Kit.selector(c"isFlipped"), Kit.yes().raw(), c"B@:")
+    let _ = Kit.method(cls, Kit.selector(c"drawRect:"), Kit.draw().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Kit.register(cls)
+    let view = Kit.init_view(Cocoa.alloc(cls), ns_rect(rect(0, 0, WIDTH, HEIGHT)))
+    attach(view, canvas)
+    Kit.wants_layer(view, true)
+    Kit.radius(Kit.layer_of(view), 16.0)
+    Kit.clip(Kit.layer_of(view), true)
+    Kit.content(panel, view)
+    view
+}
+
+pub fn make_field(view: Obj) -> Obj needs { Kit, Cocoa } {
+    let edit = Kit.init_view(Cocoa.alloc(Kit.field()), ns_rect(rect(52, 18, 680, 28)))
+    Kit.border(edit, false)
+    Kit.draws_background(edit, false)
+    Kit.ring(edit, 1)
+    Kit.single(Kit.cell(edit), true)
+    Kit.line_break(edit, 2)
+    Kit.child(view, edit)
+    edit
+}

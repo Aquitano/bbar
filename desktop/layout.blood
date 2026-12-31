@@ -1,0 +1,386 @@
+/// All dimensions are in points (96 DPI on Windows). Painting and pointer
+/// input share the same rectangles, including the headings and answer cards.
+namespace bbar
+
+pub const WIDTH: i32 = 750
+pub const HEIGHT: i32 = 475
+pub const BODY_TOP: i32 = 65
+pub const FOOT: i32 = 435
+pub const LINE: i32 = 40
+pub const VISIBLE: i32 = 9
+
+@derive(Copy, std.Eq)
+pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
+
+pub fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
+priv fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+@derive(Copy, std.Eq)
+pub enum Target { None, Back, Panel, Row(u64), Action(u64) }
+
+@derive(Copy)
+pub struct Area { bounds: Rect, target: Target }
+
+pub fn Launcher.hit(l: Launcher, x: i32, y: i32) -> Target {
+    for h in l.hits { if h.bounds.contains(x, y) { return h.target } }
+    .None
+}
+
+priv fn Session.heading(s: Session, index: u64) -> bool {
+    index == 0 || s.rows[index - 1].section != s.rows[index].section
+}
+
+priv fn units(row: Row) -> i32 { if row.kind == "answer" { 4 } else { 1 } }
+
+/// The list scrolls by one row at a time. Never split the selected answer.
+priv fn Session.position(s: Session, at: u64) -> i32 {
+    let n: i32 = 0
+    for i in 0..std.num.min(at, s.rows.len()) {
+        if s.heading(i) { n += 1 }
+        n += units(s.rows[i])
+    }
+    n
+}
+
+pub fn Launcher.reveal_row(mut l: Launcher) {
+    let i = l.session.at
+    if i == 0 || i >= l.session.rows.len() { l.top = 0; return }
+    let head = l.session.position(i)
+    let end = head + units(l.session.rows[i]) + if l.session.heading(i) { 1 } else { 0 }
+    l.top = std.num.clamp(l.top, std.num.max(0, end - VISIBLE), head)
+}
+
+pub fn Launcher.wheel(mut l: Launcher, x: i32, lines: i32) {
+    if l.session.panel is .Some(p) {
+        l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
+    } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
+        l.preview_top = std.num.clamp(l.preview_top + lines, 0, std.num.max(0, preview_lines(p.body).len().to_i32() - 1))
+    } else {
+        let n = l.session.position(l.session.rows.len())
+        l.top = std.num.clamp(l.top + lines, 0, std.num.max(0, n - VISIBLE))
+    }
+    l.dirty = true
+}
+
+@derive(Copy)
+pub struct Theme {
+    background: u32
+    panel: u32
+    foot: u32
+    text: u32
+    accent: u32
+    weak: u32
+    secondary: u32
+    line: u32
+    edge: u32
+    selected: u32
+    hover: u32
+    cap: u32
+    error: u32
+}
+
+pub fn theme(dark: bool) -> Theme {
+    if dark {
+        Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, accent: 0x81B9FF,
+            weak: 0xA3A3A3, secondary: 0xC0C0C0, line: 0x333333, edge: 0x505050,
+            selected: 0x404040, hover: 0x282828, cap: 0x303030, error: 0xFF7B72 }
+    } else {
+        Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, accent: 0x1964C5,
+            weak: 0x636363, secondary: 0x575757, line: 0xE1E1E1, edge: 0xD6D6D6,
+            selected: 0xE6E6E6, hover: 0xF1F1F1, cap: 0xEBEBEB, error: 0xB3261E }
+    }
+}
+
+@derive(Copy, std.Eq)
+pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade }
+
+@derive(Copy, std.Eq)
+pub enum Align { Left, Center, Right }
+
+pub struct Ink {
+    kind: Paint
+    box: Rect
+    color: u32 = 0
+    radius: i32 = 0
+    text: str = ""
+    size: i32 = 14
+    bold: bool = false
+    align: Align = .Left
+    highlight: u32 = 0
+    detail: str = ""
+    secondary: u32 = 0
+    tag: str = ""
+}
+
+pub struct Frame {
+    ops: Vec<Ink> = []
+    hits: Vec<Area> = []
+    theme: Theme
+    hover: Target
+    field: Rect = Rect { x: 52, y: 18, w: 680, h: 28 }
+    hint: str
+    query: str
+    actions: bool
+    selected: str
+}
+
+pub fn Frame.fill(mut f: Frame, box: Rect, color: u32, radius: i32 = 0) {
+    f.ops.push(Ink { kind: .Fill, box, color, radius })
+}
+
+pub fn Frame.text(mut f: Frame, box: Rect, what: str, color: u32, size: i32 = 14, align: Align = .Left, bold: bool = false) {
+    if !what.is_empty() && box.w > 0 {
+        f.ops.push(Ink { kind: .Text, box, text: what.clone(), color, size, align, bold })
+    }
+}
+
+pub fn Frame.glyph(mut f: Frame, box: Rect, name: str, color: u32) {
+    f.ops.push(Ink { kind: .Glyph, box, text: name.clone(), color })
+}
+
+priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, selected: bool = false, radius: i32 = 8) {
+    f.hits.push(Area { bounds, target })
+    if selected { f.fill(bounds, f.theme.selected, radius) }
+    else if target == f.hover { f.fill(bounds, f.theme.hover, radius) }
+}
+
+priv fn Frame.cap(mut f: Frame, x: i32, y: i32, width: i32, name: str, color: u32) {
+    f.fill(rect(x, y, width, 20), f.theme.edge, 5)
+    f.fill(rect(x + 1, y + 1, width - 2, 18), f.theme.foot, 4)
+    if name == "Enter" { f.glyph(rect(x + (width - 14) / 2, y + 3, 14, 14), "return", color) }
+    else { f.text(rect(x, y, width, 20), name, color, 11, .Center, true) }
+}
+
+priv fn Frame.keys(mut f: Frame, right: i32, y: i32, keys: str) -> i32 {
+    let x = right
+    let parts = keys.split("+")
+    for n in 0..parts.len() {
+        let key = parts[parts.len() - 1 - n]
+        if key.is_empty() { continue }
+        let name = key_name(key)
+        let w = if key == "enter" { 22 } else { std.num.max(20, letters(name).to_i32() * 6 + 10) }
+        x -= w
+        f.cap(x, y, w, name, f.theme.weak)
+        x -= 3
+    }
+    x
+}
+
+priv fn role_name(kind: str) -> str {
+    match kind {
+        "app" | "store" => "Application"
+        "command" | "script" | "web" => "Command"
+        "file" => "File"
+        "folder" => "Folder"
+        "snippet" => "Snippet"
+        "window" => "Window"
+        "bookmark" => "Bookmark"
+        _ => ""
+    }
+}
+
+priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bool, numbered: bool, marked: str) {
+    let t = f.theme
+    let bounds = rect(8, y, width - 16, LINE * units(r))
+    if r.kind == "answer" {
+        f.hits.push(Area { bounds, target: .Row(i) })
+        f.fill(bounds, if selected { t.cap } else { t.hover }, 8)
+        f.answer(r, y)
+        if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
+        return
+    }
+    f.button(bounds, .Row(i), selected)
+    f.picture(r, y)
+    let weak = if selected { t.secondary } else { t.weak }
+    let right = width - 16
+    if numbered {
+        right -= 20
+        f.cap(right, y + 10, 20, "${i + 1}", t.text)
+        right -= 12
+    } else if r.kind == "setting" && (r.right == "On" || r.right == "Off") {
+        let on = r.right == "On"
+        right -= 32
+        f.fill(rect(right, y + 11, 32, 18), if on { 0x2E9E62 } else { t.cap }, 9)
+        f.fill(rect(right + if on { 16 } else { 2 }, y + 13, 14, 14), if on { 0xFFFFFF } else { weak }, 7)
+        right -= 12
+    } else if (r.kind == "setting" || r.kind == "name") && !r.right.is_empty() {
+        let w = std.num.clamp(letters(r.right).to_i32() * 7 + 10, 20, 200)
+        right -= w
+        f.cap(right, y + 10, w, r.right, weak)
+        right -= 12
+    } else if width == WIDTH {
+        let role = role_name(r.kind)
+        if !role.is_empty() {
+            f.text(rect(right - 100, y, 100, LINE), role, weak, 12, .Right)
+            right -= 12 + letters(role).to_i32() * 7
+        }
+    }
+    f.ops.push(Ink { kind: .Text, box: rect(52, y, right - 52, LINE),
+        text: if marked.is_empty() { r.title.clone() } else { marked.clone() },
+        bold: r.kind != "file" && r.kind != "folder", color: if marked.is_empty() { t.text } else { t.secondary },
+        highlight: t.text, detail: if width == WIDTH { r.detail.clone() } else { "" }, secondary: weak, tag: r.tag.clone() })
+}
+
+priv fn Frame.answer(mut f: Frame, r: Row, y: i32) {
+    let t = f.theme
+    f.fill(rect(375, y, 1, 45), t.line)
+    f.glyph(rect(366, y + 53, 18, 18), "arrow", t.secondary)
+    f.fill(rect(375, y + 79, 1, 81), t.line)
+    f.ops.push(Ink { kind: .Text, box: rect(20, y + 14, 337, 96), color: t.text,
+        text: r.title.clone(), size: if letters(r.title) > 20 { 20 } else { 32 }, bold: true, align: .Center, highlight: t.secondary })
+    let start: i32 = 392
+    if color_of(r.icon) is .Some(c) {
+        f.fill(rect(start, y + 50, 24, 24), c.value(), 6)
+        start += 32
+    }
+    f.text(rect(start, y + 14, 730 - start, 96), r.detail, t.text, if letters(r.detail) > 19 { 20 } else { 32 }, .Center, true)
+    for pair in [(191i32, r.left.clone()), (559i32, r.right.clone())] {
+        let w = std.num.min(330, letters(pair.1).to_i32() * 7 + 20)
+        f.fill(rect(pair.0 - w / 2, y + 102, w, 22), t.selected, 5)
+        f.text(rect(pair.0 - w / 2, y + 102, w, 22), pair.1, t.text, 12, .Center)
+    }
+}
+
+priv fn Frame.footer(mut f: Frame, s: Session, main: str) {
+    let t = f.theme
+    f.fill(rect(0, FOOT - 1, WIDTH, 1), t.line)
+    f.fill(rect(0, FOOT, WIDTH, HEIGHT - FOOT), t.foot)
+    f.glyph(rect(18, FOOT + 10, 20, 20), "drop", t.weak)
+    let start: i32 = 48
+    if s.is_normal && s.prompt.is_none() {
+        f.cap(start, FOOT + 10, 66, "NORMAL", t.text)
+        start += 78
+    }
+    let right: i32 = WIDTH - 8
+    if !main.is_empty() {
+        if s.prompt.is_none() {
+            f.button(rect(619, FOOT + 6, 123, 28), .Panel)
+            let x = f.keys(734, FOOT + 10, "ctrl+k")
+            f.text(rect(619, FOOT, x - 624, 40), "Actions", t.weak, 12, .Right, true)
+            f.fill(rect(617, FOOT + 13, 1, 14), t.line)
+            right = 613
+        }
+        let w = std.num.clamp(letters(main).to_i32() * 7 + 48, 86, 260)
+        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at))
+        f.cap(right - 30, FOOT + 10, 22, "Enter", t.weak)
+        f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
+        right -= w
+    }
+    f.text(rect(start, FOOT, right - start - 8, 40), s.notice, if s.is_error { t.error } else { t.text }, 12)
+}
+
+priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
+    let t = f.theme
+    let h = 89 + 36 * std.num.clamp(p.actions.len().to_i32(), 1, 9)
+    let y = FOOT - 8 - h
+    let card = rect(402, y, 340, h)
+    f.hits.clear()
+    f.ops.push(Ink { kind: .Shade, box: rect(0, 0, WIDTH, HEIGHT), color: if t.background == 0x1C1C1C { 102 } else { 26 } })
+    f.fill(card, t.edge, 12)
+    f.fill(rect(403, y + 1, 338, h - 2), t.panel, 11)
+    f.text(rect(416, y + 3, 312, 34), f.selected, t.weak, 12, .Left, true)
+    if p.actions.is_empty() { f.text(rect(416, y + 42, 312, 36), "No action has this name", t.weak) }
+    for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
+        let a = p.actions[i]
+        let row = y + 42 + (i.to_i32() - top) * 36
+        f.button(rect(408, row, 328, 36), .Action(i), p.at == i, 6)
+        f.glyph(rect(416, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
+        let x = f.keys(728, row + 8, a.keys)
+        f.text(rect(444, row, x - 450, 36), a.title, t.text, 14, .Left, true)
+    }
+    f.fill(rect(403, FOOT - 49, 338, 1), t.line)
+    f.field = rect(416, FOOT - 40, 312, 24)
+    f.hits.push(Area { bounds: card, target: .None })
+    f.hits.push(Area { bounds: rect(0, 0, WIDTH, HEIGHT), target: .Panel })
+}
+
+/// Split only the bounded preview, never the clipboard text used for pasting.
+priv fn preview_lines(text: str) -> Vec<str> {
+    let list: Vec<str> = []
+    for line in text.split("\n") {
+        let part = ""
+        let width: i32 = 0
+        for c in line.chars() {
+            let code: u32 = c
+            let advance: i32 = if code == 9 { 28 } else if code > 0x2E80 { 14 } else { 8 }
+            if width + advance > 414 { list.push(move part); part = ""; width = 0 }
+            part.push_char(c)
+            width += advance
+        }
+        list.push(move part)
+    }
+    list
+}
+
+priv fn Frame.preview(mut f: Frame, p: Preview, top: i32) {
+    let t = f.theme
+    f.fill(rect(300, BODY_TOP, 1, FOOT - BODY_TOP), t.line)
+    let bottom = FOOT - 13 - p.facts.len().to_i32() * 28
+    if p.kind == "image" {
+        f.ops.push(Ink { kind: .Image, box: rect(317, BODY_TOP + 16, 417, bottom - BODY_TOP - 32), text: p.body.clone() })
+    } else {
+        let y = BODY_TOP + 12
+        let lines = preview_lines(p.body)
+        for i in top.to_u64()..lines.len() {
+            if y + 19 > bottom { break }
+            f.text(rect(317, y, 417, 19), lines[i], t.text, 13)
+            y += 19
+        }
+    }
+    f.fill(rect(301, bottom, 449, 1), t.line)
+    let y = bottom + 6
+    for fact in p.facts {
+        f.text(rect(317, y, 110, 28), fact.0, t.weak, 12, .Left, true)
+        f.text(rect(431, y, 303, 28), fact.1, t.text, 12, .Right)
+        y += 28
+    }
+}
+
+pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
+    let t = theme(dark)
+    let actions = l.session.panel.is_some()
+    let selected = if l.session.at < l.session.rows.len() { l.session.rows[l.session.at].title.replace("\x01", "") } else { "" }
+    let f = Frame { theme: t, hover: l.hover, actions, selected,
+        hint: if actions { "Search for actions…" } else { l.session.hint() },
+        query: if actions { l.action_query.clone() } else { l.session.query.clone() } }
+    f.fill(rect(0, 0, WIDTH, HEIGHT), t.background)
+    if l.session.prompt.is_some() || !l.session.view_name.is_empty() {
+        f.button(rect(12, 16, 32, 32), .Back)
+        f.glyph(rect(18, 22, 20, 20), "back", t.text)
+    } else { f.glyph(rect(17, 21, 22, 22), "find", t.weak) }
+    if actions { f.text(f.field, if l.session.query.is_empty() { l.session.hint() } else { l.session.query.clone() }, t.text, 18) }
+    f.fill(rect(0, 64, WIDTH, 1), t.line)
+    let width: i32 = if l.preview.is_some() { 300 } else { WIDTH }
+    let y = BODY_TOP - l.top * LINE
+    for i in 0..l.session.rows.len() {
+        if y >= FOOT - LINE { break }
+        if l.session.heading(i) {
+            if y >= BODY_TOP { f.text(rect(16, y + 18, width - 32, 18), l.session.rows[i].section, t.weak, 12, .Left, true) }
+            y += LINE
+        }
+        let h = units(l.session.rows[i]) * LINE
+        if y >= BODY_TOP && y + h <= FOOT {
+            let r = l.session.rows[i].clone()
+            let marked = if r.kind == "web" || r.kind == "prompt" || r.kind == "answer" { "" } else { l.session.marked(r.title) }
+            f.row(r, i, y, width, i == l.session.at, l.numbers && i < 9, marked)
+        }
+        y += h
+    }
+    if l.preview is .Some(p) { f.preview(p, l.preview_top) }
+    else if !l.session.nothing().is_empty() {
+        f.glyph(rect(359, 192, 32, 32), "find", t.weak)
+        f.text(rect(32, 235, WIDTH - 64, 24), l.session.nothing(), t.weak, 14, .Center)
+    }
+    let main = ""
+    if l.session.at < l.session.rows.len() {
+        let actions = l.session.actions_for(l.session.rows[l.session.at])
+        if !actions.is_empty() { main = actions[0].title.clone() }
+    }
+    f.footer(l.session, main)
+    if l.session.panel is .Some(p) { f.actions(p, l.action_top) }
+    l.hits = std.mem.take(mut f.hits)
+    l.dirty = false
+    f
+}

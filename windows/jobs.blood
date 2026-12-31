@@ -1,0 +1,45 @@
+namespace bbar
+
+@target(os: "windows")
+pub shareable extern service WinJobs {
+    fn current() -> u32 = "GetCurrentProcessId"
+    fn owner(hwnd: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn first(parent: u64) -> u64 = "GetTopWindow"
+    fn related(hwnd: u64, what: u32) -> u64 = "GetWindow"
+    fn style(hwnd: u64, index: i32) -> u32 = "GetWindowLongW"
+    fn cloaked(hwnd: u64, kind: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn minimized(hwnd: u64) -> i32 = "IsIconic"
+    fn restore(hwnd: u64, how: i32) -> i32 = "ShowWindowAsync"
+    fn class_name(hwnd: u64, @ptr mut name: [u16], size: i32) -> i32 = "GetClassNameW"
+    fn process(rights: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
+    fn critical(handle: u64, mut value: i32) -> i32 = "IsProcessCritical"
+    fn path(handle: u64, flags: u32, @ptr mut text: [u16], mut count: u32) -> i32 = "QueryFullProcessImageNameW"
+    fn processes(@ptr mut ids: [u32], size: u32, mut written: u32) -> i32 = "K32EnumProcesses"
+    fn memory(handle: u64, @ptr mut buf: [u8], size: u32) -> i32 = "K32GetProcessMemoryInfo"
+    fn listeners(@ptr mut buf: [u8], mut size: u32, sort: i32, family: u32, kind: u32, reserved: u32) -> u32 = "GetExtendedTcpTable"
+    fn end(handle: u64, exit_code: u32) -> i32 = "TerminateProcess"
+    fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn initialize(reserved: u64, flags: u32) -> i32 = "CoInitializeEx"
+    fn uninitialize() = "CoUninitialize"
+    fn post(hwnd: u64, msg: u32, wp: u64, lp: u64) -> i32 = "PostMessageW"
+    fn text(hwnd: u64, @ptr mut chars: [u16], size: i32) -> i32 = "GetWindowTextW"
+    fn string(@ptr chars: [u16]) -> u64 = "SysAllocString"
+    fn free_string(p: u64) = "SysFreeString"
+    fn error() -> u32 = "GetLastError"
+    fn close(handle: u64) -> i32 = "CloseHandle"
+    fn foreground() -> u64 = "GetForegroundWindow"
+}
+
+pub fn windows_job(paths: Paths, job: Effect) -> Effect needs { Services } {
+    match job.name {
+        "windows" => Effect { name: "windows", a: win_windows() }
+        "processes" | "end" => win_processes(job)
+        "run" => windows_action(paths, job)
+        "find" => Effect { name: "files", a: win_files(paths, job.a), generation: job.generation }
+        "blood-tree" => if start_tree(paths, job.a, "") || job.a == "quiet" { Effect { name: "" } } else { failed("blood-tree did not start") }
+        "apps" => Effect { name: "apps", a: win_apps() }
+        "icon" => Effect { name: "icon", a: job.a.clone(), target: win_icon(job.a) }
+        _ => Effect { name: "" }
+    }
+}

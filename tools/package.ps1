@@ -1,29 +1,51 @@
-# Builds target\bbar-windows-x64-setup.exe and target\bbar-windows-x64.zip with bbar and the blood-tree beside this folder.
-# They run on any PC with 64-bit Windows 10 or 11.
-# It has its own target folder, because leaving the user's name out of the programs changes how everything is compiled.
+# -Portable leaves a runnable folder in dist. A release also needs Inno Setup 6.
+param([switch]$Portable)
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\.."
-$tree = Resolve-Path ..\blood-tree
-$env:PATH = "$(Split-Path (mise which blood));$env:PATH"
-mise run fetch
+$env:BLOOD_CPU = 'x86-64-v2'
+New-Item -ItemType Directory -Force target | Out-Null
+if (-not $Portable) {
+    mise run fetch
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $env:PATH = "$(Split-Path (mise which blood));$env:PATH"
+}
+$build = [Diagnostics.Stopwatch]::StartNew()
+blood build --release -o target\bbar.exe
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$env:CARGO_TARGET_DIR = "$PWD\target\package"
-$env:RUSTFLAGS = "--remap-path-prefix=$HOME=home --remap-path-prefix=$HOME\.cargo=cargo --remap-path-prefix=$PWD=bbar --remap-path-prefix=$tree=blood-tree"
-cargo build --release --locked
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-cargo build --release --locked --manifest-path "$tree\Cargo.toml" -p blood-tree
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+"bbar built in $([math]::Round($build.Elapsed.TotalSeconds, 2)) s, $((Get-Item target\bbar.exe).Length) bytes"
 
-$runtime = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" |
-    Sort-Object { $_.VersionInfo.FileVersionRaw } | Select-Object -Last 1
-if (-not $runtime) { throw 'Install the MSVC toolchain: vcruntime140.dll is missing.' }
+# The published companion speaks the same named-pipe protocol. The
+# launcher never loads its DLL and does not need it to start.
+$version = '0.2.0'
+$sha256 = '28a12ec94bfa75811fd8268e4ecbb822ca9eb694ca01f10c5be04efb8eb1b1c9'
+$archive = "$PWD\target\blood-tree-$version.zip"
+if (-not (Test-Path $archive) -or (Get-FileHash $archive).Hash -ne $sha256) {
+    Invoke-WebRequest "https://github.com/Aquitano/blood-tree/releases/download/v$version/blood-tree-windows-x64.zip" -OutFile $archive
+}
+if ((Get-FileHash $archive).Hash -ne $sha256) { throw 'The downloaded blood-tree archive failed its checksum.' }
+
+$folder = if ($Portable) { "$PWD\dist" } else { "$PWD\target\package-$([guid]::NewGuid())\bbar" }
+New-Item -ItemType Directory -Force $folder | Out-Null
+Copy-Item target\bbar.exe $folder -Force
+$zip = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    foreach ($name in 'blood-tree.exe', 'bloodtree.dll', 'vcruntime140.dll') {
+        $entry = $zip.GetEntry("blood-tree/$name")
+        if (-not $entry) { throw "Missing $name in the blood-tree download." }
+        $dest = "$folder\$name"
+        if ($Portable -and (Test-Path $dest)) {
+            $stream = $entry.Open()
+            try { $hash = (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
+            if ((Get-FileHash $dest).Hash -eq $hash) { continue }
+        }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+    }
+} finally { $zip.Dispose() }
+if ($Portable) { return }
+
 $inno = (Get-Command iscc -ErrorAction Ignore).Source ?? "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $inno)) { throw 'Install Inno Setup 6.' }
-
-$folder = "$env:CARGO_TARGET_DIR\bbar"
-New-Item -ItemType Directory -Force $folder | Out-Null
-$built = 'bbar.exe', 'bbar_core.dll', 'blood-tree.exe', 'bloodtree.dll' | ForEach-Object { "$env:CARGO_TARGET_DIR\release\$_" }
-Copy-Item ($built + $runtime.FullName + 'README.md' + 'LICENSE' + 'THIRD-PARTY.txt') $folder
+Copy-Item README.md, LICENSE, THIRD-PARTY.txt $folder
 New-Item -ItemType Directory -Force "$folder\assets" | Out-Null
 Copy-Item assets\icon.png, assets\readme-screenshot.png "$folder\assets"
 foreach ($file in Get-ChildItem $folder | Where-Object Extension -in '.exe', '.dll') {
@@ -31,9 +53,11 @@ foreach ($file in Get-ChildItem $folder | Where-Object Extension -in '.exe', '.d
     if ($text.Contains($env:USERNAME)) { throw "$($file.Name) contains the user name." }
 }
 Compress-Archive $folder target\bbar-windows-x64.zip -Force
-$version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+)"').Groups[1].Value
+$version = [regex]::Match((Get-Content package.blood -Raw), '(?m)^\s*version: "([^"]+)"').Groups[1].Value
+if (-not $version) { throw 'Missing version in package.blood.' }
 & $inno /Qp "/DVersion=$version" "/DFolder=$folder" tools\bbar.iss
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Remove-Item -Recurse (Split-Path $folder)
 foreach ($file in Get-Item target\bbar-windows-x64.zip, target\bbar-windows-x64-setup.exe) {
     $hash = (Get-FileHash $file).Hash.ToLowerInvariant()
     Set-Content "$file.sha256" "$hash  $($file.Name)" -NoNewline

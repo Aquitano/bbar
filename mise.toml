@@ -1,54 +1,36 @@
 [tools]
-"github:anomalyco/blood" = "0.0.25"
+"github:anomalyco/blood" = "0.0.28"
 
 [tasks.fetch]
-description = "Get the Blood packages, which a build does not do by itself"
-dir = "core"
+description = "Fetch the locked Blood packages"
 run = "blood pkg fetch"
 
 [tasks.app]
-description = "Open bbar"
+description = "Open bbar in a development build"
 depends = ["fetch"]
-run = "cargo run --release"
+run = "blood run --dev"
 
 [tasks.test]
-description = "Test the Blood core and the window"
-depends = ["test:core", "test:window"]
-
-[tasks."test:core"]
+description = "Test the launcher, plugins and native adapters"
 depends = ["fetch"]
-dir = "core"
 run = "blood test"
 
-[tasks."test:window"]
-depends = ["fetch"]
-run = "cargo test --locked"
-
 [tasks.lint]
-description = "Look for mistakes"
-depends = ["lint:core", "lint:window"]
-
-[tasks."lint:core"]
+description = "Check the whole package"
 depends = ["fetch"]
-dir = "core"
 run = ["blood check", "blood lint"]
 
-[tasks."lint:window"]
+[tasks.bench]
+description = "Measure query and layout latency with 500 apps"
 depends = ["fetch"]
-run = "cargo clippy --locked --all-targets -- -D warnings"
+run = "blood run --release -- --benchmark"
 
 [tasks."dist:mac"]
-description = "Build bbar.app and a zip for this Mac"
+description = "Build bbar.app and a zip for Apple silicon"
 depends = ["fetch"]
 run = "sh tools/package-macos.sh"
 
 [tasks.dist]
-description = "Build bbar and blood-tree together into dist/"
+description = "Build bbar.exe and put the Windows search companion beside it"
 depends = ["fetch"]
-# Both hold blood-tree's engine, and only one version of it understands the other's pipe.
-# Only what changed is copied, because blood-tree may be running from there.
-run = [
-  "cargo build --release --locked",
-  "cargo build --release --locked --manifest-path ../blood-tree/Cargo.toml -p blood-tree --target-dir target",
-  "pwsh -NoProfile -Command \"New-Item -ItemType Directory -Force dist | Out-Null; foreach ($f in 'bbar.exe', 'bbar_core.dll', 'blood-tree.exe', 'bloodtree.dll') { if (-not (Test-Path dist/$f) -or (Get-FileHash dist/$f).Hash -ne (Get-FileHash target/release/$f).Hash) { Copy-Item target/release/$f dist } }\"",
-]
+run = "pwsh -NoProfile -File tools/package.ps1 -Portable"
