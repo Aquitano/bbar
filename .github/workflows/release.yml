@@ -137,11 +137,14 @@ jobs:
           }
           if test -f "$RUNNER_TEMP/main/bbar-macos.zip"; then
             ditto -x -k "$RUNNER_TEMP/main/bbar-macos.zip" "$RUNNER_TEMP/main"
+            export BBAR_MAIN="$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
             measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar" --background
             measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
           fi
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar" --background
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar"
+          export BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar"
+          BBAR_DATA="$(mktemp -d)" BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
       - name: Install it and update it
         run: |
           (cd dist && exec python3 -m http.server 8791 --bind 127.0.0.1) &

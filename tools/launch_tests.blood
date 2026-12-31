@@ -2,7 +2,7 @@ namespace bbar
 
 /// The previous shell can create a visible helper window even for a tray
 /// launch. Time only a panel large enough to hold the results.
-priv fn has_panel(pid: u32) -> bool needs { Win, WinJobs } {
+priv fn windows_panel(pid: u32) -> bool needs { Win, WinJobs } {
     let w = WinJobs.first(0)
     for _i in 0..2048u64 {
         if w == 0 { break }
@@ -15,7 +15,26 @@ priv fn has_panel(pid: u32) -> bool needs { Win, WinJobs } {
     false
 }
 
-priv fn until_visible(path: str) -> u64 needs { Win, WinJobs, std.sys.Process, std.sys.Clock } {
+priv fn mac_panel(pid: u32) -> bool needs { Cocoa } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    let windows = Cocoa.windows(17, 0)
+    if windows == 0 { return false }
+    defer Cocoa.release(windows)
+    for i in 0..Cocoa.count(obj(windows)) {
+        let w = Cocoa.at(obj(windows), i)
+        let owner = Cocoa.get(w, ns("kCGWindowOwnerPID"))
+        if owner == 0 || Cocoa.number(obj(owner)) != pid.to_i64() { continue }
+        let bounds = Cocoa.get(w, ns("kCGWindowBounds"))
+        if bounds == 0 { continue }
+        let width = Cocoa.get(obj(bounds), ns("Width"))
+        let height = Cocoa.get(obj(bounds), ns("Height"))
+        if width != 0 && height != 0 && Cocoa.number(obj(width)) >= 500 && Cocoa.number(obj(height)) >= 300 { return true }
+    }
+    false
+}
+
+priv fn until_visible(path: str) -> u64 needs { Win, WinJobs, Cocoa, std.sys.Process, std.sys.Clock } {
     let cmd = std.sys.command(path)
     let start = std.perf.now_ns()
     let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
@@ -23,18 +42,23 @@ priv fn until_visible(path: str) -> u64 needs { Win, WinJobs, std.sys.Process, s
     }) else { return 0 }
     defer child.abort()
     while std.perf.now_ns() - start < 5_000_000_000 {
-        if has_panel(child.pid()) { return (std.perf.now_ns() - start) / 1000 }
+        let visible = match std.os.target() {
+            .Windows => windows_panel(child.pid())
+            .MacOs => mac_panel(child.pid())
+            _ => false
+        }
+        if visible { return (std.perf.now_ns() - start) / 1000 }
         std.time.sleep(std.time.millis(1))
     }
     0
 }
 
 @tag("packaged")
-@target(os: "windows")
+@target(os: "windows", os: "macos")
 test "the packaged launcher presents a full-sized panel" {
-    provide { std.Unsafe, Win, WinJobs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live } {
+    provide { std.Unsafe, Win, WinJobs, Cocoa, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live } {
         let current = std.sys.Env.var_non_empty("BBAR_CURRENT") ?? ""
-        assert !current.is_empty()
+        if current.is_empty() { std.test.skip("Set BBAR_CURRENT to the packaged executable"); return }
         let old = std.sys.Env.var_non_empty("BBAR_MAIN") ?? ""
         let previous: Vec<u64> = []
         let samples: Vec<u64> = []
@@ -49,6 +73,7 @@ test "the packaged launcher presents a full-sized panel" {
         }
         previous.sort()
         samples.sort()
-        std.sys.Stdio.eprintln("Visible panel in µs, main $previous, Blood $samples")
+        if !previous.is_empty() { std.sys.Stdio.eprintln("Previous panel in µs: $previous") }
+        std.sys.Stdio.eprintln("Visible panel in µs: $samples")
     }
 }
