@@ -524,6 +524,14 @@ impl TapState {
         flags: CGEventFlags,
         autorepeat: bool,
     ) -> bool {
+        if kind == CGEventType::FlagsChanged && letters::key() == Held::Custom && letters::custom_mask() != 0 {
+            let required = letters::custom_mask();
+            let active = required & 1 == 0 || flags.contains(CGEventFlags::CGEventFlagControl);
+            let active = active && (required & 2 == 0 || flags.contains(CGEventFlags::CGEventFlagAlternate));
+            let active = active && (required & 4 == 0 || flags.contains(CGEventFlags::CGEventFlagShift));
+            let active = active && (required & 8 == 0 || flags.contains(CGEventFlags::CGEventFlagCommand));
+            letters::held(active);
+        }
         match kind {
             CGEventType::FlagsChanged if key == RIGHT_COMMAND => {
                 let down = flags.bits() & 0x10 != 0;
@@ -571,12 +579,25 @@ impl TapState {
                     false
                 }
             }
+            CGEventType::KeyUp if letters::key() == Held::Custom && letters::custom_mask() == 0 && letters::custom_key() == key => {
+                letters::held(false);
+                false
+            }
             CGEventType::KeyUp if self.consumed.remove(&key) => true,
             CGEventType::KeyDown => {
                 // A shortcut that the user set by hand wins over the letter that an app has by itself.
                 let (is_held, other) = match letters::key() {
                     Held::Main => (self.right_command, CGEventFlags::CGEventFlagAlternate),
                     Held::Alt => (flags.bits() & 0x40 != 0, CGEventFlags::CGEventFlagCommand),
+                    Held::Custom => {
+                        if letters::custom_mask() != 0 {
+                            let required = letters::custom_mask();
+                            let active = required & 1 == 0 || flags.contains(CGEventFlags::CGEventFlagControl);
+                            let active = active && (required & 2 == 0 || flags.contains(CGEventFlags::CGEventFlagAlternate));
+                            let active = active && (required & 4 == 0 || flags.contains(CGEventFlags::CGEventFlagShift));
+                            (active && (required & 8 == 0 || flags.contains(CGEventFlags::CGEventFlagCommand)), CGEventFlags::CGEventFlagNull)
+                        } else { (letters::custom_key() == key, CGEventFlags::CGEventFlagNull) }
+                    }
                 };
                 if is_held
                     && !autorepeat
@@ -585,6 +606,7 @@ impl TapState {
                     && let Some(letter) = letter_for_key(key)
                     && !(self.right_command && self.config.assignments.contains_key(&letter))
                 {
+                    if letters::key() == Held::Custom && letters::custom_mask() == 0 { letters::held(true); }
                     letters::press(letter, flags.contains(CGEventFlags::CGEventFlagShift));
                     self.consumed.insert(key);
                     return true;

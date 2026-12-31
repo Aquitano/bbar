@@ -3,7 +3,7 @@
 //! The keyboard hooks of both systems call this, so nothing here may wait. The core decides which app a letter means.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
@@ -21,6 +21,8 @@ pub enum Held {
     Alt,
     #[cfg(windows)]
     CapsLock,
+    /// A user-recorded key or modifier set.
+    Custom,
 }
 
 enum Job {
@@ -35,6 +37,8 @@ static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 static IS_ON: AtomicBool = AtomicBool::new(false);
 static IS_HELD: AtomicBool = AtomicBool::new(false);
 static KEY: AtomicU8 = AtomicU8::new(0);
+static CUSTOM_MASK: AtomicU8 = AtomicU8::new(0);
+static CUSTOM_KEY: AtomicU16 = AtomicU16::new(0);
 /// Whether the key did something since it is down. Otherwise it is an ordinary press of it.
 static WAS_USED: AtomicBool = AtomicBool::new(false);
 /// Changes with every key, so that a list that waits knows it is not wanted anymore.
@@ -75,7 +79,16 @@ fn add(job: Job) {
 
 /// `key` is one of `letters_keys` in `core/letters.blood`.
 pub fn turn(is_on: bool, key: &str) {
-    KEY.store(match key { "ralt" | "ropt" => 1, "caps" => 2, _ => 0 }, SeqCst);
+    let fixed = match key { "ralt" | "ropt" => 1, "caps" => 2, _ => 0 };
+    KEY.store(if key.starts_with("custom:") { 3 } else { fixed }, SeqCst);
+    CUSTOM_MASK.store(0, SeqCst);
+    CUSTOM_KEY.store(0, SeqCst);
+    if let Some(value) = key.strip_prefix("custom:") {
+        let mut mask = 0;
+        for part in value.split('+') { mask |= match part { "ctrl" => 1, "alt" => 2, "shift" => 4, "super" => 8, _ => 0 }; }
+        CUSTOM_MASK.store(mask, SeqCst);
+        if mask == 0 { CUSTOM_KEY.store(custom_key_code(value), SeqCst); }
+    }
     IS_ON.store(is_on, SeqCst);
 }
 
@@ -84,7 +97,52 @@ pub fn key() -> Held {
         1 => Held::Alt,
         #[cfg(windows)]
         2 => Held::CapsLock,
+        3 => Held::Custom,
         _ => Held::Main,
+    }
+}
+
+pub fn custom_mask() -> u8 { CUSTOM_MASK.load(SeqCst) }
+
+pub fn custom_key() -> u16 { CUSTOM_KEY.load(SeqCst) }
+
+#[cfg(windows)]
+fn custom_key_code(key: &str) -> u16 {
+    match key {
+        "capslock" => 20,
+        "insert" => 45,
+        "pause" => 19,
+        "contextmenu" => 93,
+        "shiftleft" => 160,
+        "shiftright" => 161,
+        "controlleft" => 162,
+        "controlright" => 163,
+        "altleft" => 164,
+        "altright" => 165,
+        "superleft" => 91,
+        "superright" => 92,
+        value if value.starts_with('f') => value[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n)).map_or(0, |n| 111 + n),
+        _ => 0,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn custom_key_code(key: &str) -> u16 {
+    match key {
+        "capslock" => 57,
+        "insert" => 114,
+        "pause" => 113,
+        "contextmenu" => 110,
+        "shiftleft" => 56,
+        "shiftright" => 60,
+        "controlleft" => 59,
+        "controlright" => 62,
+        "altleft" => 58,
+        "altright" => 61,
+        "superleft" => 55,
+        "superright" => 54,
+        value if value.starts_with('f') => match value { "f13" => 105, "f14" => 107, "f15" => 113, "f16" => 106, "f17" => 64, "f18" => 79, "f19" => 80, "f20" => 90, _ => 0 },
+        _ => 0,
     }
 }
 

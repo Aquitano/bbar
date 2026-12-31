@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
-    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_APPS, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP,
@@ -125,7 +125,26 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
         Held::Main => (VK_RCONTROL, [VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
         Held::Alt => (VK_RMENU, [VK_RCONTROL, VK_LMENU, VK_LWIN, VK_RWIN]),
         Held::CapsLock => (VK_CAPITAL, [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+        Held::Custom => (VIRTUAL_KEY(0), [VIRTUAL_KEY(0); 4]),
     };
+    if matches!(letters::key(), Held::Custom) && letters::custom_mask() != 0 {
+        let held = |code: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 };
+        let mask = letters::custom_mask();
+        let active = mask & 1 == 0 || held(VK_CONTROL);
+        let active = active && (mask & 2 == 0 || held(VK_MENU));
+        let active = active && (mask & 4 == 0 || held(VK_SHIFT));
+        let active = active && (mask & 8 == 0 || held(VK_LWIN) || held(VK_RWIN));
+        letters::held(active);
+        if !active { return false; }
+    }
+    if matches!(letters::key(), Held::Custom) && letters::custom_mask() == 0 {
+        let custom = VIRTUAL_KEY(letters::custom_key());
+        if code == custom {
+            letters::held(is_down);
+            return !is_down && letters::was_used() && let_go(custom);
+        }
+        if unsafe { GetAsyncKeyState(i32::from(custom.0)) } >= 0 { return false; }
+    }
     if code == key {
         // No hook sees a key that is let go in the window of an administrator.
         if is_down && !is_held(key) {
@@ -167,6 +186,8 @@ fn let_go(key: VIRTUAL_KEY) -> bool {
         VK_RMENU => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (VK_RMENU, false)]),
         // It has turned the capitals on or off, and does so again. For Windows it is still down here, so it has to go up first.
         VK_CAPITAL => others::send_keys(&[(VK_CAPITAL, false), (VK_CAPITAL, true), (VK_CAPITAL, false)]),
+        // Win and Menu would open something after a consumed letter.
+        VK_LWIN | VK_RWIN | VK_APPS => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (key, false)]),
         _ => return false,
     }
     true

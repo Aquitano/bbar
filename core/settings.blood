@@ -216,6 +216,10 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
             if row is .Some(r) { out.push("show\n"); s.enter("", now); s.ask(mut out, "alias", r, now) }
         }
         "own-letter" => { s.bar.settings.pins.retain { p => p.title != id }; s.bar.save_settings() }
+        "remove-letter" => { s.bar.remove_app(id) }
+        "add-app" => {
+            if id == "" { s.records = "add-app" } else { s.bar.add_app(value, id); s.records = "" }
+        }
         "step" => {
             s.step = std.num.parse_u64(value) ?? 0
             s.has_tried = false
@@ -230,6 +234,18 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
 /// Keys for the setting that waited for them. Returns whether it is done.
 priv fn Session.take_keys(mut s: Session, mut out: str, id: str, keys: str) -> bool {
     if keys == "escape" { return true }
+    if id == "letters-key" {
+        if keys == "backspace" || keys == "delete" { s.bar.settings.letters_key = ""; s.bar.save_settings(); return true }
+        if !keys.starts_with("custom:") { return false }
+        let value = keys[7..keys.len()].clone()
+        if value == "shiftleft" || value == "shiftright" { s.say("Shift alone would change typing", true); return false }
+        if value == "controlleft" || value == "controlright" { s.say("Ctrl alone would break common shortcuts such as Ctrl+C", true); return false }
+        if value == "altgraph" || value == "space" || value == "enter" { s.say("That key is used for typing or common shortcuts", true); return false }
+        if value == "ctrl+alt" { s.say("AltGr writes characters on many keyboard layouts", true); return false }
+        s.bar.settings.letters_key = keys.clone()
+        s.bar.save_settings()
+        return true
+    }
     if id.starts_with("letter:") {
         let title = id[7..id.len()].clone()
         let is_none = keys == "backspace" || keys == "delete"

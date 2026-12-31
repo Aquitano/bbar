@@ -67,6 +67,19 @@ test "a pinned Store app opens after an update" {
     assert play(mut s, [("letter", "z\t\n$OPEN")]).contains("run\topen\tshell:AppsFolder\\Microsoft.WindowsTerminal_8wek!App\t")
 }
 
+test "installed apps match their open aliases and can be added after removal" {
+    let s = with_letters()
+    let _ = play(mut s, [("apps", "Code\tVisual Studio Code\t\nterminal\tTerminal\t\n")])
+    let _ = play(mut s, [("letters", "1\ta\tCode\tC:\\Code.exe\n2\tb\tWindows Terminal Host\tC:\\wt.exe\n")])
+    assert s.bar.letter_of("Visual Studio Code") == "v"
+    let _ = play(mut s, [("set", "add-app\tVisual Studio Code\tCode")])
+    assert s.bar.settings.pins.len() == 1 && s.bar.settings.pins[0].file == "app:Code"
+    let _ = play(mut s, [("set", "remove-letter\tVisual Studio Code\t")])
+    assert s.bar.letter_of("Code") == "" && s.bar.settings.pins[0].letter.is_empty()
+    let _ = play(mut s, [("set", "add-app\tVisual Studio Code\tCode")])
+    assert s.bar.letter_of("Code") == "v"
+}
+
 test "a list that was opened by itself stays when the key is let go" {
     let s = with_letters()
     let _ = play(mut s, [("typed", "app letters"), ("key", "enter")])
