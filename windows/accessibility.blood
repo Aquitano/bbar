@@ -70,7 +70,9 @@ priv fn Controls.button(mut c: Controls, i: u64, a: Area) -> u64 needs { Win } {
 }
 
 priv fn move_control(hwnd: u64, r: Rect, dpi: i32) needs { Win } {
-    let _ = Win.position(hwnd, 0, px(r.x, dpi), px(r.y, dpi), px(r.w, dpi), px(r.h, dpi), 0x54)
+    let x = px(r.x, dpi)
+    let y = px(r.y, dpi)
+    let _ = Win.position(hwnd, 0, x, y, px(r.x + r.w, dpi) - x, px(r.y + r.h, dpi) - y, 0x54)
 }
 
 pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
@@ -112,7 +114,9 @@ pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
                     continue
                 }
                 let bottom = if i + 1 < l.hits.len() && l.hits[i + 1].option() { l.hits[i + 1].bounds.y } else { a.bounds.y + a.bounds.h }
-                let _ = Win.send(c.list, 0x1A0, index, px(bottom - a.bounds.y, dpi).to_u64())
+                // Round shared edges once. The clipped items must sum to the list height.
+                let height = px(bottom, dpi) - px(a.bounds.y, dpi)
+                let _ = Win.send(c.list, 0x1A0, index, height.to_u64())
                 if a.selected { selected = index }
                 index += 1
             } else {
