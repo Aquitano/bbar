@@ -39,6 +39,8 @@ pub struct Window {
     /// When the large button turned the app letters on. The second click of two is not meant for the next step.
     turned_on: Option<Instant>,
     recording: Recording,
+    #[cfg(windows)]
+    altgr: bool,
     apps: TextEdit,
     selected: usize,
 }
@@ -128,7 +130,11 @@ fn picker(window: &Window, scale: f32, t: &Theme, dark: bool) -> El {
 
 impl Window {
     pub fn new(settings: Settings, page: &str) -> Window {
-        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0 }
+        Window {
+            #[cfg(windows)]
+            altgr: crate::typist::uses_altgr(),
+            settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0,
+        }
     }
 
     pub fn reset_recording(&mut self) {
@@ -173,6 +179,8 @@ pub fn spec() -> SharedWindowSpec<State> {
         })
         .on_focus(|s, is_focused, tx| {
             let Some(window) = &mut s.settings else { return };
+            #[cfg(windows)]
+            if is_focused && !window.is_in_front { window.altgr = crate::typist::uses_altgr(); }
             window.is_in_front = is_focused;
             if !is_focused && !window.settings.records.is_empty() {
                 s.stop_recording(tx);
@@ -331,6 +339,13 @@ pub const SCENES: &[Scene] = &[
     ("step-2", |s| scene(s, "general", 2)),
     ("step-3", |s| scene(s, "general", 3)),
     ("step-4", |s| scene(s, "general", 4)),
+    #[cfg(windows)]
+    ("letters-altgr", |s| {
+        s.letters_scene("change\tletters-key\tralt");
+        if let Some(window) = &mut s.settings { window.altgr = true; }
+        rune::scene_window(spec());
+    }),
+    ("letters-launcher-removed", State::removed_scene),
     ("letters-record", |s| {
         s.letters_scene("record\tletters-key\t");
         rune::scene_window(spec());
@@ -451,7 +466,7 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
     let shown = if window.settings.records == "letters-key" { "" } else { &window.settings.notice };
     let mut notice = row().w_full().px(PAD).pb(PAD).gap(PAD).center_y()
         .child(text(shown.to_owned()).grow(1.0).min_w(0.0).font(SMALL).color(if window.settings.is_error { t.error } else { t.weak }).wrap());
-    if let Some(title) = shown.strip_prefix("Removed ") {
+    if let Some(title) = shown.strip_prefix("Removed ") && !title.ends_with("→ Add App") {
         let title = title.to_owned();
         notice = notice.child(button("undo-remove", "Undo", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("undo-remove", &title, "", tx)));
     }
@@ -499,7 +514,16 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
         picture(s, &Row { kind: kind.to_owned(), icon: line.icon.clone(), title: line.title.clone(), left: line.file.clone(), ..Row::default() }, scale, t)
     });
     let is_letter = line.kind == "letter";
-    let detail = (!line.detail.is_empty() && !is_letter).then(|| found(&line.detail, window, t.weak, t).font(KIND.lh(17.0)).wrap());
+    let (detail, color) = (line.detail.as_str(), t.weak);
+    #[cfg(windows)]
+    let (detail, color) = if window.altgr && line.page == "letters" && window.line("letters-key").is_some_and(|key| key.value == "ralt") {
+        match line.id.as_str() {
+            "plugin:letters" => ("Open an app or switch to it by pressing its letter", t.weak),
+            "letters-key" => ("This keyboard uses Right Alt for typing. Choose another key.", t.error),
+            _ => (detail, color),
+        }
+    } else { (detail, color) };
+    let detail = (!detail.is_empty() && !is_letter).then(|| found(detail, window, color, t).font(KIND.lh(17.0)).wrap());
     let body = row()
         .key(format!("set-{}-{}", line.kind, line.id))
         .w_full()

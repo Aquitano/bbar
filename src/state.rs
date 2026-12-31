@@ -377,6 +377,13 @@ impl State {
         self.settings = Some(Window::new(self.core.settings(), "letters"));
     }
 
+    /// Exercise the launcher's Remove action without applying any save effects.
+    pub fn removed_scene(&mut self) {
+        self.core.on("letters", "1\tPlaylist\tSpotify\tC:\\spotify.exe\n2\tShell\tTerminal\tC:\\wt.exe\n");
+        self.core.on("key", "ctrl+shift+x");
+        self.model = self.core.model().unwrap_or_default();
+    }
+
     /// Tells the core what the user does in the settings window. `Session.set` in `core/settings.blood` lists the verbs.
     pub fn set(&mut self, verb: &str, id: &str, value: &str, tx: &mut Tx) {
         self.on("set", &format!("{verb}\t{id}\t{value}"), tx);
