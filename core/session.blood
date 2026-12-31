@@ -166,6 +166,12 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             }
             s.say("Another program already uses ${label(text)}. Pick other keys", true)
         }
+        // A debug build has its own shortcut beside the installed bbar.
+        "dev-hotkey" => {
+            s.bar.usage.hotkey = text.clone()
+            s.bar.save_usage()
+            s.refresh(mut out, now)
+        }
         "wrote" => s.take_output(mut out, text, now)
         "failed" => s.say(text, true)
         "say" => s.say(text, false)

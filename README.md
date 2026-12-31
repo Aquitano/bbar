@@ -104,6 +104,12 @@ The result is in `dist/`. Keep the files there together.
 
 On a Mac you need mise, Rust, the Xcode Command Line Tools and LLVM. Clone blood-tree there too, because Cargo looks for its folder, but nothing of it is built. Run `mise run dist:mac`, then open `dist/bbar.app`. For pasting, snippets, window titles and closing windows, allow bbar under System Settings > Privacy & Security > Accessibility. Enable Input Monitoring for direct Right Command app shortcuts. macOS asks by itself when bbar first needs Finder or System Events.
 
+## Development
+
+`mise run dev` starts a debug bbar beside the installed one. It uses `%LOCALAPPDATA%\bbar-dev`, has the `Ctrl+Alt+Shift+Space` hotkey, and says development in its tray menu. `mise run dev:new` clears that development folder first, so every run starts as a new user. The installed bbar keeps its own data, autostart and hotkey.
+
+The debug build has a Development page in Settings. It restarts First Steps, clears the development user, or jumps to a step. Release builds cannot show this page. When both instances enable App Letters, the development instance starts its keyboard hook last and wins. Its own data still keeps the setting separate.
+
 ## How it works
 
 `core/` is the launcher in [Blood](https://blood-lang.org). `src/` draws the window with Rune and calls Windows or macOS. Every feature is a plugin, and [core/README.md](core/README.md) explains how to add one.

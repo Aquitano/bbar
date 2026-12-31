@@ -11,6 +11,16 @@ description = "Open bbar"
 depends = ["fetch"]
 run = "cargo run --release"
 
+[tasks.dev]
+description = "Run a separate development bbar"
+depends = ["fetch"]
+run = "cargo run"
+
+[tasks."dev:new"]
+description = "Run development bbar as a new user"
+depends = ["fetch"]
+run = "pwsh -NoProfile -Command \"$folder = Join-Path $env:LOCALAPPDATA 'bbar-dev'; if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }; cargo run\""
+
 [tasks.test]
 description = "Test the Blood core and the window"
 depends = ["test:core", "test:window"]

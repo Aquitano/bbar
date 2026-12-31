@@ -42,7 +42,10 @@ use state::State;
 
 /// Starts without showing the window.
 const BACKGROUND: &str = "--background";
-const ID: &str = "dev.aquitano.bbar";
+/// One switch for all development-only behaviour. Release builds cannot expose it.
+pub const DEVELOPMENT: bool = cfg!(debug_assertions);
+const ID: &str = if DEVELOPMENT { "dev.aquitano.bbar.dev" } else { "dev.aquitano.bbar" };
+pub const DEV_HOTKEY: &str = "ctrl+alt+shift+space";
 /// Tells Rune what draws the windows of a program.
 pub const DRAWS_ON: &str = "RUNE_CPU_FIRST";
 
@@ -53,7 +56,8 @@ pub fn login() -> LoginItemOptions {
 
 /// What the user opened before and the settings live here.
 fn folder() -> PathBuf {
-    let folder = std::env::var_os("BBAR_DATA").map(PathBuf::from).or_else(|| Some(dirs::data_local_dir()?.join("bbar"))).unwrap_or_default();
+    let name = if DEVELOPMENT { "bbar-dev" } else { "bbar" };
+    let folder = std::env::var_os("BBAR_DATA").map(PathBuf::from).or_else(|| Some(dirs::data_local_dir()?.join(name))).unwrap_or_default();
     // Without the folder nothing is kept, and the window says so once there is something to keep. The one inside is for
     // the user's own commands, and bbar puts nothing in it.
     let _ = std::fs::create_dir_all(folder.join("commands"));
@@ -73,7 +77,8 @@ fn register() {
 fn tray(app: AppHandle<State>) -> Result<Tray, String> {
     let icon = TrayIcon::from_png_resized(include_bytes!("../assets/icon.png"), 32).map_err(|e| e.to_string())?;
     let menu = vec![TrayItem::action("open", "Open bbar"), TrayItem::action("settings", "Settings…"), TrayItem::Separator, TrayItem::action("quit", "Quit")];
-    let spec = TraySpec::new("bbar", "bbar", icon).tooltip("bbar").menu(menu);
+    let name = if DEVELOPMENT { "bbar (development)" } else { "bbar" };
+    let spec = TraySpec::new(name, name, icon).tooltip(name).menu(menu);
     Tray::new(spec, move |event| match event {
         TrayEvent::Menu(id) if id == "quit" => app.update(|_, tx| tx.quit()),
         TrayEvent::Menu(id) if id == "settings" => app.update(|s, tx| s.open_settings("general", tx)),
@@ -165,6 +170,9 @@ fn main() {
         let is_background = is_background || login_launch.get() == Some(&true);
         let app = handle.clone();
         handle.update(move |s, tx| {
+            if DEVELOPMENT {
+                s.on("dev-hotkey", DEV_HOTKEY, tx);
+            }
             s.app = Some(app.clone());
             let keys = s.model.hotkey.clone();
             let is_free = s.listen(&keys);

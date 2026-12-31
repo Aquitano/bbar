@@ -213,7 +213,7 @@ fn development_page(_: &State, t: &Theme) -> El {
             .focus_ring(2.0, 1.0, t.accent)
             .on_press(f)
             .child(col().grow(1.0).min_w(0.0).child(text(title).font(TITLE).color(t.text)).child(text(detail).font(KIND).color(t.weak)))
-            .child(icon(crate::icons::RETURN, 14.0).color(t.weak))
+            .child(icon(&crate::icons::RETURN, 14.0).color(t.weak))
     };
     col()
         .w_full()
