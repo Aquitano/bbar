@@ -123,7 +123,7 @@ priv fn MacCanvas.draw(c: MacCanvas) needs { Kit, Cocoa } {
     let .Some(frame) = c.frame else { return }
     for op in frame.ops {
         match op.kind {
-            .Fill => mac_fill(op.box, op.color, op.radius)
+            .Fill => mac_fill(op.box, op.color, op.radius, if op.box == rect(0, 0, WIDTH, HEIGHT) { 0.72 } else { 1.0 })
             .Shade => mac_fill(op.box, 0, 0, op.color.to_f64() / 255.0)
             .Text => mac_label(op)
             .Icon | .Glyph => {

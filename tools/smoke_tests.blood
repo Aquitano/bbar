@@ -48,6 +48,7 @@ priv extern service Snapshot {
     @objc_class("NSAppearance") fn appearance_type() -> Obj
     @objc("appearanceNamed:") fn appearance(o: Obj, name: Obj) -> Obj
     @objc("setAppearance:") fn set_appearance(o: Obj, appearance: Obj)
+    @objc("contentView") fn content_view(o: Obj) -> Obj
     @objc("bitmapImageRepForCachingDisplayInRect:") fn bitmap(o: Obj, move r: MRect) -> u64
     @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache(o: Obj, move r: MRect, image: Obj)
     @objc("windowNumber") fn number(o: Obj) -> i64
@@ -58,9 +59,10 @@ priv extern service Snapshot {
 
 priv fn capture_mac(ui: MacUI, folder: str, name: str) -> bool needs { Mac, Snapshot } {
     let bounds = ns_rect(rect(0, 0, WIDTH, HEIGHT))
-    let rep = Snapshot.bitmap(ui.view, bounds)
+    let content = Snapshot.content_view(ui.panel)
+    let rep = Snapshot.bitmap(content, bounds)
     if rep == 0 { return false }
-    Snapshot.cache(ui.view, bounds, obj(rep))
+    Snapshot.cache(content, bounds, obj(rep))
     let image = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
     if image == 0 { return false }
     save_panel(folder, name, copy_bytes(Cocoa.bytes(obj(image)), Cocoa.length(obj(image))))

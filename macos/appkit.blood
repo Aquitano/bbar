@@ -167,6 +167,10 @@ pub extern service Kit {
     @objc("mouseLocation") fn mouse(o: Obj) -> MPoint
     @objc_class("NSView") fn view() -> Obj
     @objc("initWithFrame:") fn init_view(o: Obj, move bounds: MRect) -> Obj
+    @objc_class("NSVisualEffectView") fn effect_view() -> Obj
+    @objc("setMaterial:") fn material(o: Obj, value: i64)
+    @objc("setBlendingMode:") fn blending(o: Obj, value: i64)
+    @objc("setState:") fn effect_state(o: Obj, value: i64)
     @objc("setFrame:") fn resize(o: Obj, move r: MRect)
     @objc("setWantsLayer:") fn wants_layer(o: Obj, enabled: bool)
     @objc("layer") fn layer_of(o: Obj) -> Obj
