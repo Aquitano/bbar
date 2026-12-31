@@ -20,7 +20,7 @@ pub struct WindowClass {
     style: u32 = 0x20000
     callback: u64
     class_bytes: i32 = 0
-    window_bytes: i32 = 56
+    window_bytes: i32 = 48
     instance: u64
     icon: u64
     cursor: u64
@@ -145,10 +145,9 @@ pub const FOREGROUND: i32 = 8
 pub const BACKGROUND: i32 = 16
 pub const BRUSH: i32 = 24
 pub const TASKBAR: i32 = 32
-pub const SAMPLES: i32 = 48
 
 /// Accessible controls are native children. Their visible portions have to
-/// sample the same pixels as the parent, including the scale and the origin.
+/// sample the same finished pixels as the parent.
 pub fn present(parent: u64, hwnd: u64, dc: u64) needs { Win, Draw } {
     let buffer = Win.get(parent, SURFACE)
     if dc == 0 || buffer == 0 { return }
@@ -156,11 +155,7 @@ pub fn present(parent: u64, hwnd: u64, dc: u64) needs { Win, Draw } {
     let _ = Win.bounds(hwnd, mut r)
     let p = Point {}
     if parent != hwnd { let _ = Win.map(hwnd, parent, mut p, 1) }
-    if Win.get(parent, SAMPLES) == 2 {
-        let _ = Draw.filter(dc, 4)
-        let _ = Draw.origin(dc, 0, 0, 0)
-        let _ = Draw.stretch(dc, 0, 0, r.right, r.bottom, buffer, p.x * 2, p.y * 2, r.right * 2, r.bottom * 2, 0x00CC0020)
-    } else { let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, p.x, p.y, 0x00CC0020) }
+    let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, p.x, p.y, 0x00CC0020)
 }
 
 @target(os: "windows")

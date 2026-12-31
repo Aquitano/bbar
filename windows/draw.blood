@@ -32,6 +32,10 @@ pub extern service Draw {
     fn unclip(dc: u64, shape: u64) -> i32 = "SelectClipRgn"
     fn blit(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, op: u32) -> i32 = "BitBlt"
     fn pixel(dc: u64, x: i32, y: i32) -> u32 = "GetPixel"
+    fn flush() -> i32 = "GdiFlush"
+    fn pixels(w: i32, h: i32, stride: i32, format: u32, data: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromScan0"
+    fn interpolation(graphics: u64, mode: i32) -> i32 = "GdipSetInterpolationMode"
+    fn pixel_offset(graphics: u64, mode: i32) -> i32 = "GdipSetPixelOffsetMode"
     fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
     fn origin(dc: u64, x: i32, y: i32, previous: u64) -> i32 = "SetBrushOrgEx"
     fn stretch(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, op: u32) -> i32 = "StretchBlt"
@@ -62,7 +66,7 @@ priv fn Rect.device(r: Rect, dpi: i32) -> Bounds {
     Bounds { left: px(r.x, dpi), top: px(r.y, dpi), right: px(r.x + r.w, dpi), bottom: px(r.y + r.h, dpi) }
 }
 
-pub struct Face { size: i32, bold: bool, handle: u64 }
+pub struct Face { size: i32, weight: i32, handle: u64 }
 pub struct Glyph { name: str, side: i32, color: u32, bitmap: u64 }
 pub struct WinIcon { path: str, handle: u64, bitmap: bool = false }
 
@@ -78,6 +82,9 @@ pub struct Canvas {
     bitmap: u64 = 0
     previous: u64 = 0
     scratch: u64 = 0
+    pixels: u64 = 0
+    front: u64 = 0
+    output: u64 = 0
     shadow: u64 = 0
     inter: bool = false
     fonts: Vec<Face> = []
@@ -93,6 +100,8 @@ pub fn Canvas.close(mut c: Canvas) needs { Windows } {
     let _ = Draw.select(c.dc, c.previous)
     let _ = Draw.dispose(c.dc)
     let _ = Draw.dispose(c.scratch)
+    if c.front != 0 { let _ = Draw.dispose(c.front) }
+    if c.output != 0 { let _ = Draw.delete(c.output) }
     let _ = Draw.delete(c.bitmap)
     if c.bg != 0 { let _ = Draw.delete(c.bg) }
     if c.shadow != 0 { let _ = Draw.delete(c.shadow) }
@@ -113,27 +122,58 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
     c.scratch = Draw.compatible(screen)
     // At 100% and 125% GDI quantizes contours and side bearings to whole
     // pixels. Paint at double density here. EDIT still runs at screen DPI.
-    let samples: i32 = if dpi <= 120 { 2 } else { 1 }
-    c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi) * samples, px(HEIGHT, dpi) * samples)
-    if c.bitmap == 0 && samples > 1 {
-        samples = 1
-        c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi), px(HEIGHT, dpi))
+    let w = px(WIDTH, dpi)
+    let h = px(HEIGHT, dpi)
+    c.density = dpi
+    if dpi <= 120 {
+        c.front = Draw.compatible(screen)
+        c.output = Draw.bitmap(screen, w, h)
+        if c.front != 0 && c.output != 0 && Draw.select(c.front, c.output) != 0 {
+            c.bitmap = Draw.dib(screen, BitmapInfo { width: w * 2, height: -h * 2 }, 0, mut c.pixels, 0, 0)
+            if c.bitmap != 0 { c.density = dpi * 2 }
+        }
     }
-    c.density = dpi * samples
-    let _ = Win.set(hwnd, SAMPLES, samples.to_u64())
+    if c.bitmap == 0 { c.bitmap = Draw.bitmap(screen, w, h) }
     c.previous = Draw.select(c.dc, c.bitmap)
     let _ = Draw.back_mode(c.dc, 1)
     let _ = Draw.select(c.dc, Draw.stock(8))
     let _ = Draw.select(c.dc, Draw.stock(18))
 }
 
+/// Sample exactly between the four source pixels. GDI HALFTONE applies
+/// sharpening that makes fine gray lettering brighter than the primary text.
+/// Do this once per frame, even when the accessible controls repaint too.
+pub fn Canvas.surface(c: Canvas) -> u64 needs { Draw, Pictures } {
+    if c.density == c.dpi { return c.dc }
+    let w = px(WIDTH, c.dpi)
+    let h = px(HEIGHT, c.dpi)
+    let _ = Draw.flush()
+    let image = 0u64
+    // PixelFormat32bppRGB ignores the unused alpha byte of the GDI surface.
+    if Draw.pixels(w * 2, h * 2, w * 8, 0x22009, c.pixels, mut image) == 0 {
+        defer { let _ = Pictures.dispose(image) }
+        let g = 0u64
+        if Pictures.graphics(c.front, mut g) == 0 {
+            defer { let _ = Pictures.end(g) }
+            if Draw.interpolation(g, 3) == 0 && Draw.pixel_offset(g, 4) == 0 &&
+                Pictures.draw(g, image, 0, 0, w, h) == 0 { return c.front }
+        }
+    }
+    let _ = Draw.filter(c.front, 4)
+    let _ = Draw.origin(c.front, 0, 0, 0)
+    let _ = Draw.stretch(c.front, 0, 0, w, h, c.dc, 0, 0, w * 2, h * 2, 0x00CC0020)
+    c.front
+}
+
 pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool, editor: bool = false) -> u64 needs { Draw } {
     let em = px(size, if editor { c.dpi } else { c.density })
-    for f in c.fonts { if f.size == em && f.bold == bold { return f.handle } }
-    let weight = if !bold { 400 } else if size >= 20 { 600 } else { 500 }
+    // At small scales a downsampled Medium loses much of its stem width.
+    let weight = if c.density > c.dpi && !editor && size == 14 { if bold { 600 } else { 500 } }
+        else if !bold { 400 } else if size >= 20 { 600 } else { 500 }
+    for f in c.fonts { if f.size == em && f.weight == weight { return f.handle } }
     let family = if !c.inter { "Segoe UI" } else if weight == 500 { "Inter Medium" } else if weight == 600 { "Inter SemiBold" } else { "Inter" }
     let handle = Draw.font(-em, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide(family))
-    c.fonts.push(Face { size: em, bold, handle })
+    c.fonts.push(Face { size: em, weight, handle })
     handle
 }
 
