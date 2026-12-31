@@ -25,9 +25,11 @@ use core_graphics::sys::CGEventRef;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use serde_json::{Map, Value};
 
-use crate::{desktop, letters, others};
+use crate::letters::{self, Held};
+use crate::{desktop, others};
 
 const RIGHT_COMMAND: u16 = 0x36;
+const RIGHT_OPTION: u16 = 0x3D;
 const RIGHT_SHIFT: u16 = 0x3C;
 const CAPS_LOCK: u16 = 0x39;
 const KEY_EQUAL: u16 = 0x18;
@@ -526,7 +528,9 @@ impl TapState {
             CGEventType::FlagsChanged if key == RIGHT_COMMAND => {
                 let down = flags.bits() & 0x10 != 0;
                 self.right_command = down;
-                letters::held(down);
+                if letters::key() == Held::Main {
+                    letters::held(down);
+                }
                 if !down {
                     self.active_letter = None;
                     self.cycle_index.clear();
@@ -534,6 +538,10 @@ impl TapState {
                 // Leave the modifier itself visible. If the next key is not
                 // assigned, the ordinary Right Command shortcut must still
                 // reach the frontmost application unchanged.
+                false
+            }
+            CGEventType::FlagsChanged if key == RIGHT_OPTION && letters::key() == Held::Alt => {
+                letters::held(flags.bits() & 0x40 != 0);
                 false
             }
             CGEventType::FlagsChanged
@@ -566,12 +574,16 @@ impl TapState {
             CGEventType::KeyUp if self.consumed.remove(&key) => true,
             CGEventType::KeyDown => {
                 // A shortcut that the user set by hand wins over the letter that an app has by itself.
-                if self.right_command
+                let (is_held, other) = match letters::key() {
+                    Held::Main => (self.right_command, CGEventFlags::CGEventFlagAlternate),
+                    Held::Alt => (flags.bits() & 0x40 != 0, CGEventFlags::CGEventFlagCommand),
+                };
+                if is_held
                     && !autorepeat
                     && letters::is_on()
-                    && !flags.intersects(CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate)
+                    && !flags.intersects(CGEventFlags::CGEventFlagControl | other)
                     && let Some(letter) = letter_for_key(key)
-                    && !self.config.assignments.contains_key(&letter)
+                    && !(self.right_command && self.config.assignments.contains_key(&letter))
                 {
                     letters::press(letter, flags.contains(CGEventFlags::CGEventFlagShift));
                     self.consumed.insert(key);

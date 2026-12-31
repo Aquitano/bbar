@@ -57,7 +57,7 @@ priv fn window_rows(mut b: Bar, a: Ask) -> Vec<Row> {
 priv fn window_actions(row: Row) -> Vec<Action> {
     let kind = row.kind.clone()
     if kind != "window" { return [] }
-    if row.section == letters_section() || row.section == WITHOUT {
+    if row.right == "letter" {
         let list: Vec<Action> = [
             Action { id: "switch", title: "Switch to App", icon: "windows", keys: "enter" },
             Action { id: "ask:letter", title: if row.tag.is_empty() { "Give It a Letter…" } else { "Change Letter…" }, icon: "keyboard", keys: "ctrl+l" },
@@ -76,6 +76,6 @@ priv fn act_on_window(mut b: Bar, row: Row, action: str) -> str {
         b.windows.retain { w => w.id != row.id }
         return "window\tclose\t${row.id}\nrefresh\n"
     }
-    if action == "letter" { b.take_letter(row); return "refresh\n" }
+    if action == "letter" { b.set_letter(row.title, ""); return "refresh\n" }
     "hide\nwindow\tswitch\t${row.id}\n"
 }

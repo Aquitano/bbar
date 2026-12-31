@@ -49,6 +49,12 @@ pub fn c_model(handle: u64, mut out: [u8]) -> u64 {
     match std.hot.try_with_box<Session, str>(handle, { s => s.model() }) { .Some(model) => fill(model, mut out), .None => 0 }
 }
 
+/// Everything in the settings window, as `Session.settings_model` lists it.
+@export("bb_settings")
+pub fn c_settings(handle: u64, mut out: [u8]) -> u64 {
+    match std.hot.try_with_box<Session, str>(handle, { s => s.settings_model() }) { .Some(model) => fill(model, mut out), .None => 0 }
+}
+
 /// `Session.marked` for a row in sight. Nothing is written when it does not fit, and 0 means that no letter stands out.
 @export("bb_marked")
 pub fn c_marked(handle: u64, title: [u8], mut out: [u8]) -> u64 {

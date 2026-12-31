@@ -16,7 +16,7 @@ pub fn platform_text(mac: str, windows: str) -> str { if is_mac() { mac.clone() 
 pub fn reveal_title() -> str { platform_text("Show in Finder", "Show in Explorer") }
 pub fn properties_title() -> str { platform_text("Get Info", "Properties") }
 pub fn trash_title() -> str { platform_text("Move to Trash", "Move to Recycle Bin") }
-pub fn files_about() -> str { platform_text("through Spotlight", "through blood-tree") }
+pub fn files_about() -> str { platform_text("find them by name, through Spotlight", "find them by name, through blood-tree") }
 pub fn login_title() -> str { platform_text("Start at Login", "Start with Windows") }
 
 pub fn system_title(id: str) -> str {

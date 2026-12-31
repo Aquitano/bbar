@@ -23,6 +23,7 @@ mod preview;
 #[cfg_attr(target_os = "macos", path = "mac/processes.rs")]
 mod processes;
 mod scripts;
+mod settings;
 mod state;
 mod theme;
 #[cfg_attr(target_os = "macos", path = "mac/typist.rs")]
@@ -69,10 +70,11 @@ fn register() {
 
 fn tray(app: AppHandle<State>) -> Result<Tray, String> {
     let icon = TrayIcon::from_png_resized(include_bytes!("../assets/icon.png"), 32).map_err(|e| e.to_string())?;
-    let menu = vec![TrayItem::action("open", "Open bbar"), TrayItem::Separator, TrayItem::action("quit", "Quit")];
+    let menu = vec![TrayItem::action("open", "Open bbar"), TrayItem::action("settings", "Settings…"), TrayItem::Separator, TrayItem::action("quit", "Quit")];
     let spec = TraySpec::new("bbar", "bbar", icon).tooltip("bbar").menu(menu);
     Tray::new(spec, move |event| match event {
         TrayEvent::Menu(id) if id == "quit" => app.update(|_, tx| tx.quit()),
+        TrayEvent::Menu(id) if id == "settings" => app.update(|s, tx| s.open_settings("general", tx)),
         TrayEvent::Activate { .. } | TrayEvent::Menu(_) => app.update(|s, tx| s.show(tx)),
         _ => {}
     })
@@ -84,6 +86,7 @@ fn app() -> App<State> {
         min_size: Some((theme::WIDTH, theme::HEIGHT)),
         setup: Some(State::start),
         poll: Some(|s: &mut State, _, tx| s.poll(tx)),
+        scenes: settings::SCENES,
         ..AppSpec::new("bbar", (theme::WIDTH, theme::HEIGHT), || State::new(&folder()), view::view)
     })
     .window_options(window_options())
@@ -162,7 +165,7 @@ fn main() {
             s.listen_to_all(tx);
             s.tray = tray(app).ok();
             // Without its hotkey the program would seem not to run at all.
-            if !is_background || !is_free {
+            if (!is_background || !is_free) && s.settings.is_none() {
                 s.show(tx);
             }
             if !is_free {

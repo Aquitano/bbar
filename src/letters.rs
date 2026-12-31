@@ -1,9 +1,9 @@
-//! App letters: while Right Ctrl (Right Command on a Mac) is held, a letter switches to an open app.
+//! App letters: while a key is held, usually Right Ctrl or Right Command, a letter switches to an open app.
 //!
 //! The keyboard hooks of both systems call this, so nothing here may wait. The core decides which app a letter means.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
@@ -11,6 +11,17 @@ use crate::others;
 
 /// Holding the key this long without another one shows the list.
 const PEEK: Duration = Duration::from_millis(350);
+
+/// The key to hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// Right Ctrl, or Right Command on a Mac.
+    Main,
+    /// Right Alt, or Right Option on a Mac.
+    Alt,
+    #[cfg(windows)]
+    CapsLock,
+}
 
 enum Job {
     /// Shows the list, if no key came since this turn.
@@ -23,6 +34,9 @@ enum Job {
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 static IS_ON: AtomicBool = AtomicBool::new(false);
 static IS_HELD: AtomicBool = AtomicBool::new(false);
+static KEY: AtomicU8 = AtomicU8::new(0);
+/// Whether the key did something since it is down. Otherwise it is an ordinary press of it.
+static WAS_USED: AtomicBool = AtomicBool::new(false);
 /// Changes with every key, so that a list that waits knows it is not wanted anymore.
 static TURN: AtomicU32 = AtomicU32::new(0);
 
@@ -36,6 +50,7 @@ pub fn start(tell: impl Fn(&'static str, String) + Send + 'static) {
             match job {
                 Job::Peek(turn) if TURN.load(SeqCst) != turn => {}
                 Job::Peek(_) => {
+                    WAS_USED.store(true, SeqCst);
                     before = others::front();
                     tell("letters", others::apps());
                 }
@@ -58,8 +73,25 @@ fn add(job: Job) {
     }
 }
 
-pub fn turn(is_on: bool) {
+/// `key` is one of `letters_keys` in `core/letters.blood`.
+pub fn turn(is_on: bool, key: &str) {
+    KEY.store(match key { "ralt" | "ropt" => 1, "caps" => 2, _ => 0 }, SeqCst);
     IS_ON.store(is_on, SeqCst);
+}
+
+pub fn key() -> Held {
+    match KEY.load(SeqCst) {
+        1 => Held::Alt,
+        #[cfg(windows)]
+        2 => Held::CapsLock,
+        _ => Held::Main,
+    }
+}
+
+/// Whether the key did something, once after it is let go.
+#[cfg(windows)]
+pub fn was_used() -> bool {
+    WAS_USED.swap(false, SeqCst)
 }
 
 pub fn is_on() -> bool {
@@ -76,7 +108,12 @@ pub fn held(is_down: bool) {
         return;
     }
     TURN.fetch_add(1, SeqCst);
-    if is_down { peek() } else { add(Job::Release) }
+    if is_down {
+        WAS_USED.store(false, SeqCst);
+        peek();
+    } else {
+        add(Job::Release);
+    }
 }
 
 /// Shows the list in a moment if the key is still held then, and no other key came.
@@ -93,6 +130,7 @@ pub fn peek() {
 
 pub fn press(letter: char, is_pin: bool) {
     other();
+    WAS_USED.store(true, SeqCst);
     add(Job::Press(letter, is_pin));
 }
 

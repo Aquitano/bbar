@@ -11,19 +11,30 @@ pub struct Pin { pub letter: str, pub file: str, pub title: str }
 /// Nobody looks for Microsoft Edge or Google Chrome under the name of its maker.
 priv const MAKERS: [str; 5] = ["microsoft", "google", "mozilla", "adobe", "windows"]
 
-pub fn letters_key() -> str { platform_text("Right ⌘", "Right Ctrl") }
+/// What can be held, as `Setting.choices` has it. The first one is the usual one.
+priv fn letters_keys() -> str { platform_text("rcmd=Right ⌘|ropt=Right ⌥", "rctrl=Right Ctrl|ralt=Right Alt|caps=Caps Lock") }
 
-pub fn letters_section() -> str { "Hold ${letters_key()} and Press a Letter" }
-
-pub fn app_letters() -> Plugin {
-    Plugin { name: "letters", title: "App Letters", about: "hold ${letters_key()} and press the letter of an open app", icon: "switch", hint: "Search open apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
+/// The id of the key and its name.
+priv fn Bar.held_key(b: Bar) -> (str, str) {
+    let first = ("", "")
+    for choice in letters_keys().split("|") {
+        let parts = choice.split("=")
+        if parts[0] == b.settings.letters_key { return (parts[0].clone(), parts[1].clone()) }
+        if first.0.is_empty() { first = (parts[0].clone(), parts[1].clone()) }
+    }
+    first
 }
 
-priv fn letter_commands() -> Vec<Item> { [command("show:letters", "App Letters", "Windows", "switch", "app switch letter shortcut rcmd open apps")] }
+pub fn Bar.letters_key(b: Bar) -> str { b.held_key().1.clone() }
+
+pub fn app_letters() -> Plugin {
+    Plugin { name: "letters", title: "App Letters", about: "one key and a letter switch to an open app", icon: "letters", hint: "Search open apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
+}
+
+priv fn letter_commands() -> Vec<Item> { [command("show:letters", "App Letters", "Windows", "letters", "app switch letter shortcut rcmd open apps")] }
 
 priv fn on_letters(mut b: Bar, event: str, text: str, _: u64) {
-    if event == "start" && b.settings.is_on("letters") { b.effects.push("letters\ton\n") }
-    if event == "settings" { b.effects.push("letters\t${if b.settings.is_on("letters") { "on" } else { "off" }}\n") }
+    if event == "settings" || event == "start" && b.settings.is_on("letters") { b.effects.push("letters\t${if b.settings.is_on("letters") { "on" } else { "off" }}\t${b.held_key().0}\n") }
     if event == "letters" { b.set_windows(text) }
     if event != "letter" && event != "letter-pin" { return }
     // The letter and the number of the window in front are on the first line, and the windows are below it.
@@ -133,18 +144,11 @@ priv fn Bar.pin_front(mut b: Bar, letter: str) {
     let had = false
     for p in b.settings.pins { if p.title == w.detail && p.letter == letter { had = true } }
     b.pin(if had { "" } else { letter }, w.icon, w.detail)
-    b.effects.push("notify\t${w.detail}\t${letters_key()} and ${std.text.upper(b.letter_of(w.detail))} open it now\n")
+    b.effects.push("notify\t${w.detail}\t${b.letters_key()} and ${std.text.upper(b.letter_of(w.detail))} open it now\n")
 }
 
 /// The letter in what was typed for an app.
 pub fn typed_letter(typed: str) -> str { first_letter(typed, "") }
-
-/// Takes the letter of an app away.
-pub fn Bar.take_letter(mut b: Bar, row: Row) {
-    b.settings.pins.retain { p => p.title != row.title }
-    b.settings.pins.push(Pin { letter: "", file: app_file(row.left), title: row.title.clone() })
-    b.save_settings()
-}
 
 priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     if a.view != "letters" { return [] }
@@ -156,10 +160,39 @@ priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         seen.push(w.detail.clone())
         if !std.text.lower("${w.detail} ${w.name}").contains(a.typed) { continue }
         let letter = b.letter_of(w.detail)
-        let row = Row { section: if letter.is_empty() { WITHOUT } else { letters_section() }, kind: "window", icon: "windows", id: w.id.clone(), title: w.detail.clone(), detail: w.name.clone(), left: w.icon.clone(), tag: std.text.upper(letter) }
+        let row = Row { section: if letter.is_empty() { WITHOUT } else { "Hold ${b.letters_key()} and Press a Letter" }, kind: "window", icon: "windows", id: w.id.clone(), title: w.detail.clone(), detail: w.name.clone(), left: w.icon.clone(), right: "letter", tag: std.text.upper(letter) }
         if letter.is_empty() { without.push(move row) } else { with.push(move row) }
     }
     with.sort_by_key { r => "${r.tag} ${std.text.lower(r.title)}" }
     with.append_move(move without)
     with
+}
+
+/// The page of the app letters in the settings.
+pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>) {
+    let key = b.held_key()
+    out.push(Setting { page: "letters", section: "", kind: "switch", id: "plugin:letters", icon: "letters", title: "App Letters", detail: "Hold ${key.1} and press the first letter of an open app", value: if b.settings.is_on("letters") { "On" } else { "Off" } })
+    out.push(Setting { page: "letters", section: "", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold it alone to see all letters" }, value: key.0.clone(), choices: letters_keys() })
+    let apps: Vec<(str, str)> = []
+    for w in b.windows { apps.push((w.detail.clone(), w.icon.clone())) }
+    for p in b.settings.pins { apps.push((p.title.clone(), p.file.clone())) }
+    apps.sort_by_key { app => std.text.lower(app.0) }
+    let last = ""
+    for app in apps {
+        if app.0 == last { continue }
+        last = app.0.clone()
+        let is_pinned = false
+        for p in b.settings.pins { if p.title == app.0 { is_pinned = true } }
+        out.push(Setting { page: "letters", section: "Your Apps", kind: "letter", id: "letter:${app.0}", icon: "windows", title: app.0.clone(), value: std.text.upper(b.letter_of(app.0)), choices: if is_pinned { "pinned" } else { "" }, file: app.1.clone() })
+    }
+}
+
+/// Gives a letter to an app that is open or has had one, or none.
+pub fn Bar.set_letter(mut b: Bar, title: str, letter: str) {
+    let file = ""
+    for p in b.settings.pins { if p.title == title { file = p.file.clone() } }
+    for w in b.windows { if w.detail == title { file = app_file(w.icon) } }
+    b.settings.pins.retain { p => p.title != title && (p.letter != letter || letter.is_empty()) }
+    b.settings.pins.push(Pin { letter: letter.clone(), file, title: title.clone() })
+    b.save_settings()
 }

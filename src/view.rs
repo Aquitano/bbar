@@ -162,7 +162,6 @@ fn line(s: &State, item: &Row, scale: f32, is_selected: bool, number: Option<El>
         .child(number.unwrap_or_else(|| match (item.kind.as_str(), item.right.as_str()) {
             ("setting", "On") => switch(true, t),
             ("setting", "Off") => switch(false, t),
-            ("setting" | "name", value) if !value.is_empty() => cap(text(value.to_owned()).font(KEYCAP).color(weak), t),
             _ => text(kind).font(KIND).color(faint),
         }))
 }
@@ -189,14 +188,14 @@ fn parts(marked: &str, colour: Color, inside: Color) -> El {
     rich(plain, spans).color(colour)
 }
 
-fn switch(is_on: bool, t: &Theme) -> El {
+pub fn switch(is_on: bool, t: &Theme) -> El {
     let knob = el().size(14.0, 14.0).radius(7.0).fill(if is_on { Color::WHITE } else { t.weak });
     let track = row().w(32.0).h(18.0).px(2.0).radius(9.0).center_y().fill(if is_on { t.on } else { t.cap });
     if is_on { track.child(spacer()).child(knob) } else { track.child(knob) }
 }
 
 /// Windows' icon, or a glyph on a tile.
-fn picture(s: &State, item: &Row, scale: f32, t: &Theme) -> El {
+pub fn picture(s: &State, item: &Row, scale: f32, t: &Theme) -> El {
     let square = || el().size(ICON, ICON).center();
     let tile = |colour: Color| square().radius(6.0).fill(colour);
     // A colour is its own picture.
@@ -271,20 +270,26 @@ fn footer(s: &State, t: &Theme) -> El {
         .children(more)
 }
 
-fn cap(content: El, t: &Theme) -> El {
+pub fn cap(content: El, t: &Theme) -> El {
     row().h(KEY).min_w(KEY).px(5.0).radius(5.0).fill(t.cap).border(1.0, t.line).center().child(content)
 }
 
 /// `ctrl+k` as keys to press. On a Mac the core's `ctrl` is Cmd.
-fn keys(chord: &str, colour: Color, t: &Theme) -> El {
+pub fn keys(chord: &str, colour: Color, t: &Theme) -> El {
     let caps = chord.split('+').filter(|key| !key.is_empty()).map(|key| match key {
         "enter" => cap(icon(&RETURN, 13.0).color(colour), t),
-        "ctrl" if cfg!(target_os = "macos") => cap(text("⌘").font(KEYCAP).color(colour), t),
-        "alt" if cfg!(target_os = "macos") => cap(text("⌥").font(KEYCAP).color(colour), t),
-        "shift" if cfg!(target_os = "macos") => cap(text("⇧").font(KEYCAP).color(colour), t),
-        _ => cap(text(Chord::parse(key).map_or_else(|_| capital(key), |chord| chord.label())).font(KEYCAP).color(colour), t),
+        _ => cap(text(key_name(key)).font(KEYCAP).color(colour), t),
     });
     row().gap(3.0).children(caps)
+}
+
+pub fn key_name(key: &str) -> String {
+    match key {
+        "ctrl" if cfg!(target_os = "macos") => "⌘".to_owned(),
+        "alt" if cfg!(target_os = "macos") => "⌥".to_owned(),
+        "shift" if cfg!(target_os = "macos") => "⇧".to_owned(),
+        _ => Chord::parse(key).map_or_else(|_| capital(key), |chord| chord.label()),
+    }
 }
 
 fn capital(word: &str) -> String {
