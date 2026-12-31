@@ -10,7 +10,7 @@ use crate::preview::preview;
 use crate::theme::*;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let is_dark = cx.system_dark();
+    let is_dark = s.model.scheme().is_dark(cx.system_dark());
     let t = theme(is_dark);
     let scale = cx.env().scale;
     let line = || el().w_full().h(1.0).fill(t.line);

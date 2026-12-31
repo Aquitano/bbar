@@ -54,6 +54,7 @@ pub struct Action {
 /// Everything there is to draw.
 #[derive(Default, Debug)]
 pub struct Model {
+    pub theme: String,
     pub can_go_back: bool,
     pub selected: usize,
     pub is_panel_open: bool,
@@ -73,6 +74,16 @@ pub struct Model {
     pub rows: Vec<Row>,
     pub actions: Vec<Action>,
     pub preview: Option<Preview>,
+}
+
+impl Model {
+    pub fn scheme(&self) -> rune::ColorScheme {
+        match self.theme.as_str() {
+            "dark" => rune::ColorScheme::Dark,
+            "light" => rune::ColorScheme::Light,
+            _ => rune::ColorScheme::System,
+        }
+    }
 }
 
 /// One line of the settings window. `core/settings.blood` explains the fields.
@@ -217,6 +228,7 @@ fn parse(text: &str) -> Model {
         let kind = fields.next();
         let mut next = || fields.next().unwrap_or_default();
         match kind.as_deref() {
+            Some("theme") => model.theme = next(),
             Some("row") => {
                 model.rows.push(Row { section: next(), kind: next(), icon: next(), id: next(), title: next(), detail: next(), left: next(), right: next(), tag: next() });
             }
@@ -256,7 +268,7 @@ fn parse_settings(text: &str) -> Settings {
 }
 
 /// Undoes `escape` in `core/text.blood`.
-fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut letters = text.chars();
     while let Some(letter) = letters.next() {

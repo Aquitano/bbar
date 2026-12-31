@@ -82,7 +82,7 @@ pub fn theme(is_dark: bool) -> Theme {
             panel: Color::srgb(0x2A2A2A),
             footer: Color::srgb(0x212121),
             text: Color::srgb(0xF5F5F5),
-            accent: Color::srgb(0x81B9FF),
+            accent: Color::srgb(0xFF958D),
             pressed: Color::WHITE.alpha(0.22),
             weak: Color::srgb(0xA3A3A3),
             weak_selected: Color::srgb(0xC0C0C0),
@@ -95,7 +95,7 @@ pub fn theme(is_dark: bool) -> Theme {
             cap: Color::WHITE.alpha(0.08),
             on: Color::srgb(0x2E9E62),
             off: Color::WHITE.alpha(0.20),
-            error: Color::srgb(0xFF7B72),
+            error: Color::srgb(0xFFBE63),
         }
     } else {
         Theme {
@@ -103,7 +103,7 @@ pub fn theme(is_dark: bool) -> Theme {
             panel: Color::srgb(0xFFFFFF),
             footer: Color::srgb(0xF4F4F4),
             text: Color::srgb(0x1A1A1A),
-            accent: Color::srgb(0x1964C5),
+            accent: Color::srgb(0xAF302A),
             pressed: Color::BLACK.alpha(0.14),
             weak: Color::srgb(0x636363),
             weak_selected: Color::srgb(0x575757),
@@ -116,7 +116,7 @@ pub fn theme(is_dark: bool) -> Theme {
             cap: Color::BLACK.alpha(0.06),
             on: Color::srgb(0x1F7A4A),
             off: Color::BLACK.alpha(0.30),
-            error: Color::srgb(0xB3261E),
+            error: Color::srgb(0x875000),
         }
     }
 }
