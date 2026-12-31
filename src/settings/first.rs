@@ -1,5 +1,6 @@
 //! The first shortcut belongs to the film. The next one opens the real launcher.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use rune::{Curve, Image, Shape, SurfaceFit, canvas};
@@ -41,8 +42,24 @@ pub(crate) struct First {
     reduced: Option<bool>,
 }
 
+/// Whether this process has drawn the film.
+static FILMED: AtomicBool = AtomicBool::new(false);
+
+/// The graphics driver keeps hundreds of megabytes until the process ends. So bbar starts again after the
+/// first steps, once nobody would notice.
+pub(super) fn let_go(app: Option<&rune::AppHandle<State>>) {
+    if cfg!(debug_assertions) || !FILMED.swap(false, Relaxed) { return; }
+    let Some(app) = app.cloned() else { return };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(20));
+        let again = app.clone();
+        app.update(move |s, _| if s.settings.is_none() && !state::is_shown() && !letters::is_held() { again.relaunch() });
+    });
+}
+
 impl First {
     pub fn new() -> Self {
+        FILMED.store(true, Relaxed);
         Self {
             conflict: None, entered: 0.0, leaving: None, held: None, base_down: false, base_changed: false,
             opened: None, success: None, pointer: false, position: None, turned_on: None,

@@ -229,6 +229,7 @@ pub fn spec() -> SharedWindowSpec<State> {
 fn close(s: &mut State, tx: &mut Tx) {
     s.on("set-closed", "", tx);
     s.settings = None;
+    first::let_go(s.app.as_ref());
 }
 
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

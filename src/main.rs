@@ -170,7 +170,8 @@ fn main() {
     if cfg!(windows) {
         register();
     }
-    let is_background = std::env::args().any(|arg| arg == BACKGROUND);
+    // Rune sets the variable for a process that follows on another (`first::let_go`).
+    let is_background = std::env::args().any(|arg| arg == BACKGROUND) || std::env::var_os("RUNE_RELAUNCH_AFTER").is_some();
     #[cfg(target_os = "macos")]
     let login_launch = desktop::watch_launch();
     let app = app();
