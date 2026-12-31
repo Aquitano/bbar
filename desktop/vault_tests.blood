@@ -43,7 +43,7 @@ test "an unreadable clipboard folder asks for another clear without erasing late
         assert v.clear().name.is_empty()
         std.sys.write_text("clips", "blocked")?
         let warning = v.clear()
-        assert warning.name == "failed" && warning.a.contains("again")
+        assert warning.name == "clear-failed" && warning.a.contains("again")
         std.sys.Fs.remove("clips")?
         std.sys.Fs.make_dir_all("clips")?
         let path = std.path.join("clips", "1234abcd1234abcd")
@@ -110,5 +110,21 @@ test "a blocked history write warns until the latest snapshot reaches disk" {
         l.reply(v.retry())
         assert l.history_warning.is_empty()
         assert v.run(Effect { name: "load" }).a == "latest"
+    }
+}
+
+test "a second Clear makes an earlier failure obsolete" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, Memory, DPAPI, Keychain } {
+        let l = Launcher.open("data", Place {})
+        let v = Vault { folder: "clips" }
+        std.sys.write_text("clips", "blocked")?
+        l.request(Effect { name: "forget" })
+        let first = v.run(l.pending.pop()?)
+        l.request(Effect { name: "forget" })
+        l.reply(move first)
+        assert l.session.notice.is_empty() && l.pending.len() == 1
+        let second = v.run(l.pending.pop()?)
+        l.reply(move second)
+        assert l.session.notice.contains("again")
     }
 }

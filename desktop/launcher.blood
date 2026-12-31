@@ -85,6 +85,7 @@ pub fn Launcher.request(mut l: Launcher, move job: Effect) {
     match job.name {
         "forget" => {
             l.cleared += 1
+            job.generation = l.cleared
             l.clipboard_write += 1
             l.loaded = true
             l.loading = false
@@ -276,6 +277,10 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
         if result.generation != l.clipboard_write { return }
         if !result.bytes.is_empty() { l.pending.push(move result); return }
         result = failed("The clipboard image could not be read")
+    }
+    if result.name == "clear-failed" {
+        if result.generation != l.cleared { return }
+        result.name = "failed"
     }
     if result.name == "history-unsaved" || result.name == "history-saved" {
         if result.generation != l.cleared { return }
