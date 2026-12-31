@@ -404,7 +404,7 @@ usa|united states
 japan|japan"
 
 pub fn emoji() -> Plugin {
-    Plugin { name: "emoji", title: "Emoji", about: "find them by English and German words", icon: "emoji", hint: "Search emoji…", commands: emoji_commands, rows: emoji_rows, actions: emoji_actions, act: act_on_emoji, ..idle() }
+    Plugin { name: "emoji", title: "Emoji", about: "Find emoji by name in English or German and paste them anywhere.", icon: "emoji", hint: "Search emoji…", commands: emoji_commands, rows: emoji_rows, actions: emoji_actions, act: act_on_emoji, ..idle() }
 }
 
 priv fn emoji_commands() -> Vec<Item> { [command("show:emoji", "Search Emoji", "Emoji", "emoji", "smiley symbols signs zeichen")] }

@@ -27,6 +27,8 @@ pub struct Session {
     priv is_peek: bool = false
     /// The setting that waits for keys in the settings window: `hotkey`, a hotkey, or `letter:` and an app.
     pub records: str = ""
+    /// Empty while searching all pages.
+    pub settings_page: str = ""
     /// A removed pin to put back on Undo. An automatic letter needs no pin.
     pub removed: Option<Pin> = .None
     /// Where the user is in the first steps, from 1, and whether they pressed the hotkey there.
@@ -87,6 +89,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 ///
 /// The texts of `put`, `learn`, `keep` and `save` went through `escape`, because they can have more than one line.
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
+    if event == "settings-page" { s.settings_page = text.clone(); return "" }
     let out = ""
     s.bar.place.now = now
     let had_bookmarks = s.bar.settings.is_on("bookmarks")
@@ -109,6 +112,11 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
         }
         "set" => s.set(mut out, text, now)
         "set-closed" => if s.step > 0 || !s.records.is_empty() { s.set(mut out, "step\t\t0", now) }
+        "example" => {
+            // Emoji names only match inside Search Emoji.
+            s.enter(if s.settings_page == "emoji" { "emoji" } else { "" }, now)
+            s.type_query(mut out, text, now)
+        }
         "typed" => s.type_query(mut out, text, now)
         "files" => {
             let before = [r.clone() for r in s.rows if r.section == "Files"]
@@ -193,6 +201,7 @@ pub fn Session.model(s: Session) -> str {
     let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
     let back = if s.prompt.is_some() || !s.view_name.is_empty() { "1" } else { "0" }
     let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\t$back\n"
+    if s.bar.settings.theme != "system" { out.push("theme\t${s.bar.settings.theme}\n") }
     for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
     if s.panel is .Some(p) {
         for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }

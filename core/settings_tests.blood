@@ -16,9 +16,10 @@ test "a setting changes in its window, and it is there after a restart" {
     assert play(mut s, [("key", "ctrl+,")]) == "used\nhide\nsettings\tgeneral\n" && shown_value(s, "vim") == "Off"
     let _ = turn(mut s, "vim")
     assert shown_value(s, "vim") == "On"
-    let _ = play(mut s, [("set", "change\tmatching\ttypos"), ("set", "change\tletters-key\tcaps"), ("set", "change\tplugin:web\t")])
+    let _ = play(mut s, [("set", "change\ttheme\tdark"), ("set", "change\tmatching\ttypos"), ("set", "change\tletters-key\tcaps"), ("set", "change\tplugin:web\t")])
     let again = Settings.new()
     again.read(s.bar.settings.text())
+    assert again.theme == "dark" && s.model().contains("theme\tdark\n")
     assert again.is_vim && again.letters_key == "caps" && again.is_set_up && again.matching == .Typos && again.learns && !again.is_on("web") && again.is_on("clips")
     assert again.text() == s.bar.settings.text()
 }
@@ -228,4 +229,55 @@ test "a letter is given, taken away and given back in the settings" {
     assert shown_value(s, "letter:Brave") == "B" && s.bar.settings.pins.is_empty()
     let _ = play(mut s, [("windows", "1\tNews\tBrave\tb\n2\ta\tBlender\tc\n3\tb\tMail\tm\n")])
     assert s.settings_model().contains("\tBrave\tShared with Blender\tB\t") && s.settings_model().contains("\tMail\t\tM\t")
+}
+
+test "a command shares its hotkey and alias with the launcher and the shortcuts page" {
+    let s = session()
+    give(mut s, "onenote", "hotkey", "ctrl+alt+o")
+    let _ = play(mut s, [("settings-page", "clips"), ("set", "record\tcommand:show:clips\t"), ("set", "key\t\tctrl+c")])
+    assert s.records == "command:show:clips" && s.is_error
+    let events = play(mut s, [("set", "key\t\tctrl+alt+o")])
+    let _ = play(mut s, [("set", "command-alias\tcommand:show:clips\tCC")])
+    assert events.contains("unlisten\tctrl+alt+o\nlisten\tctrl+alt+o\n")
+    assert s.settings_model().contains("\tctrl+alt+o\tcc\t") && shown_value(s, "command:show:timers").is_empty()
+    let _ = play(mut s, [("settings-page", "shortcuts"), ("typed", "cc")])
+    assert shown_value(s, "cc") == "cc" && shown_value(s, "ctrl+alt+o") == "ctrl+alt+o" && s.rows[0].id == "show:clips"
+    let _ = play(mut s, [("set", "remove\tctrl+alt+o\tkeys"), ("settings-page", "")])
+    assert shown_value(s, "command:show:clips") == "-" && shown_value(s, "command:show:timers") == "-"
+}
+
+test "editing a keyword keeps other entries and all the lines of the text" {
+    let s = session()
+    s.bar.snippets.set("one", "First")
+    s.bar.snippets.set("two", "Second")
+    let _ = play(mut s, [("set", "edit-snippet\tone\ttwo\nNew")])
+    assert s.is_error && s.bar.snippets.list.len() == 2 && s.bar.snippets.list[1].text == "Second"
+    let _ = play(mut s, [("set", "edit-snippet\tone\tthree\nLine 1\\nLine 2\\tC:\\\\Users")])
+    assert s.bar.snippets.find("three") is .Some(body) && body == "Line 1\nLine 2\tC:\\Users"
+    let _ = play(mut s, [("set", "remove-snippet\tthree\t")])
+    assert s.bar.snippets.list.len() == 1 && s.bar.snippets.list[0].text == "Second"
+    s.bar.set_link("old", "https://example.com")
+    let _ = play(mut s, [("set", "edit-link\told\tnew\nnot an address")])
+    assert s.is_error && s.bar.links.list[0].keyword == "old"
+    let _ = play(mut s, [("set", "edit-link\told\tNEW\nexample.org/?q={query}")])
+    assert s.bar.links.list.len() == 1 && s.bar.links.list[0].address == "https://example.org/?q={query}" && s.bar.links.list[0].keyword == "new"
+}
+
+test "only confirming clear history forgets the pinned copies too" {
+    let s = session()
+    let _ = play(mut s, [("clip", "text\tEditor\nhello")])
+    s.bar.clips.list[0].is_pinned = true
+    let _ = play(mut s, [("set", "clear-history\t\t")])
+    assert !s.bar.clips.list.is_empty()
+    assert play(mut s, [("set", "clear-history\t\tconfirmed")]).contains("forget\n") && s.bar.clips.list.is_empty()
+}
+
+test "examples open the search that understands what is typed" {
+    let s = session()
+    let _ = play(mut s, [("settings-page", "emoji"), ("example", "rocket")])
+    assert s.view_name == "emoji" && s.query == "rocket" && !s.rows.is_empty()
+    let _ = play(mut s, [("settings-page", "answers"), ("example", "20% off 150")])
+    assert s.view_name.is_empty() && s.rows[0].kind == "answer"
+    let _ = play(mut s, [("settings-page", "timers"), ("example", "10 min tea"), ("key", "enter")])
+    assert s.settings_model().contains("Until ")
 }

@@ -6,7 +6,7 @@
 namespace bbar
 
 pub fn workspaces() -> Plugin {
-    Plugin { name: "workspaces", title: if supports_workspaces() { "Workspaces" } else { "" }, about: "app shortcuts and saved workspaces", icon: "switch", hint: "Search app shortcuts and workspaces…", commands: workspace_commands, rows: workspace_rows, actions: workspace_actions, act: act_on_workspace, on: on_workspaces, ..idle() }
+    Plugin { name: "workspaces", title: if supports_workspaces() { "Workspaces" } else { "" }, about: "Switch apps and restore saved workspaces with a letter.", icon: "switch", hint: "Search app shortcuts and workspaces…", commands: workspace_commands, rows: workspace_rows, actions: workspace_actions, act: act_on_workspace, on: on_workspaces, ..idle() }
 }
 
 priv fn workspace_commands() -> Vec<Item> {

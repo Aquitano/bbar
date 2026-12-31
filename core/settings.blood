@@ -8,6 +8,7 @@ pub enum Matching { Exact, Fuzzy, Typos }
 pub struct Settings {
     priv file: str
     pub matching: Matching
+    pub theme: str = "system"
     pub is_vim: bool
     /// Whether what the user opens moves up in the list.
     pub learns: bool
@@ -21,6 +22,8 @@ pub struct Settings {
     /// Windows keeps this one, and the window tells it.
     pub starts_itself: bool
 }
+
+priv fn is_theme(value: str) -> bool { value == "system" || value == "dark" || value == "light" }
 
 pub fn Settings.new() -> Settings { Settings { file: "settings.txt", matching: .Fuzzy, is_vim: false, learns: true, off: ["letters"], starts_itself: false } }
 
@@ -40,6 +43,7 @@ pub fn Settings.read(mut s: Settings, text: str) {
         if parts.len() == 4 && parts[0] == "letter" { s.pins.push(Pin { letter: parts[1].clone(), file: parts[2].clone(), title: parts[3].clone() }) }
         if parts.len() != 2 { continue }
         match parts[0] {
+            "theme" => if is_theme(parts[1]) { s.theme = parts[1].clone() }
             "matching" => s.matching = match parts[1] { "exact" => .Exact, "typos" => .Typos, _ => .Fuzzy }
             "vim" => s.is_vim = parts[1] == "on"
             "learn" => s.learns = parts[1] != "off"
@@ -57,6 +61,7 @@ pub fn Settings.read(mut s: Settings, text: str) {
 pub fn Settings.text(s: Settings) -> str {
     let out = "matching\t${match s.matching { .Exact => "exact", .Fuzzy => "fuzzy", .Typos => "typos" }}\n"
     out.push("vim\t${if s.is_vim { "on" } else { "off" }}\nlearn\t${if s.learns { "on" } else { "off" }}\n")
+    if s.theme != "system" { out.push("theme\t${s.theme}\n") }
     if !s.is_set_up { out.push("setup\topen\n") }
     if s.is_on("letters") { out.push("letters\ton\n") }
     if !s.letters_key.is_empty() { out.push("letters-key\t${s.letters_key}\n") }
@@ -101,6 +106,7 @@ priv fn Bar.change_setting(mut b: Bar, id: str, value: str) -> str {
         "autostart" => return "autostart\n"
         "vim" => s.is_vim = !s.is_vim
         "learn" => s.learns = !s.learns
+        "theme" => if is_theme(value) { s.theme = value.clone() }
         "matching" => s.matching = match value { "exact" => .Exact, "typos" => .Typos, _ => .Fuzzy }
         "letters-key" => s.letters_key = value.clone()
         _ => {
@@ -123,10 +129,9 @@ priv fn Bar.change_setting(mut b: Bar, id: str, value: str) -> str {
 
 /// A line of the settings window.
 pub struct Setting {
-    /// Where it stands: `general`, `search`, `letters`, `features` or `shortcuts`, and the heading above it there.
+    /// The page and the heading above it there.
     page: str
     section: str
-    /// `switch`, `choice`, `keys`, `name`, `letter`, `hidden`, or `note` for a line that only says something.
     kind: str
     id: str
     icon: str
@@ -142,7 +147,7 @@ pub struct Setting {
 
 priv fn on_off(is_on: bool) -> str { if is_on { "On" } else { "Off" } }
 
-priv fn Bar.settings_list(b: Bar, picker: bool) -> Vec<Setting> {
+priv fn Bar.settings_list(b: Bar, page: str, picker: bool) -> Vec<Setting> {
     let s = b.settings.clone()
     let (matching, about) = match s.matching {
         .Exact => ("exact", "Finds names that contain what you type")
@@ -150,20 +155,36 @@ priv fn Bar.settings_list(b: Bar, picker: bool) -> Vec<Setting> {
         .Typos => ("typos", "fierfox finds Firefox, too")
     }
     let out: Vec<Setting> = [
-        Setting { page: "general", section: "", kind: "keys", id: "hotkey", icon: "keyboard", title: "Open bbar", detail: "Works from anywhere", value: b.usage.hotkey.clone() },
-        Setting { page: "general", section: "", kind: "switch", id: "autostart", icon: "update", title: login_title(), detail: "So that bbar is there when you need it", value: on_off(s.starts_itself) },
-        Setting { page: "general", section: "Keyboard", kind: "switch", id: "vim", icon: "terminal", title: "Vim Mode", detail: "Esc, then j and k move, and i types again", value: on_off(s.is_vim) },
+        Setting { page: "general", section: "", kind: "keys", id: "hotkey", icon: "keyboard", title: "Open bbar", value: b.usage.hotkey.clone() },
+        Setting { page: "general", section: "", kind: "switch", id: "autostart", icon: "update", title: login_title(), value: on_off(s.starts_itself) },
+        Setting { page: "general", section: "", kind: "switch", id: "vim", icon: "terminal", title: "Vim Mode", detail: "Press Esc to navigate with j and k. Press i to type again.", value: on_off(s.is_vim) },
+        Setting { page: "general", section: "Appearance", kind: "choice", id: "theme", icon: "", title: "Theme", value: s.theme.clone(), choices: "system=System|dark=Dark|light=Light" },
         Setting { page: "search", section: "", kind: "choice", id: "matching", icon: "search", title: "Matching", detail: move about, value: move matching, choices: "exact=Exact|fuzzy=Fuzzy|typos=Forgive Typos" },
         Setting { page: "search", section: "", kind: "switch", id: "learn", icon: "pulse", title: "Learn What You Open", detail: "And show it first", value: on_off(s.learns) },
     ]
-    for h in b.usage.hidden {
-        // Many files have the same name.
-        let place = match h.kind { "file" | "folder" => short(b.place.home, split_path(h.id).1), "bookmark" => h.id.clone(), _ => "" }
-        out.push(Setting { page: "search", section: "Hidden from Results", kind: "hidden", id: h.id.clone(), icon: "close", title: h.title.clone(), detail: move place, value: h.kind.clone() })
+    out.retain { l => page.is_empty() || page == l.page || page == "setup" && l.page == "general" }
+    if page.is_empty() || page == "search" {
+        for h in b.usage.hidden {
+            // Many files have the same name.
+            let place = match h.kind { "file" | "folder" => short(b.place.home, split_path(h.id).1), "bookmark" => h.id.clone(), _ => "" }
+            out.push(Setting { page: "search", section: "Hidden from Results", kind: "hidden", id: h.id.clone(), icon: "close", title: h.title.clone(), detail: move place, value: h.kind.clone() })
+        }
+        if b.usage.hidden.is_empty() { out.push(Setting { page: "search", section: "Hidden from Results", kind: "note", id: "hidden", icon: "", title: "Nothing is hidden", detail: "${label("ctrl+k")} on a result can hide it" }) }
     }
-    if b.usage.hidden.is_empty() { out.push(Setting { page: "search", section: "Hidden from Results", kind: "note", id: "hidden", icon: "", title: "Nothing is hidden", detail: "${label("ctrl+k")} on a result can hide it" }) }
-    b.letter_settings(mut out, picker)
-    for p in plugins() { if !p.title.is_empty() && p.name != "letters" { out.push(Setting { page: "features", section: "", kind: "switch", id: "plugin:${p.name}", icon: p.icon.clone(), title: p.title.clone(), detail: capital(p.about), value: on_off(s.is_on(p.name)) }) } }
+    for p in plugins() {
+        if p.title.is_empty() { continue }
+        let about = if p.name == "letters" { "Hold ${b.letters_key()} and press an app’s letter to open it or switch to it." } else { p.about.clone() }
+        out.push(Setting { page: p.name.clone(), section: "", kind: "switch", id: "plugin:${p.name}", icon: p.icon.clone(), title: p.title.clone(), detail: move about, value: on_off(s.is_on(p.name)) })
+        if page.is_empty() || page == p.name { b.feature_settings(mut out, p, picker) }
+        if page == "setup" && p.name == "letters" { b.letter_settings(mut out, false) }
+    }
+    if page.is_empty() || page == "about" {
+        out.push(Setting { page: "about", section: "", kind: "version", id: "version", icon: "mark", title: "bbar" })
+        for (id, title) in [("project", "Project on GitHub"), ("data-folder", "Open Data Folder"), ("licence", "Apache License 2.0")] {
+            out.push(Setting { page: "about", section: "Resources", kind: "resource", id: id.clone(), icon: "", title: title.clone() })
+        }
+    }
+    if !page.is_empty() && page != "shortcuts" { return out }
     for is_key in [true, false] {
         for n in b.usage.names { if n.is_key == is_key { out.push(Setting { page: "shortcuts", section: if is_key { "Hotkeys" } else { "Short Names" }, kind: "name", id: n.word.clone(), icon: if is_key { "keyboard" } else { "text" }, title: n.title.clone(), value: n.word.clone(), choices: if is_key { "keys" } else { "alias" }, file: if n.kind == "app" || n.kind == "store" { "shell:AppsFolder\\${n.id}" } else { "" } }) } }
     }
@@ -171,11 +192,6 @@ priv fn Bar.settings_list(b: Bar, picker: bool) -> Vec<Setting> {
     out
 }
 
-priv fn capital(text: str) -> str {
-    if text.is_empty() { return "" }
-    let end = text.floor_char_boundary(1)
-    "${std.text.upper(text[0..end])}${text[end..text.len()]}"
-}
 
 /// What the settings window has to know, then its lines.
 ///
@@ -183,7 +199,7 @@ priv fn capital(text: str) -> str {
 /// the notice, whether that is an error, and the hotkey.
 pub fn Session.settings_model(s: Session) -> str {
     let out = "${s.step}\t${if s.has_tried { "1" } else { "0" }}\t${s.records}\t${s.notice}\t${if s.is_error { "1" } else { "0" }}\t${s.bar.usage.hotkey}\n"
-    for l in s.bar.settings_list(s.records == "add-app") { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
+    for l in s.bar.settings_list(if s.step > 0 { "setup" } else { s.settings_page }, s.records == "add-app") { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
     out
 }
 
@@ -218,6 +234,14 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
             let row = s.bar.usage.row_of_name(id, false)
             if row is .Some(r) { out.push("show\n"); s.enter("", now); s.ask(mut out, "alias", r, now) }
         }
+        "command-alias" => if s.bar.command_row(id) is .Some(row) {
+            s.bar.usage.name(std.text.lower(value.trim()), false, row)
+            s.bar.save_usage()
+        }
+        "clear-history" => if value == "confirmed" && s.bar.settings.is_on("clips") { s.bar.clear_clips() }
+        "edit-link" | "edit-snippet" => s.edit_entry(parts[0], id, value)
+        "remove-link" => s.bar.set_link(id, "")
+        "remove-snippet" => { s.bar.snippets.remove(id); s.bar.save_snippets() }
         "remove-letter" => {
             s.removed = .None
             for pin in s.bar.settings.pins { if pin.title == id { s.removed = .Some(pin.clone()) } }
@@ -288,6 +312,10 @@ priv fn Session.take_keys(mut s: Session, mut out: str, id: str, keys: str) -> b
         return true
     }
     if s.refuses(keys, id != "hotkey") { return false }
+    if id.starts_with("command:") {
+        if s.bar.command_row(id) is .Some(row) { s.give_keys(mut out, "keys", row, keys) }
+        return true
+    }
     let nothing = Row { section: "", kind: "", icon: "", id: "", title: "", detail: "" }
     if id == "hotkey" { s.give_keys(mut out, "hotkey", nothing, keys) } else if s.bar.usage.row_of_name(id, true) is .Some(row) { s.give_keys(mut out, "keys", row, keys) }
     true

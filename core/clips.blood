@@ -144,7 +144,7 @@ pub fn is_link(text: str) -> bool {
 }
 
 pub fn clips() -> Plugin {
-    Plugin { name: "clips", title: "Clipboard History", about: "what you copied in the last 7 days, and what you pinned", icon: "clipboard", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
+    Plugin { name: "clips", title: "Clipboard History", about: "Find and paste something you copied earlier.", icon: "clipboard", hint: "Search what you copied…", commands: clip_commands, rows: clip_rows, actions: clip_actions, act: act_on_clip, preview: clip_preview, on: on_clip, ..idle() }
 }
 
 priv fn on_clip(mut b: Bar, event: str, text: str, now: u64) {
@@ -209,11 +209,15 @@ priv fn clip_actions(row: Row) -> Vec<Action> {
     list
 }
 
+pub fn Bar.clear_clips(mut b: Bar) {
+    for c in b.clips.list { if c.kind == "image" { b.effects.push("drop\t${c.file()}\n") } }
+    b.clips.list.clear()
+    b.effects.push("forget\n")
+}
+
 priv fn act_on_clip(mut b: Bar, row: Row, action: str) -> str {
     if row.id == CLEAR {
-        for c in b.clips.list { if c.kind == "image" { b.effects.push("drop\t${c.file()}\n") } }
-        b.clips.list.clear()
-        b.effects.push("forget\n")
+        b.clear_clips()
         return "say\tThe clipboard history is empty now\nrefresh\n"
     }
     if row.id.starts_with(CHANGE) {
