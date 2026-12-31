@@ -16,6 +16,7 @@ jobs:
         build:
           - { ref: '7b8df65591878eb19dcb5537638fd15ea8966f54', label: 'clipboard-base', first: 'latest', second: 'failed-clear' }
           - { ref: '11574d8c34da67ab9461bbd00492aa62aaf5b352', label: 'clipboard-copy', first: 'latest', second: 'failed-clear' }
+          - { ref: 'd9440073eaf7361b905185e516dc279aaea89df5', label: 'clipboard-clear', first: 'latest', second: 'failed-clear' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

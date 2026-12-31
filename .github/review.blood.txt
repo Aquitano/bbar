@@ -318,19 +318,6 @@ priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     ui.loop_messages(jobs)
 }
 
-priv fn send_pointer(mut ui: WinUI, jobs: Jobs, id: u32, flags: u64, x: i32, y: i32) needs { Windows } {
-    let pt = Point { x: px(x, ui.canvas.dpi), y: px(y, ui.canvas.dpi) }
-    let _ = Win.map(ui.hwnd, 0, mut pt, 1)
-    let lp = (pt.x & 65535).to_u64() | ((pt.y & 65535).to_u64() << 16)
-    if id == 0x20A { let _ = WinJobs.post(ui.hwnd, id, flags, lp) }
-    else {
-        // The Windows queue drops fabricated pointer IDs. Drive the real
-        // handler with the same screen coordinates a touchscreen reports.
-        let _ = ui.consume(Message { window: ui.hwnd, id, wp: flags, lp })
-    }
-    pump_windows(mut ui, jobs)
-}
-
 priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
     pump_windows(mut ui, jobs)
     if WinJobs.visible(ui.hwnd) == 0 { return 20 }
