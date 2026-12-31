@@ -46,5 +46,5 @@ foreach ($hidden in $true, $false) { Measure-Bbar $env:BBAR_CURRENT 'Blood' $hid
 
 $env:BBAR_DATA = Join-Path $env:RUNNER_TEMP 'startup'
 $env:BLOOD_NO_VERDICT_CACHE = '1'
-mise exec -- blood test tools/launch_tests.blood --tag gui --show-output --timeout 120
+mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

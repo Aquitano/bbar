@@ -29,11 +29,12 @@ priv fn until_visible(path: str) -> u64 needs { Win, WinJobs, std.sys.Process, s
     0
 }
 
-@tag("gui")
+@tag("packaged")
 @target(os: "windows")
 test "the packaged launcher presents a full-sized panel" {
     provide { std.Unsafe, Win, WinJobs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live } {
-        let .Some(current) = std.sys.Env.var_non_empty("BBAR_CURRENT") else { return }
+        let current = std.sys.Env.var_non_empty("BBAR_CURRENT") ?? ""
+        assert !current.is_empty()
         let old = std.sys.Env.var_non_empty("BBAR_MAIN") ?? ""
         let previous: Vec<u64> = []
         let samples: Vec<u64> = []
@@ -41,10 +42,9 @@ test "the packaged launcher presents a full-sized panel" {
             for j in 0..2u64 {
                 let baseline = (j + i) % 2 == 0
                 if baseline && old.is_empty() { continue }
-                let time = until_visible(if baseline { old.clone() } else { current.clone() })
+                let time = if baseline { until_visible(old) } else { until_visible(current) }
                 assert time > 0
                 if baseline { previous.push(time) } else { samples.push(time) }
-                std.time.sleep(std.time.millis(100))
             }
         }
         previous.sort()

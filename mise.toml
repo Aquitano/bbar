@@ -13,7 +13,7 @@ run = "blood run --dev"
 [tasks.test]
 description = "Test the launcher, plugins and native adapters"
 depends = ["fetch"]
-run = "blood test --skip-tag gui"
+run = "blood test --skip-tag gui --skip-tag packaged"
 
 [tasks."test:gui"]
 description = "Open a temporary launcher and exercise the native editor"
