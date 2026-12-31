@@ -164,6 +164,13 @@ priv fn Canvas.glyph(mut c: Canvas, name: str, side: i32, color: u32) -> u64 nee
 
 pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) needs { Windows } {
     if picture.is_empty() && c.photo.image != 0 { c.photo.close() }
+    if c.icons.len() >= 128 {
+        let old = std.mem.take(mut c.icons)
+        std.Vec.drain_with(move old, { move item =>
+            if frame.shows_icon(item.path) { c.icons.push(move item) }
+            else if item.handle != 0 { let _ = Draw.drop_icon(item.handle) }
+        })
+    }
     for op in frame.ops {
         let r = op.box.device(c.dpi)
         let w = r.right - r.left
@@ -188,7 +195,7 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
                 let handle = 0u64
                 let known = false
                 for item in c.icons { if item.path == op.text { handle = item.handle; known = true; break } }
-                if !known && c.icons.len() < 128 {
+                if !known {
                     c.icons.push(WinIcon { path: op.text.clone(), handle: 0 })
                     let _ = jobs.submit(Effect { name: "icon", a: op.text.clone() })
                 }

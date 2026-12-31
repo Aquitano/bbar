@@ -24,12 +24,6 @@ pub shareable extern service Shell {
     fn icon(pidl: u64, attrs: u32, @ptr mut info: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
 }
 
-pub fn pointer(p: u64) -> u64 needs { Memory } {
-    let bytes = [0u8; 8]
-    let _ = Memory.read(mut bytes, p, 8)
-    std.bytes.load_u64_le(bytes, 0)
-}
-
 /// COM interface pointers start with the address of their vtable on x64.
 pub fn method(obj: u64, index: u64) -> u64 needs { Memory } { pointer(pointer(obj) + index * 8) }
 

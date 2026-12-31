@@ -10,9 +10,9 @@ pub fn mac_font(size: i32, bold: bool) -> Obj needs { Kit } {
 }
 
 priv fn attributes(size: i32, bold: bool, color: u32) -> Obj needs { Kit, Cocoa } {
-    let attributes = Kit.dictionary(Kit.dictionary_type())
-    Kit.set(attributes, mac_font(size, bold), ns("NSFont"))
-    Kit.set(attributes, mac_color(color), ns("NSColor"))
+    let attributes = Cocoa.dictionary(Cocoa.dictionary_type())
+    Cocoa.set(attributes, mac_font(size, bold), ns("NSFont"))
+    Cocoa.set(attributes, mac_color(color), ns("NSColor"))
     attributes
 }
 
@@ -86,6 +86,13 @@ pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Coco
 
 pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Launcher, jobs: Jobs) needs { Kit, Cocoa } {
     if scale != c.scale { c.close(); c.scale = scale }
+    if c.icons.len() >= 192 {
+        let old = std.mem.take(mut c.icons)
+        std.Vec.drain_with(move old, { move icon =>
+            if icon.side != 0 || frame.shows_icon(icon.name) { c.icons.push(move icon) }
+            else if icon.image != 0 { Cocoa.drop(obj(icon.image)) }
+        })
+    }
     for op in frame.ops {
         if op.kind != .Icon && op.kind != .Glyph { continue }
         let side = if op.kind == .Icon { 0 } else { op.box.w }
@@ -97,7 +104,7 @@ pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Lau
         if side > 0 {
             let image = mac_glyph(op.text, op.color, side, c.scale)
             c.icons.push(MacIcon { name: op.text.clone(), image, color: op.color, side })
-        } else if c.icons.len() < 192 {
+        } else {
             c.icons.push(MacIcon { name: op.text.clone(), image: 0 })
             let _ = jobs.submit(Effect { name: "icon", a: op.text.clone() })
         }
@@ -147,7 +154,7 @@ pub fn associated(o: u64) -> u64 needs { Kit } {
 }
 
 pub fn attach(o: Obj, id: u64) needs { Kit, Cocoa } {
-    Kit.attach(o, o.id(), Kit.handle(Cocoa.number_type(), id), 1)
+    Kit.attach(o, o.id(), Cocoa.handle(Cocoa.number_type(), id), 1)
 }
 
 @target(os: "macos")

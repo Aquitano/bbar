@@ -14,11 +14,6 @@ pub extern service Clipboard {
     fn available(format: u32) -> i32 = "IsClipboardFormatAvailable"
     fn format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
     fn files(drop: u64, index: u32, @ptr mut name: [u16], max: u32) -> u32 = "DragQueryFileW"
-    fn alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
-    fn lock(mem: u64) -> u64 = "GlobalLock"
-    fn unlock(mem: u64) -> i32 = "GlobalUnlock"
-    fn size(mem: u64) -> u64 = "GlobalSize"
-    fn free(mem: u64) -> u64 = "GlobalFree"
     fn send(n: u32, @ptr inputs: [u8], stride: i32) -> u32 = "SendInput"
     fn held(vk: i32) -> i16 = "GetAsyncKeyState"
 }
@@ -26,36 +21,36 @@ pub extern service Clipboard {
 priv const EXCLUDE: str = "ExcludeClipboardContentFromMonitorProcessing"
 priv const HISTORY: str = "CanIncludeInClipboardHistory"
 
-pub fn read_global(mem: u64, limit: u64) -> Vec<u8> needs { Clipboard, Memory } {
+pub fn read_global(mem: u64, limit: u64) -> Vec<u8> needs { Pictures, Memory } {
     if mem == 0 { return [] }
-    let size = Clipboard.size(mem)
+    let size = Pictures.size(mem)
     if size == 0 || size > limit { return [] }
-    let p = Clipboard.lock(mem)
+    let p = Pictures.lock(mem)
     if p == 0 { return [] }
-    defer { let _ = Clipboard.unlock(mem) }
+    defer { let _ = Pictures.unlock(mem) }
     copy_bytes(p, size)
 }
 
-pub fn global_data(data: [u8]) -> u64 needs { Clipboard, Memory } {
+pub fn global_data(data: [u8]) -> u64 needs { Pictures, Memory } {
     if data.is_empty() { return 0 }
-    let mem = Clipboard.alloc(0x42, data.len())
+    let mem = Pictures.alloc(0x42, data.len())
     if mem == 0 { return 0 }
-    let p = Clipboard.lock(mem)
-    if p == 0 { let _ = Clipboard.free(mem); return 0 }
+    let p = Pictures.lock(mem)
+    if p == 0 { let _ = Pictures.free(mem); return 0 }
     let _ = Memory.write(p, data, data.len())
-    let _ = Clipboard.unlock(mem)
+    let _ = Pictures.unlock(mem)
     mem
 }
 
-priv fn publish(kind: u32, data: [u8]) -> bool needs { Clipboard, Memory } {
+priv fn publish(kind: u32, data: [u8]) -> bool needs { Clipboard, Pictures, Memory } {
     let mem = global_data(data)
     if mem == 0 { return false }
     if Clipboard.put(kind, mem) != 0 { return true }
-    let _ = Clipboard.free(mem)
+    let _ = Pictures.free(mem)
     false
 }
 
-priv fn private_clipboard() -> bool needs { Clipboard, Memory } {
+priv fn private_clipboard() -> bool needs { Clipboard, Pictures, Memory } {
     for name in [EXCLUDE, "Clipboard Viewer Ignore"] {
         if Clipboard.available(Clipboard.format(wide(name))) != 0 { return true }
     }

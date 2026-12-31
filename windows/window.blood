@@ -3,7 +3,7 @@
 /// No mutable reference to the launcher crosses a reentrant Win32 call.
 namespace bbar
 
-pub layer Windows = { Desktop, Win, Draw, Registry, Clipboard, Pictures }
+pub layer Windows = { Desktop, Win, Draw, Registry, Clipboard }
 
 @repr(C) @derive(Copy)
 pub struct Point { x: i32 = 0, y: i32 = 0 }

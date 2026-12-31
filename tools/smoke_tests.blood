@@ -25,9 +25,13 @@ test "the native editor accepts a calculation and the action panel returns focus
     }
 }
 
-priv fn save_panel(folder: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+priv fn save_panel(folder: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs, Pictures, Shell, Memory, Cocoa } {
     let .Some((w, h)) = png_size(bytes) else { return false }
     if w < WIDTH || h < HEIGHT { return false }
+    if name == "actions" {
+        let .Some((tw, th)) = png_size(preview_png(bytes.clone(), 300)) else { return false }
+        if tw != 300 || th < 189 || th > 191 { return false }
+    }
     (try std.sys.Fs.write(std.path.join(folder, "$name.png"), bytes)).is_ok()
 }
 
@@ -50,7 +54,7 @@ priv fn capture_mac(ui: MacUI, folder: str, name: str) -> bool needs { Mac, Snap
     let rep = Snapshot.bitmap(ui.view, bounds)
     if rep == 0 { return false }
     Snapshot.cache(ui.view, bounds, obj(rep))
-    let image = Kit.encode(obj(rep), 4, Kit.dictionary(Kit.dictionary_type()))
+    let image = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
     if image == 0 { return false }
     save_panel(folder, name, copy_bytes(Cocoa.bytes(obj(image)), Cocoa.length(obj(image))))
 }

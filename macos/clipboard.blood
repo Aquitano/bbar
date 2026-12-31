@@ -47,9 +47,9 @@ priv fn board_image(pb: Obj) -> Vec<u8> needs { Kit, Cocoa, Memory } {
     if png == 0 {
         let tiff = Kit.read_data(pb, ns("public.tiff"))
         if tiff == 0 || Cocoa.length(obj(tiff)) > MAX_IMAGE { return [] }
-        let rep = Kit.rep(Kit.bitmap(), obj(tiff))
+        let rep = Kit.rep(Cocoa.bitmap(), obj(tiff))
         if rep == 0 { return [] }
-        png = Kit.encode(obj(rep), 4, Kit.dictionary(Kit.dictionary_type()))
+        png = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
     }
     if png == 0 { return [] }
     let size = Cocoa.length(obj(png))
@@ -102,8 +102,8 @@ priv fn write_item(pb: Obj, item: Effect) -> bool needs { Kit, Cocoa } {
 }
 
 pub fn ask_access() -> bool needs { Kit, Cocoa } {
-    let d = Kit.dictionary(Kit.dictionary_type())
-    Kit.set(d, Cocoa.boolean(Cocoa.number_type(), true), ns("AXTrustedCheckOptionPrompt"))
+    let d = Cocoa.dictionary(Cocoa.dictionary_type())
+    Cocoa.set(d, Cocoa.boolean(Cocoa.number_type(), true), ns("AXTrustedCheckOptionPrompt"))
     Kit.ask(d) != 0
 }
 
@@ -143,4 +143,29 @@ pub fn MacBoard.poll(mut b: MacBoard, mut l: Launcher) needs { Mac } {
         b.next = t + 300
         b.read(mut l)
     }
+}
+
+/// Ask Image I/O for a bounded raster on the worker. Loading the original
+/// into an NSImage would defer full-size decoding to drawRect:.
+pub fn mac_thumbnail(bytes: Vec<u8>, side: i32) -> Vec<u8> needs { Cocoa, Memory } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    let always = Cocoa.symbol(-2, c"kCGImageSourceCreateThumbnailFromImageAlways")
+    let limit = Cocoa.symbol(-2, c"kCGImageSourceThumbnailMaxPixelSize")
+    if always == 0 || limit == 0 { return [] }
+    let options = Cocoa.dictionary(Cocoa.dictionary_type())
+    Cocoa.set(options, Cocoa.boolean(Cocoa.number_type(), true), obj(pointer(always)))
+    Cocoa.set(options, Cocoa.handle(Cocoa.number_type(), side.to_u64()), obj(pointer(limit)))
+    let source = Cocoa.image_source(ns_data(bytes), 0)
+    if source == 0 { return [] }
+    defer Cocoa.release(source)
+    let thumb = Cocoa.thumbnail(source, 0, options)
+    if thumb == 0 { return [] }
+    defer Cocoa.release(thumb)
+    let rep = Cocoa.from_cg(Cocoa.alloc(Cocoa.bitmap()), thumb)
+    if rep == 0 { return [] }
+    defer Cocoa.drop(obj(rep))
+    let png = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
+    if png == 0 { return [] }
+    copy_bytes(Cocoa.bytes(obj(png)), Cocoa.length(obj(png)))
 }

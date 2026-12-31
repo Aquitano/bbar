@@ -2,7 +2,7 @@
 /// another, storage writes stay ordered, and neither waits for user scripts.
 namespace bbar
 
-pub layer Services = { std.sys.Fs, std.sys.Process, std.sys.Clock, Secrets, WinJobs, Shell, Pipe, Actions, Cocoa }
+pub layer Services = { std.sys.Fs, std.sys.Process, std.sys.Clock, Secrets, WinJobs, Shell, Pipe, Actions, Cocoa, Pictures }
 pub layer Desktop = { Services, std.sys.Threads, std.sys.Env, std.sys.Stdio }
 
 priv linear struct Inbox {
@@ -115,6 +115,7 @@ priv fn consume(move box: Inbox) needs { Services } {
         let result = if storage { vault.run(move job) }
             else if job.name == "script" { run_script(paths, job, mut active) }
             else { perform(paths, move job) }
+        if result.name == "preview" { result.bytes = preview_png(std.mem.take(mut result.bytes)) }
         respond(results, window, move result)
     }
     std.Vec.drain_with(move active, { move item => let RunningScript { child, .. } = move item; let _ = detach(move child) })

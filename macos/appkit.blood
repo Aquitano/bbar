@@ -47,9 +47,7 @@ pub extern service Kit {
     @objc("setString:forType:") fn write_string(o: Obj, text: Obj, kind: Obj) -> bool
     @objc("setData:forType:") fn write_data(o: Obj, data: Obj, kind: Obj) -> bool
     @objc("writeObjects:") fn write_urls(o: Obj, urls: Obj) -> bool
-    @objc_class("NSBitmapImageRep") fn bitmap() -> Obj
     @objc("imageRepWithData:") fn rep(o: Obj, data: Obj) -> u64
-    @objc("representationUsingType:properties:") fn encode(o: Obj, kind: u64, settings: Obj) -> u64
     @objc("TIFFRepresentation") fn tiff(o: Obj) -> u64
     fn may_post() -> bool = "CGPreflightPostEventAccess"
     fn ask(options: Obj) -> u8 = "AXIsProcessTrustedWithOptions"
@@ -85,9 +83,6 @@ pub extern service Kit {
     @objc("fill") fn paint_path(o: Obj)
     @objc_class("NSFont") fn font_type() -> Obj
     @objc("systemFontOfSize:weight:") fn system_font(o: Obj, size: f64, weight: f64) -> Obj
-    @objc_class("NSMutableDictionary") fn dictionary_type() -> Obj
-    @objc("dictionary") fn dictionary(o: Obj) -> Obj
-    @objc("setObject:forKey:") fn set(o: Obj, value: Obj, key: Obj)
     @objc("sizeWithAttributes:") fn measure(o: Obj, attributes: Obj) -> MSize
     @objc("drawAtPoint:withAttributes:") fn text_at(o: Obj, move at: MPoint, attributes: Obj)
     @objc_class("NSImage") fn image_type() -> Obj
@@ -106,7 +101,6 @@ pub extern service Kit {
     fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
     fn attach(target: Obj, key: u64, handle: Obj, policy: u64) = "objc_setAssociatedObject"
     fn lookup(target: u64, key: u64) -> u64 = "objc_getAssociatedObject"
-    @objc("numberWithUnsignedLongLong:") fn handle(o: Obj, raw: u64) -> Obj
     @objc("unsignedLongLongValue") fn raw(o: Obj) -> u64
     @objc_class("NSObject") fn object() -> Obj
     @objc_class("NSApplication") fn application() -> Obj

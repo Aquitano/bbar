@@ -6,7 +6,13 @@ namespace bbar
 pub struct GdiOptions { version: u32 = 1, callback: u64 = 0, background: i32 = 0, codecs: i32 = 0 }
 
 @target(os: "windows")
-pub extern service Pictures {
+pub shareable extern service Pictures {
+    fn alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    fn lock(mem: u64) -> u64 = "GlobalLock"
+    fn unlock(mem: u64) -> i32 = "GlobalUnlock"
+    fn size(mem: u64) -> u64 = "GlobalSize"
+    fn free(mem: u64) -> u64 = "GlobalFree"
+    fn thumbnail(source: u64, w: u32, h: u32, mut out: u64, callback: u64, data: u64) -> i32 = "GdipGetImageThumbnail"
     fn start(mut token: u64, options: GdiOptions, out: u64) -> i32 = "GdiplusStartup"
     fn stop(token: u64) = "GdiplusShutdown"
     fn stream(memory: u64, on_release: i32, mut stream: u64) -> i32 = "CreateStreamOnHGlobal"
@@ -29,12 +35,12 @@ pub fn Photo.close(mut photo: Photo) needs { Pictures, Shell, Memory } {
     photo = Photo {}
 }
 
-pub fn Photo.open(mut photo: Photo, name: str, bytes: Vec<u8>) needs { Pictures, Clipboard, Shell, Memory } {
+pub fn Photo.open(mut photo: Photo, name: str, bytes: Vec<u8>) needs { Pictures, Shell, Memory } {
     photo.close()
     let .Some(dim) = png_size(bytes) else { return }
     let mem = global_data(bytes)
     if mem == 0 { return }
-    if Pictures.stream(mem, 1, mut photo.stream) < 0 { let _ = Clipboard.free(mem); return }
+    if Pictures.stream(mem, 1, mut photo.stream) < 0 { let _ = Pictures.free(mem); return }
     if Pictures.load(photo.stream, mut photo.image) != 0 { photo.close(); return }
     photo.width = dim.0
     photo.height = dim.1
@@ -50,10 +56,28 @@ pub fn Photo.paint(p: Photo, dc: u64, area: Rect) needs { Pictures } {
     let _ = Pictures.end(g)
 }
 
-pub fn bitmap_png(bitmap: u64) -> Vec<u8> needs { Clipboard, Pictures, Memory, Shell } {
+pub fn bitmap_png(bitmap: u64) -> Vec<u8> needs { Pictures, Memory, Shell } {
     let image = 0u64
     if bitmap == 0 || Pictures.from_bitmap(bitmap, 0, mut image) != 0 { return [] }
     defer { let _ = Pictures.dispose(image) }
+    image_png(image)
+}
+
+pub fn windows_thumbnail(png: Vec<u8>, side: i32) -> Vec<u8> needs { Pictures, Memory, Shell } {
+    let source = Photo {}
+    source.open("", png)
+    if source.image == 0 { return [] }
+    defer source.close()
+    let r = rect(0, 0, side, side).fit_image(source.width, source.height)
+    let w = std.num.max(1, r.w).to_u32()
+    let h = std.num.max(1, r.h).to_u32()
+    let image = 0u64
+    if Pictures.thumbnail(source.image, w, h, mut image, 0, 0) != 0 || image == 0 { return [] }
+    defer { let _ = Pictures.dispose(image) }
+    image_png(image)
+}
+
+priv fn image_png(image: u64) -> Vec<u8> needs { Pictures, Memory, Shell } {
     let stream = 0u64
     if Pictures.stream(0, 1, mut stream) < 0 { return [] }
     defer release(stream)

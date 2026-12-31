@@ -8,6 +8,15 @@ pub struct MPoint { x: f64 = 0.0, y: f64 = 0.0 }
 
 @target(os: "macos")
 pub shareable extern service Cocoa {
+    @objc_class("NSBitmapImageRep") fn bitmap() -> Obj
+    @objc("representationUsingType:properties:") fn encode(o: Obj, kind: u64, settings: Obj) -> u64
+    @objc_class("NSMutableDictionary") fn dictionary_type() -> Obj
+    @objc("dictionary") fn dictionary(o: Obj) -> Obj
+    @objc("setObject:forKey:") fn set(o: Obj, value: Obj, key: Obj)
+    @objc("numberWithUnsignedLongLong:") fn handle(o: Obj, raw: u64) -> Obj
+    fn image_source(data: Obj, options: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn thumbnail(source: u64, index: u64, options: Obj) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    @objc("initWithCGImage:") fn from_cg(o: Obj, image: u64) -> u64
     @objc("iconForFile:") fn icon(o: Obj, path: Obj) -> Obj
     fn windows(options: u32, relative: u32) -> u64 = "CGWindowListCopyWindowInfo"
     fn warp(move pt: MPoint) -> i32 = "CGWarpMouseCursorPosition"

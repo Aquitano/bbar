@@ -16,3 +16,9 @@ pub fn copy_bytes(src: u64, size: u64) -> Vec<u8> needs { Memory } {
 
 /// Keep a buffer that an OS struct points into alive until its last use.
 pub fn keep<T>(_value: T) {}
+
+pub fn pointer(p: u64) -> u64 needs { Memory } {
+    let bytes = [0u8; 8]
+    let _ = Memory.read(mut bytes, p, 8)
+    std.bytes.load_u64_le(bytes, 0)
+}

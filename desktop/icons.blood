@@ -117,3 +117,9 @@ pub fn Frame.picture(mut f: Frame, r: Row, y: i32) {
         f.text(box, std.text.upper(initial), f.theme.weak, 12, .Center, true)
     }
 }
+
+/// Crossing the cache limit must never leave a visible icon as a placeholder.
+pub fn Frame.shows_icon(f: Frame, name: str) -> bool {
+    for op in f.ops { if op.kind == .Icon && op.text == name { return true } }
+    false
+}

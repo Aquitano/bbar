@@ -2,7 +2,7 @@ namespace bbar
 
 test "quitting waits for the last settings edit, even if a previous write was still pending" {
     provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
-        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa } {
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Pictures } {
         let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
         let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: "" }
         let file = std.path.join(dir.path(), "settings")
@@ -39,7 +39,7 @@ test "a command runs from its directory with its output and original paste desti
 
 test "a background command can run without output and still report why it failed" {
     provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
-        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa } {
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Pictures } {
         let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
         let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: std.path.join(std.sys.Env.var("SystemRoot") ?? "", "System32") }
         let file = std.path.join(dir.path(), platform_text("task.sh", "task.cmd"))
@@ -57,7 +57,7 @@ test "a background command can run without output and still report why it failed
 
 @target(os: "windows")
 test "script output respects the console code page and Python uses UTF-8" {
-    provide { std.Unsafe, WinJobs, std.sys.SystemStdio, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+    provide { std.Unsafe, WinJobs, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
         let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: "", env: .Some(script_env(dir.path())) }
         let file = std.path.join(dir.path(), "word.ps1")
@@ -66,7 +66,6 @@ test "script output respects the console code page and Python uses UTF-8" {
         let result = run_script(paths, Effect { name: "script", a: file, b: "powershell -NoProfile -ExecutionPolicy Bypass -File", c: "copy", d: "Test" }, mut active)
         std.Vec.drain_with(move active, { move item => let RunningScript { child, .. } = move item; child.abort() })
         std.test.TempDir.close_quiet(move dir)
-        std.sys.Stdio.eprintln("PowerShell result ${result.name} ${std.bytes.of_str(result.a)} (${result.a})")
         assert result.name == "wrote" && result.a.replace("\r", "") == "copy\tTest\nü\nutf-8"
     }
 }
