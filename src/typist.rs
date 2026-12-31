@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
-    VK_APPS, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP,
@@ -41,8 +41,6 @@ thread_local! {
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
     /// The letter that went to the app letters, and when it last came. It comes again and again until it is let go.
     static TAKEN: Cell<[Option<Instant>; 26]> = const { Cell::new([None; 26]) };
-    /// Which modifier releases still need a neutral keystroke to prevent Start or the menu bar.
-    static MASK_MENU: Cell<u8> = const { Cell::new(0) };
 }
 
 impl Watcher {
@@ -126,7 +124,7 @@ pub fn uses_altgr() -> bool {
     // SAFETY: this is the settings thread's layout. Both buffers have the documented sizes.
     unsafe {
         let layout = GetKeyboardLayout(0);
-        (b'A'..=b'Z').any(|key| ToUnicodeEx(key.into(), 0, &keys, &mut [0; 8], 4, Some(layout)) != 0)
+        (b'A'..=b'Z').chain(b'0'..=b'9').chain(0xba..=0xc0).chain(0xdb..=0xdf).any(|key| ToUnicodeEx(key.into(), 0, &keys, &mut [0; 8], 4, Some(layout)) != 0)
     }
 }
 
@@ -138,19 +136,18 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
         Held::Modifiers(required) => {
             let down = after_event(code, is_down, is_held);
             let active = letters::matches_set(required, down);
-            let released = if is_down { 0 } else { menu_bit(code) };
-            // Remember both until their individual key-ups, even when Ctrl or Shift goes up first.
-            if letters::is_held() && !active && letters::was_used() {
-                MASK_MENU.set(required & (letters::ALT | letters::LOGO));
-            }
-            let mask = MASK_MENU.get();
-            MASK_MENU.set(mask & down & !menu_bit(code));
             letters::held(active);
-            if mask & released != 0 { return let_go(code); }
             if matches!(code, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN) {
                 return false;
             }
             (active, required & letters::SHIFT == 0 && down & letters::SHIFT != 0)
+        }
+        Held::Key(key) if key == code.0 => {
+            // Suppress F1, F5, Insert etc. until we know this was just a tap.
+            if letters::held(is_down) == Some(false) {
+                others::send_keys(&[(code, true), (code, false)]);
+            }
+            return true;
         }
         held => {
             // Never steal AltGr text, including after a change of keyboard layout.
@@ -162,12 +159,16 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
                 Held::Modifiers(_) => unreachable!(),
             };
             // No hook sees a key released in an administrator's window.
-            if !is_held(key) && (code != key || is_down) { letters::held(false); }
+            if !matches!(held, Held::Key(_)) && !is_held(key) && (code != key || is_down) { letters::held(false); }
             if code == key {
                 if is_down && key == VK_RMENU && is_held(VK_LCONTROL) { return false; }
                 if is_down && letters::is_held() { return true; }
-                letters::held(is_down);
-                return !is_down && letters::was_used() && let_go(key);
+                if letters::held(is_down) == Some(true) && key == VK_CAPITAL {
+                    // Undo the toggle. For Windows Caps Lock is still down here.
+                    others::send_keys(&[(VK_CAPITAL, false), (VK_CAPITAL, true), (VK_CAPITAL, false)]);
+                    return true;
+                }
+                return false;
             }
             if (key, code) == (VK_RMENU, VK_LCONTROL) { return false; }
             (letters::is_held() && !others.into_iter().any(is_held), is_held(VK_SHIFT))
@@ -186,7 +187,7 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
     }
     if !is_down { return false; }
     let Some(letter) = letter.filter(|_| active) else {
-        letters::other();
+        if cancels_peek(code, is_held(code)) { letters::other(); }
         return false;
     };
     let mut taken = TAKEN.get();
@@ -198,12 +199,9 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
     true
 }
 
-fn menu_bit(code: VIRTUAL_KEY) -> u8 {
-    match code {
-        VK_MENU | VK_LMENU | VK_RMENU => letters::ALT,
-        VK_LWIN | VK_RWIN => letters::LOGO,
-        _ => 0,
-    }
+/// A remapper may run after this hook. Its physical key can repeat before the overview opens.
+fn cancels_peek(code: VIRTUAL_KEY, already_down: bool) -> bool {
+    code != VK_CAPITAL && !already_down
 }
 
 /// Windows updates the asynchronous state only after this hook returns.
@@ -212,18 +210,6 @@ fn after_event(code: VIRTUAL_KEY, is_down: bool, before: impl Fn(VIRTUAL_KEY) ->
     let pair = |both, left, right| if code == both { is_down } else { down(left) || down(right) };
     letters::modifiers(pair(VK_CONTROL, VK_LCONTROL, VK_RCONTROL), pair(VK_MENU, VK_LMENU, VK_RMENU),
         pair(VK_SHIFT, VK_LSHIFT, VK_RSHIFT), down(VK_LWIN) || down(VK_RWIN))
-}
-
-/// Takes back what the key does by itself. Returns whether that already let go of it.
-fn let_go(key: VIRTUAL_KEY) -> bool {
-    match key {
-        // It has turned the capitals on or off, and does so again. For Windows it is still down here, so it has to go up first.
-        VK_CAPITAL => others::send_keys(&[(VK_CAPITAL, false), (VK_CAPITAL, true), (VK_CAPITAL, false)]),
-        // Win and Menu would open something after a consumed letter.
-        VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN | VK_APPS => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (key, false)]),
-        _ => return false,
-    }
-    true
 }
 
 /// Returns whether the key must not reach the other program.
@@ -286,6 +272,14 @@ fn letter(key: &KBDLLHOOKSTRUCT, code: VIRTUAL_KEY) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remapped_caps_lock_does_not_cancel_the_overview() {
+        assert!(!cancels_peek(VK_CAPITAL, false));
+        assert!(!cancels_peek(VK_CAPITAL, true));
+        assert!(!cancels_peek(VIRTUAL_KEY(0x7c), true)); // F13 repeat
+        assert!(cancels_peek(VK_SPACE, false));
+    }
 
     #[test]
     fn hyper_starts_on_the_last_down_and_ends_on_the_first_up() {

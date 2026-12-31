@@ -348,7 +348,7 @@ pub fn is_trusted(asks: bool) -> bool {
 }
 
 /// Presses a key, or writes a text with it. What the user still holds from a hotkey does not count.
-fn press(key: u16, held: CGEventFlags, text: &str) {
+pub(super) fn press(key: u16, held: CGEventFlags, text: &str) {
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else { return };
     for is_down in [true, false] {
         let Ok(event) = CGEvent::new_keyboard_event(source.clone(), key, is_down) else { return };

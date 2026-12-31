@@ -14,7 +14,7 @@ use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetCl
 use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CONTROL, VK_INSERT, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN,
     VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -217,6 +217,14 @@ fn rights(process: u32) -> Option<u32> {
     }
 }
 
+/// A suppressed key has no asynchronous state. Cancel it if the foreground
+/// moves to a desktop or app where our keyboard hook will miss its release.
+pub fn can_follow_keys() -> bool {
+    // SAFETY: the foreground window may be null while the desktop is locked.
+    let window = unsafe { GetForegroundWindow() };
+    !window.is_invalid() && rights(owner(window)) <= rights(std::process::id())
+}
+
 /// Why Windows would drop the keys for a window without a word: its program has more rights than bbar.
 pub fn refusal(window: isize) -> Option<String> {
     let window = HWND(window as *mut _);
@@ -311,7 +319,7 @@ pub const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 /// Presses keys, and lets go of those with `false`.
 pub fn send_keys(keys: &[(VIRTUAL_KEY, bool)]) {
-    let flags = |code, is_down: bool| if is_down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP } | if matches!(code, VK_RMENU | VK_LWIN | VK_RWIN | VK_APPS) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let flags = |code, is_down: bool| if is_down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP } | if matches!(code, VK_RMENU | VK_LWIN | VK_RWIN | VK_APPS | VK_INSERT) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     send(&keys.iter().map(|&(code, is_down)| key(code, 0, flags(code, is_down))).collect::<Vec<_>>());
 }
 

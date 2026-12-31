@@ -3,7 +3,7 @@
 //! The keyboard hooks of both systems call this, so nothing here may wait. The core decides which app a letter means.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
@@ -36,11 +36,9 @@ enum Job {
 /// One thread does them all, so that they arrive in the order of the keys.
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 static IS_ON: AtomicBool = AtomicBool::new(false);
-static IS_HELD: AtomicBool = AtomicBool::new(false);
+static HOLD: Hold = Hold(AtomicU8::new(0));
 static KEY: AtomicU16 = AtomicU16::new(0);
 static RECORDING: AtomicBool = AtomicBool::new(false);
-/// Whether the key did something since it is down. Otherwise it is an ordinary press of it.
-static WAS_USED: AtomicBool = AtomicBool::new(false);
 /// Changes with every key, so that a list that waits knows it is not wanted anymore.
 static TURN: AtomicU32 = AtomicU32::new(0);
 
@@ -52,9 +50,9 @@ pub fn start(tell: impl Fn(&'static str, String) + Send + 'static) {
         let mut before = None;
         for job in news {
             match job {
-                Job::Peek(turn) if TURN.load(SeqCst) != turn => {}
+                Job::Peek(turn) if TURN.load(SeqCst) != turn || !is_held() => {}
                 Job::Peek(_) => {
-                    WAS_USED.store(true, SeqCst);
+                    used();
                     before = others::front();
                     tell("letters", others::apps());
                 }
@@ -152,10 +150,40 @@ fn custom_code(key: &str) -> u16 {
     }
 }
 
-/// Whether the key did something, once after it is let go.
-#[cfg(windows)]
-pub fn was_used() -> bool {
-    WAS_USED.swap(false, SeqCst)
+/// The hook and the overview timer can both claim a press. Only the first
+/// one needs to block system shortcuts, and neither can claim it after release.
+#[derive(Default)]
+struct Hold(AtomicU8);
+
+impl Hold {
+    const UP: u8 = 0;
+    const WAITING: u8 = 1;
+    const USED: u8 = 2;
+
+    fn start(&self) -> bool {
+        self.0.compare_exchange(Self::UP, Self::WAITING, SeqCst, SeqCst).is_ok()
+    }
+
+    fn take(&self) -> bool {
+        self.0.compare_exchange(Self::WAITING, Self::USED, SeqCst, SeqCst).is_ok()
+    }
+
+    fn release(&self) -> Option<bool> {
+        match self.0.swap(Self::UP, SeqCst) {
+            Self::UP => None,
+            state => Some(state == Self::USED),
+        }
+    }
+}
+
+fn used() {
+    #[cfg(target_os = "macos")]
+    HOLD.take();
+    // Before any modifier goes up, prevent Office, Start, menus and layout changes.
+    #[cfg(windows)]
+    if HOLD.take() && matches!(key(), Held::Modifiers(_) | Held::Alt) {
+        others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false)]);
+    }
 }
 
 pub fn enabled() -> bool {
@@ -167,20 +195,36 @@ pub fn is_on() -> bool {
 }
 
 pub fn is_held() -> bool {
-    IS_HELD.load(SeqCst)
+    HOLD.0.load(SeqCst) != Hold::UP
 }
 
-/// The key itself. A key that stays down comes again and again.
-pub fn held(is_down: bool) {
-    if is_down && !is_on() || IS_HELD.swap(is_down, SeqCst) == is_down {
-        return;
-    }
-    TURN.fetch_add(1, SeqCst);
+/// Returns whether a released key was used. Repeats and stray releases do nothing.
+pub fn held(is_down: bool) -> Option<bool> {
     if is_down {
-        WAS_USED.store(false, SeqCst);
-        peek();
+        if is_on() && HOLD.start() {
+            TURN.fetch_add(1, SeqCst);
+            peek();
+            #[cfg(windows)]
+            if matches!(key(), Held::Key(_)) {
+                std::thread::spawn(|| {
+                    // GetAsyncKeyState never reports a down event that the hook swallowed.
+                    while is_held() && matches!(key(), Held::Key(_)) {
+                        let turn = TURN.load(SeqCst);
+                        if !others::can_follow_keys() && TURN.load(SeqCst) == turn {
+                            held(false);
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                });
+            }
+        }
+        None
     } else {
+        let used = HOLD.release()?;
+        TURN.fetch_add(1, SeqCst);
         add(Job::Release);
+        Some(used)
     }
 }
 
@@ -198,11 +242,32 @@ pub fn peek() {
 
 pub fn press(letter: char, is_pin: bool) {
     other();
-    WAS_USED.store(true, SeqCst);
+    used();
     add(Job::Press(letter, is_pin));
 }
 
 /// Any other key. The key is held for a shortcut of the program in front then, such as Ctrl+Left.
 pub fn other() {
     TURN.fetch_add(1, SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_short_unused_press_is_replayed() {
+        let hold = Hold::default();
+        for used in [false, true] {
+            assert!(hold.start());
+            assert!(!hold.start()); // key repeat
+            if used {
+                assert!(hold.take()); // letter or delayed overview masks the set
+                assert!(!hold.take()); // no second mask or tap
+            }
+            assert_eq!(hold.release(), Some(used));
+            assert_eq!(hold.release(), None);
+            assert!(!hold.take()); // a late timer cannot consume a release
+        }
+    }
 }

@@ -479,6 +479,7 @@ fn watch(stop: Receiver<()>) {
 struct TapState {
     config: Config,
     right_command: bool,
+    physical_hold: bool,
     stage_armed_until: Option<Instant>,
     consumed: HashSet<u16>,
     active_letter: Option<char>,
@@ -493,6 +494,7 @@ impl TapState {
         Self {
             config,
             right_command: false,
+            physical_hold: false,
             stage_armed_until: None,
             consumed: HashSet::new(),
             active_letter: None,
@@ -541,11 +543,19 @@ impl TapState {
             }
             Held::Key(code) => {
                 if code == key && matches!(kind, CGEventType::KeyDown | CGEventType::KeyUp) {
-                    letters::held(matches!(kind, CGEventType::KeyDown));
-                    return autorepeat && letters::is_on();
+                    if !letters::is_on() { return false; }
+                    let pressed = matches!(kind, CGEventType::KeyDown);
+                    // Session state omits suppressed keys. A remapper may have no hardware key at all.
+                    if pressed && !autorepeat {
+                        self.physical_hold = unsafe { CGEventSourceKeyState(1, code) };
+                    }
+                    if letters::held(pressed) == Some(false) {
+                        others::press(key, flags, "");
+                    }
+                    return true;
                 }
                 // A release can be lost when the event tap is disabled.
-                if letters::is_held() && !unsafe { CGEventSourceKeyState(0, code) } {
+                if self.physical_hold && letters::is_held() && !unsafe { CGEventSourceKeyState(1, code) } {
                     letters::held(false);
                 }
                 letters::is_held() && down & !letters::SHIFT == 0
@@ -611,7 +621,7 @@ impl TapState {
                     self.consumed.insert(key);
                     return true;
                 }
-                letters::other();
+                if !autorepeat && key != CAPS_LOCK { letters::other(); }
                 self.key_down(key, autorepeat)
             }
             _ => false,
@@ -706,6 +716,10 @@ unsafe extern "C" fn event_callback(
     event: CGEventRef,
     user_info: *mut c_void,
 ) -> CGEventRef {
+    if matches!(kind, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
+        letters::held(false);
+        return event;
+    }
     if event.is_null() || user_info.is_null() {
         return event;
     }
