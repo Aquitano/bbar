@@ -138,6 +138,7 @@ pub struct Theme {
     panel: u32
     foot: u32
     text: u32
+    title: u32
     accent: u32
     weak: u32
     faint: u32
@@ -153,11 +154,11 @@ pub struct Theme {
 
 pub fn theme(dark: bool) -> Theme {
     if dark {
-        Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, accent: 0x81B9FF,
+        Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, title: 0xD4D4D4, accent: 0x81B9FF,
             weak: 0xA3A3A3, faint: 0xAAAAAF, secondary: 0xC0C0C0, line: 0x333333, edge: 0x505050,
             selected: 0x404040, hover: 0x282828, pressed: 0x4E4E4E, cap: 0x303030, error: 0xFF7B72 }
     } else {
-        Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, accent: 0x1964C5,
+        Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, title: 0x424242, accent: 0x1964C5,
             weak: 0x636363, faint: 0x656569, secondary: 0x575757, line: 0xE1E1E1, edge: 0xD6D6D6,
             selected: 0xE6E6E6, hover: 0xF1F1F1, pressed: 0xD7D7D7, cap: 0xEBEBEB, error: 0xB3261E }
     }
@@ -301,7 +302,7 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     f.ops.push(Ink { kind: .Text, box: rect(52, y, right - 52, LINE),
         text: if marked.is_empty() { r.title.clone() } else { marked.clone() },
         path: r.kind == "file" || r.kind == "folder", bold: r.kind != "file" && r.kind != "folder",
-        color: if marked.is_empty() { t.text } else { t.secondary },
+        color: if marked.is_empty() { t.text } else { t.title },
         highlight: t.text, detail: if width == WIDTH { r.detail.clone() } else { "" }, secondary: weak, tag: r.tag.clone() })
 }
 
