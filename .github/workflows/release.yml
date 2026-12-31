@@ -74,6 +74,8 @@ jobs:
           path: |
             bbar/target/bbar-windows-x64-setup.exe
             bbar/target/bbar-windows-x64-setup.exe.sha256
+            bbar/target/bbar-windows-x64-launcher.zip
+            bbar/target/bbar-windows-x64-launcher.zip.sha256
       - name: Launch the zip in the tray and with a window
         shell: pwsh
         run: ./tools/measure.ps1

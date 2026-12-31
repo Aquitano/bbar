@@ -53,12 +53,15 @@ foreach ($file in Get-ChildItem $folder | Where-Object Extension -in '.exe', '.d
     if ($text.Contains($env:USERNAME)) { throw "$($file.Name) contains the user name." }
 }
 Compress-Archive $folder target\bbar-windows-x64.zip -Force
+# A small portable download for people who already have blood-tree or
+# don't need its file index and disk maps.
+Compress-Archive -Path "$folder\bbar.exe", "$folder\vcruntime140.dll", "$folder\LICENSE", "$folder\THIRD-PARTY.txt" -DestinationPath target\bbar-windows-x64-launcher.zip -Force
 $version = [regex]::Match((Get-Content package.blood -Raw), '(?m)^\s*version: "([^"]+)"').Groups[1].Value
 if (-not $version) { throw 'Missing version in package.blood.' }
 & $inno /Qp "/DVersion=$version" "/DFolder=$folder" tools\bbar.iss
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Remove-Item -Recurse (Split-Path $folder)
-foreach ($file in Get-Item target\bbar-windows-x64.zip, target\bbar-windows-x64-setup.exe) {
+foreach ($file in Get-Item target\bbar-windows-x64.zip, target\bbar-windows-x64-launcher.zip, target\bbar-windows-x64-setup.exe) {
     $hash = (Get-FileHash $file).Hash.ToLowerInvariant()
     Set-Content "$file.sha256" "$hash  $($file.Name)" -NoNewline
     $file

@@ -37,6 +37,8 @@ irm https://raw.githubusercontent.com/Aquitano/bbar/main/install.ps1 | iex
 
 It needs no administrator rights. bbar then waits in the tray and starts with Windows, which you can turn off in Settings. You can also download [the installer](https://github.com/Aquitano/bbar/releases/latest/download/bbar-windows-x64-setup.exe), or a zip from the [latest release](https://github.com/Aquitano/bbar/releases/latest) that runs without installing.
 
+The smaller `bbar-windows-x64-launcher.zip` leaves out blood-tree. Choose it if you already have blood-tree on PATH or don't need file search and disk maps.
+
 On an Apple silicon Mac with macOS 14.4 or later, run this in Terminal. The same line installs updates later.
 
 ```sh
