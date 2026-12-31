@@ -221,6 +221,15 @@ test "wide clipboard lines wrap, scroll with the trackpad and reset on the next 
         l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
         assert std.text.join(l.preview_lines, "") == long
         for line in l.preview_lines { assert line.len() <= 29 }
+        // One notch and its fractional messages should cancel exactly.
+        l.win_wheel(501, 120)
+        l.win_wheel(501, -60)
+        assert l.preview_top == 29
+        l.win_wheel(501, -60)
+        assert l.preview_top == 0
+        for _i in 0..120 { l.win_wheel(501, 1) }
+        assert l.preview_top == 57
+        l.win_wheel(501, -120)
         l.wheel(501, 9, true)
         let frame = l.frame(true)
         let rows = [op.box for op in frame.ops if op.text == l.preview_lines[0]]
@@ -303,6 +312,18 @@ test "only clicking Actions animates the card and its controls stay put" {
         let _ = l.frame_at(true, 0)
         l.hide()
         assert l.motion.next == 0
+    }
+}
+
+test "a partial Windows wheel message preserves the rest of the preceding full turn" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        l.motion.enabled = true
+        l.win_wheel(50, 120)
+        let t = l.motion.scroll.start
+        l.win_wheel(50, 60)
+        let _ = l.frame_at(true, t + 200)
+        assert l.top == 180 && l.hit(120, 85) == .Row(4)
     }
 }
 

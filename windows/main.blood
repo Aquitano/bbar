@@ -253,6 +253,24 @@ priv fn signed_word(x: u64) -> i32 {
     if v > 32767 { v - 65536 } else { v }
 }
 
+/// A Windows notch is 120 units for three lines. A high-resolution wheel
+/// can deliver the same movement in several messages, down to one unit.
+pub fn Launcher.win_wheel(mut l: Launcher, x: i32, delta: i32) {
+    if delta % 120 == 0 { l.wheel(x, delta / 120 * 3); return }
+    let line = if l.session.panel.is_some() { 36 } else if l.preview_at(x) { PREVIEW_LINE } else { LINE }
+    let scaled = l.wheel_fraction + delta * line
+    l.wheel_fraction = scaled % 40
+    let pixels = scaled / 40
+    // Add a partial turn to the moving target. Do not lose the unpainted
+    // part of the previous notch, or ease a direct change of direction.
+    if line == LINE && l.motion.scroll.at(now_ms()) * pixels < 0 {
+        l.cancel_pointer()
+        l.top += pixels
+        l.clamp_scroll()
+        l.dirty = true
+    } else { l.wheel(x, pixels, true) }
+}
+
 priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
     // Wheel and pointer messages use screen coordinates, mouse events use client coordinates.
@@ -334,11 +352,7 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
                 else { ui.l.drag(x, y) }
             }
         }
-        0x20A if ui.l.shown => {
-            let delta = -signed_word(msg.wp >> 16)
-            if delta % 120 == 0 { ui.l.wheel(x, delta / 120 * 3) }
-            else { ui.l.wheel(x, delta, true) }
-        }
+        0x20A if ui.l.shown => ui.l.win_wheel(x, -signed_word(msg.wp >> 16))
         _ => return false
     }
     true
