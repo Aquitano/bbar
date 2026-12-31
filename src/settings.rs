@@ -1086,6 +1086,7 @@ mod tests {
     fn click(rt: &mut Runtime<State>, key: &str) {
         let [x, y, w, h] = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
             .unwrap_or_else(|| panic!("missing {key}")).rect;
+        assert!(y + h <= SIZE.1, "{key} is below the window");
         rt.pointer_down(x + w * 0.5, y + h * 0.5);
         rt.pointer_up(x + w * 0.5, y + h * 0.5);
         rt.frame(0.1);
@@ -1133,7 +1134,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = window(dir.path());
         draft(&mut rt);
-        click(&mut rt, "go-web");
+        click(&mut rt, "go-timers");
         click(&mut rt, "back");
         click(&mut rt, "save");
         rt.state.finish_saving();
