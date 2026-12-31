@@ -266,8 +266,8 @@ pub(super) fn view(s: &State, w: &Window, cx: &mut Cx<State>) -> El {
     if let Some(film) = &first.film && !reduced {
         stage = film.draw(stage, first.now, (width, height));
     }
-    stage = stage.child(el().key("ground").absolute(0.0, height * 0.48).size(width, height * 0.52)
-        .linear_gradient(std::f32::consts::PI, [(0.0, black().alpha(0.0)), (0.44, black().alpha(0.78)), (1.0, black())]))
+    stage = stage.child(el().key("ground").absolute(0.0, height * 0.55).size(width, height * 0.45)
+        .linear_gradient(std::f32::consts::PI, [(0.0, black().alpha(0.0)), (0.40, black().alpha(0.72)), (1.0, black().alpha(0.96))]))
         .child(el().key("drag").absolute(0.0, 0.0).size(width, BAND).window_drag());
     if !wait {
         let age = first.now - first.entered;
@@ -374,7 +374,7 @@ fn exercise(s: &State, w: &Window, first: &First, scale: f32, width: f32, height
         let amount = if first.reduced == Some(true) { 1.0 } else { ease((age - delay) / 0.32) };
         item.opacity(amount * opacity).offset(0.0, (1.0 - amount) * 10.0)
     };
-    let text_y = height * 0.58;
+    let text_y = height * 0.605;
     let mut body = col().key(format!("exercise-{step}")).absolute(40.0, text_y).w(width - 80.0).gap(4.0)
         .child(reveal(text(title.to_owned()).font(TITLE).color(white()).truncate(), 0.0));
     if !line.is_empty() { body = body.child(reveal(text(line.to_owned()).font(LINE).color(white().alpha(0.68)).truncate(), 0.05)); }
@@ -383,7 +383,8 @@ fn exercise(s: &State, w: &Window, first: &First, scale: f32, width: f32, height
     }));
     let name = if step == 4 { "Done" } else if offer { "Turn on" } else { "Continue" };
     let footer = row().absolute(40.0, height - (height * 0.11).max(56.0)).w(width - 80.0).h(40.0).center_y()
-        .child(row().w(0.0).grow(1.0).child(action_button("skip", "Skip", false, finish)))
+        // Its word, not its edge, stands under the title.
+        .child(row().w(0.0).grow(1.0).offset(-12.0, 0.0).children((step < 4).then(|| action_button("skip", "Skip", false, finish))))
         .child(dots)
         .child(row().w(0.0).grow(1.0).gap(8.0).center_y().child(spacer())
             .children(offer.then(|| action_button("later", "Not now", false, advance)))
