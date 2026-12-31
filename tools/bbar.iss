@@ -34,7 +34,7 @@ Name: autostart; Description: "Start bbar with Windows"; Check: IsNew
 Type: files; Name: "{app}\bbar_core.dll"
 
 [Files]
-Source: "{#Folder}\fonts\Inter-*.ttf"; DestDir: "{app}\fonts"; Flags: ignoreversion
+Source: "{#Folder}\Inter.ttc"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Folder}\*"; DestDir: "{app}"; Excludes: "\assets,\README.md"; Flags: ignoreversion
 
 [Icons]

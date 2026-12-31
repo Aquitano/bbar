@@ -17,8 +17,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $folder = if ($Portable) { "$PWD\dist" } else { "$PWD\target\package-$([guid]::NewGuid())\bbar" }
 New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item target\bbar.exe $folder -Force
-New-Item -ItemType Directory -Force "$folder\fonts" | Out-Null
-Copy-Item assets\fonts\Inter-*.ttf "$folder\fonts" -Force
+Copy-Item assets\Inter.ttc $folder -Force
 
 # The separate blood-tree release predates ef503bd's fix for losing settings
 # on forced shutdown. Use exactly the three companion files shipped in bbar
@@ -63,7 +62,7 @@ foreach ($file in Get-ChildItem $folder | Where-Object Extension -in '.exe', '.d
 Compress-Archive $folder target\bbar-windows-x64.zip -Force
 # A small portable download for people who already have blood-tree or
 # don't need its file index and disk maps.
-Compress-Archive -Path "$folder\bbar.exe", "$folder\fonts", "$folder\vcruntime140.dll", "$folder\LICENSE", "$folder\THIRD-PARTY.txt" -DestinationPath target\bbar-windows-x64-launcher.zip -Force
+Compress-Archive -Path "$folder\bbar.exe", "$folder\Inter.ttc", "$folder\vcruntime140.dll", "$folder\LICENSE", "$folder\THIRD-PARTY.txt" -DestinationPath target\bbar-windows-x64-launcher.zip -Force
 $version = [regex]::Match((Get-Content package.blood -Raw), '(?m)^\s*version: "([^"]+)"').Groups[1].Value
 if (-not $version) { throw 'Missing version in package.blood.' }
 & $inno /Qp "/DVersion=$version" "/DFolder=$folder" tools\bbar.iss

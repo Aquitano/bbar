@@ -34,7 +34,7 @@ try {
     Expand-Archive target\bbar-windows-x64.zip "$root\full"
     Expand-Archive target\bbar-windows-x64-launcher.zip "$root\launcher"
     if (Test-Path "$root\launcher\blood-tree.exe") { throw 'The launcher zip includes the indexer.' }
-    if ((Get-ChildItem "$root\launcher\fonts\Inter-*.ttf").Count -ne 3) { throw 'Missing fonts in the launcher zip.' }
+    if (-not (Test-Path "$root\launcher\Inter.ttc")) { throw 'Missing fonts in the launcher zip.' }
     $env:BBAR_CURRENT = "$root\launcher\bbar.exe"
     if ((Get-FileHash $env:BBAR_CURRENT).Hash -ne (Get-FileHash "$root\full\bbar\bbar.exe").Hash) {
         throw 'The zips contain different launcher builds.'

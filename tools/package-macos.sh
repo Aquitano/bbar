@@ -14,7 +14,7 @@ app=dist/bbar.app
 rm -rf "$app" dist/bbar-macos.zip*
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/bbar "$app/Contents/MacOS/"
-cp -R assets/fonts "$app/Contents/Resources/"
+cp assets/Inter.ttc "$app/Contents/Resources/"
 cp LICENSE THIRD-PARTY.txt "$app/Contents/Resources/"
 sips -s format icns assets/icon.png --out "$app/Contents/Resources/icon.icns" >/dev/null
 cat > "$app/Contents/Info.plist" <<PLIST

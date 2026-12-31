@@ -19,7 +19,7 @@ function Get-Bbar {
 Invoke-Silent "$PSScriptRoot\..\target\bbar-windows-x64-setup.exe"
 $first = Get-Bbar
 if ((Get-ItemProperty $start).'dev.aquitano.bbar' -ne "`"$folder\bbar.exe`" --background") { throw 'bbar does not start with Windows.' }
-if ((Get-ChildItem "$folder\fonts\Inter-*.ttf").Count -ne 3) { throw 'The launcher fonts are missing.' }
+if (-not (Test-Path "$folder\Inter.ttc")) { throw 'The launcher fonts are missing.' }
 if (-not (Test-Path "$folder\blood-tree.exe")) { throw 'blood-tree is missing.' }
 
 Remove-ItemProperty $start 'dev.aquitano.bbar'
