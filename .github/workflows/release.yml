@@ -14,7 +14,8 @@ jobs:
       matrix:
         os: [windows-2025, macos-26]
         build:
-          - { ref: '7b8df65591878eb19dcb5537638fd15ea8966f54', label: 'clipboard-base', first: 'latest', second: 'failed-clear' }
+          - { ref: '11574d8c34da67ab9461bbd00492aa62aaf5b352', label: 'clipboard-copy', first: 'latest', second: 'failed-clear' }
+          - { ref: '96581ca8f4f440f89035a8a3685249e5c4bd29fe', label: 'clipboard-clear', first: 'latest', second: 'failed-clear' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
