@@ -68,6 +68,7 @@ pub struct MacCanvas {
     icons: Vec<MacIcon> = []
     scale: f64 = 2.0
     preview: u64 = 0
+    shadow: u64 = 0
     name: str = ""
     width: i32 = 0
     height: i32 = 0
@@ -76,6 +77,7 @@ pub struct MacCanvas {
 pub fn MacCanvas.close(mut c: MacCanvas) needs { Cocoa } {
     for icon in c.icons { if icon.image != 0 { Cocoa.drop(obj(icon.image)) } }
     if c.preview != 0 { Cocoa.drop(obj(c.preview)) }
+    if c.shadow != 0 { Cocoa.drop(obj(c.shadow)) }
     c = MacCanvas {}
 }
 
@@ -92,6 +94,7 @@ pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Kit,
 
 pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Launcher, jobs: Jobs) needs { Kit, Cocoa } {
     if scale != c.scale { c.close(); c.scale = scale }
+    if frame.actions && c.shadow == 0 { c.shadow = mac_raster(shadow_mask(), MASK, MASK.to_u64()) }
     if c.icons.len() >= 192 {
         let old = std.mem.take(mut c.icons)
         std.Vec.drain_with(move old, { move icon =>
@@ -135,6 +138,12 @@ priv fn MacCanvas.draw(c: MacCanvas) needs { Kit, Cocoa } {
             }
             .Unclip => Kit.restore_state(Kit.graphics_type())
             .Fill => mac_fill(op.box, op.color, op.radius, if op.box == rect(0, 0, WIDTH, HEIGHT) { 0.72 } else { 1.0 })
+            .Shadow => if c.shadow != 0 {
+                card_shadow(op.box, { source, dest =>
+                    let from_rect = rect(source.x, MASK - source.y - source.h, source.w, source.h)
+                    Kit.paint_image(obj(c.shadow), ns_rect(dest), ns_rect(from_rect), 2, 1.0, true, 0)
+                })
+            }
             .Shade => mac_fill(op.box, 0, 0, op.color.to_f64() / 255.0)
             .Text => mac_label(op)
             .Icon | .Glyph => {

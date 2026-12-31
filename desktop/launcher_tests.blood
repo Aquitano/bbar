@@ -170,3 +170,12 @@ test "a precision scroll follows the fingers and only the visible part of a row 
         assert l.hit(64, 80) == .Row(2) && l.motion.next == 0
     }
 }
+
+test "files with a shared name and a long path still show the distinguishing folder" {
+    let path = "/Users/Sam/Documents/Client projects/Archived contracts/2026/Porto"
+    let op = Ink { kind: .Text, box: rect(52, 0, 620, 40), path: true, text: "W".repeat(90), detail: path }
+    let runs = op.runs { text, _size, _bold => std.text.grapheme_count(text).to_i32() * 8 }
+    assert runs.len() == 2 && runs[0].text.ends_with("…")
+    assert runs[1].text.starts_with("/Users") && runs[1].text.ends_with("/2026/Porto")
+    assert runs[1].box.x + runs[1].box.w <= op.box.x + op.box.w
+}

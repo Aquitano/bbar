@@ -129,7 +129,7 @@ pub fn theme(dark: bool) -> Theme {
 }
 
 @derive(Copy, std.Eq)
-pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade, Clip, Unclip }
+pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade, Shadow, Clip, Unclip }
 
 @derive(Copy, std.Eq)
 pub enum Align { Left, Center, Right }
@@ -147,6 +147,7 @@ pub struct Ink {
     detail: str = ""
     secondary: u32 = 0
     tag: str = ""
+    path: bool = false
 }
 
 pub struct Frame {
@@ -263,7 +264,8 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     }
     f.ops.push(Ink { kind: .Text, box: rect(52, y, right - 52, LINE),
         text: if marked.is_empty() { r.title.clone() } else { marked.clone() },
-        bold: r.kind != "file" && r.kind != "folder", color: if marked.is_empty() { t.text } else { t.secondary },
+        path: r.kind == "file" || r.kind == "folder", bold: r.kind != "file" && r.kind != "folder",
+        color: if marked.is_empty() { t.text } else { t.secondary },
         highlight: t.text, detail: if width == WIDTH { r.detail.clone() } else { "" }, secondary: weak, tag: r.tag.clone() })
 }
 
@@ -328,6 +330,7 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     f.hits.clear()
     let shade = if t.background == 0x1C1C1C { 102u32 } else { 26u32 }
     f.ops.push(Ink { kind: .Shade, box: rect(0, 0, WIDTH, HEIGHT), color: shade * (12 - rise.to_u32()) / 12 })
+    f.ops.push(Ink { kind: .Shadow, box: card })
     f.fill(card, t.edge, 12)
     f.fill(rect(left + 1, card.y + 1, w - 2, card.h - 2), t.panel, 11)
     f.text(rect(left + 14, y + 3 + rise / 2, w - 28, 34), f.selected, t.weak, 12, .Left, true)

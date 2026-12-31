@@ -45,6 +45,7 @@ pub extern service Draw {
     fn font(height: i32, width: i32, degrees: i32, angle: i32, weight: i32, italic: u32, underline: u32, strike: u32,
         charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr family: [u16]) -> u64 = "CreateFontW"
     fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn font_name(dc: u64, size: i32, @ptr mut name: [u16]) -> i32 = "GetTextFaceW"
     fn text_color(dc: u64, c: u32) -> u32 = "SetTextColor"
     fn back_color(dc: u64, c: u32) -> u32 = "SetBkColor"
     fn measure(dc: u64, @ptr text: [u16], n: i32, mut result: Extent) -> i32 = "GetTextExtentPoint32W"
@@ -77,6 +78,7 @@ pub struct Canvas {
     bitmap: u64 = 0
     previous: u64 = 0
     scratch: u64 = 0
+    shadow: u64 = 0
     inter: bool = false
     fonts: Vec<Face> = []
     glyphs: Vec<Glyph> = []
@@ -93,6 +95,7 @@ pub fn Canvas.close(mut c: Canvas) needs { Windows } {
     let _ = Draw.dispose(c.scratch)
     let _ = Draw.delete(c.bitmap)
     if c.bg != 0 { let _ = Draw.delete(c.bg) }
+    if c.shadow != 0 { let _ = Draw.delete(c.shadow) }
     for f in c.fonts { let _ = Draw.delete(f.handle) }
     for g in c.glyphs { let _ = Draw.delete(g.bitmap) }
     for item in c.icons { item.close() }
@@ -239,6 +242,17 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
             .Glyph => {
                 let bitmap = c.glyph(op.text, w, op.color)
                 c.stamp(bitmap, r)
+            }
+            .Shadow => {
+                if c.shadow == 0 { c.shadow = c.rgba(shadow_mask(), MASK) }
+                if c.shadow == 0 { continue }
+                let old = Draw.select(c.scratch, c.shadow)
+                card_shadow(op.box, { source, dest =>
+                    let d = dest.device(c.density)
+                    let _ = Draw.blend(c.dc, d.left, d.top, d.right - d.left, d.bottom - d.top,
+                        c.scratch, source.x, source.y, source.w, source.h, 0x01FF0000)
+                })
+                let _ = Draw.select(c.scratch, old)
             }
             .Shade => {
                 // AlphaBlend cannot use the scratch DC's default monochrome bitmap.

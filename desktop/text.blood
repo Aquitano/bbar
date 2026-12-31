@@ -19,13 +19,37 @@ pub fn panel_fonts(program: str) -> Vec<str> needs { std.sys.Env } {
 /// highlights, aliases and details on the same baseline on both platforms.
 pub struct Run { text: str, box: Rect, size: i32, bold: bool, color: u32 }
 
-priv fn fit(text: str, width: i32, size: i32, bold: bool, measure: |str, i32, bool| -> i32 from { measure }) -> str {
-    if width <= 0 { return "" }
-    if measure(text, size, bold) <= width { return text.clone() }
+priv fn fit(text: str, width: i32, size: i32, bold: bool, path: bool,
+    measure: |str, i32, bool| -> i32 from { measure }) -> (str, i32) {
+    if width <= 0 || text.is_empty() { return ("", 0) }
+    let full = measure(text, size, bold)
+    if full <= width { return (text.clone(), full) }
     let room = width - measure("…", size, bold)
-    if room < 1 { return "" }
-    let end = fitting_end(text, 0, text.len(), room, size, bold, measure)
-    "${text[0..end]}…"
+    if room < 1 { return ("", 0) }
+    let end = fitting_end(text, 0, text.len(), if path { room / 3 } else { room }, size, bold, measure)
+    let short = "${text[0..end]}…"
+    // The parent directory distinguishes files with the same name. Keep
+    // more of the end of the path, even if the home directory is long.
+    if path {
+        let start = end
+        let limit = text.len()
+        let left = width - measure(short, size, bold)
+        while start < limit {
+            let mid = (start + limit) / 2
+            let at = text.floor_char_boundary(mid)
+            if measure(text[at..text.len()].clone(), size, bold) <= left { limit = mid }
+            else { start = mid + 1 }
+        }
+        let at = text.len()
+        while at > start {
+            let prev = std.text.prev_grapheme(text, at)
+            if prev < start { break }
+            at = prev
+        }
+        short.push(text[at..text.len()])
+    }
+    let w = measure(short, size, bold)
+    (move short, w)
 }
 
 /// Find the last whole grapheme that fits, using the same measurement as
@@ -80,8 +104,8 @@ pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> V
     if r.h == 96 && op.align == .Center {
         while size > 15 && measure(raw, size, op.bold) > r.w { size -= 2 }
     }
-    let title = fit(raw, r.w, size, op.bold, measure)
-    let w = measure(title, size, op.bold)
+    let limit = if op.path { std.num.min(r.w, 420) } else { r.w }
+    let (title, w) = fit(raw, limit, size, op.bold, false, measure)
     let x = r.x + match op.align { .Left => 0, .Center => (r.w - w) / 2, .Right => r.w - w }
     if raw != text && raw == title && op.highlight != 0 {
         let on = false
@@ -98,11 +122,10 @@ pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> V
         x += w
     }
     for pair in [(op.tag.clone(), 12i32), (op.detail.clone(), 13i32)] {
-        let room = r.x + r.w - x - 10
+        let room = r.x + r.w - x - 12
         if room < 16 || pair.0.is_empty() { continue }
-        let sub = fit(pair.0, room, pair.1, false, measure)
-        let width = measure(sub, pair.1, false)
-        x += 10
+        let (sub, width) = fit(pair.0, room, pair.1, false, op.path && pair.1 == 13, measure)
+        x += 12
         list.push(Run { text: sub, box: rect(x, r.y, width, r.h), size: pair.1, bold: false, color: op.secondary })
         x += width
     }

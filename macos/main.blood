@@ -159,7 +159,12 @@ priv fn MacUI.edited(mut ui: MacUI) needs { Mac } {
 priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     ui.l.wrap_preview { text, size, bold => mac_width(text, size, bold) }
     let frame = ui.l.frame(ui.dark)
-    if !ui.visible || ui.actions != frame.actions || ui.hint != frame.hint {
+    let restyle = ui.actions != frame.actions || ui.hint != frame.hint
+    // AppKit's field editor caches the font and attributed placeholder.
+    // Reattach it when switching between the two search fields.
+    let refocus = ui.visible && restyle && !ui.composing()
+    if refocus { Kit.end_editing(ui.panel, ui.field) }
+    if !ui.visible || restyle {
         let r = frame.field
         Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 2, r.w, r.h)))
         let size = if frame.actions { 14i32 } else { 18i32 }
@@ -171,9 +176,10 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
         ui.actions = frame.actions
     }
     Kit.text_color(ui.field, mac_color(frame.theme.text))
-    if !ui.composing() && ui.current_text() != frame.query {
+    if refocus || (!ui.composing() && ui.current_text() != frame.query) {
         let query = ns(frame.query)
         Kit.set_text(ui.field, query)
+        if refocus { ui.focus() }
         let editor = Kit.editor(ui.field)
         if editor != 0 { Kit.select_range(obj(editor), MRange { location: Cocoa.length(query) }) }
     }

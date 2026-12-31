@@ -159,6 +159,7 @@ pub extern service Kit {
     @objc("setContentView:") fn content(o: Obj, view: Obj)
     @objc("setFrameOrigin:") fn origin(o: Obj, move pt: MPoint)
     @objc("backingScaleFactor") fn scale(o: Obj) -> f64
+    @objc("endEditingFor:") fn end_editing(o: Obj, field: Obj)
     @objc("makeFirstResponder:") fn focus(o: Obj, view: Obj) -> bool
     @objc("makeKeyAndOrderFront:") fn show(o: Obj, sender: u64)
     @objc("orderFrontRegardless") fn front(o: Obj)

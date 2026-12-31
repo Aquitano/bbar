@@ -199,7 +199,7 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
     if old_action_top != l.action_top { l.motion.focus = Shift {} }
     else if (event == "key" || event == "held") && rows == l.session.rows.len() && actions == l.session.panel.is_some() {
         l.navigate(previous, old_top, old_action)
-    } else if previous != l.session.at || event == "select" || event == "select-action" { l.motion.focus = Shift {} }
+    } else if previous != l.session.at || event == "select" { l.motion.focus = Shift {} }
     used
 }
 
