@@ -470,10 +470,14 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
         let title = title.to_owned();
         notice = notice.child(button("undo-remove", "Undo", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("undo-remove", &title, "", tx)));
     }
-    list.child(spacer()).child(notice).child(entry("steps", "flag", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| {
-        open_page(s, "general", tx);
-        s.set("step", "", "1", tx);
-    }))
+    // Only for those who work on bbar. Everybody else sees them once.
+    let steps = cfg!(debug_assertions).then(|| {
+        entry("steps", "flag", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| {
+            open_page(s, "general", tx);
+            s.set("step", "", "1", tx);
+        })
+    });
+    list.child(spacer()).child(notice).children(steps)
 }
 
 /// A card for each heading.
