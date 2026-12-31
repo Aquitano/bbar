@@ -40,6 +40,7 @@ pub struct Launcher {
     action_query: str = ""
     // Scroll target in points. Trackpads can stop between two rows.
     top: i32 = 0
+    painted_top: i32 = 0
     wheel_remainder: i32 = 0
     motion: Motion = Motion {}
     action_top: i32 = 0
@@ -125,7 +126,7 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
     let actions = l.session.panel.is_some()
     let rows = l.session.rows.len()
     // A reply only requests a scroll when it kept the chosen row but moved it.
-    let bottom: Option<i32> = if event == "apps" || event == "files" { l.selected_bottom() } else { .None }
+    let bottom: Option<i32> = if event == "apps" || event == "files" { .Some(l.selected_bottom()) } else { .None }
     let effects = l.session.on(event, text, now)
     let reset = event == "typed" || event == "hidden"
     let navigate = event == "key" || event == "held" || event == "typed-action" || event == "select"
@@ -338,6 +339,11 @@ pub fn Launcher.point(mut l: Launcher, x: i32, y: i32) {
 
 pub fn Launcher.press(mut l: Launcher, x: i32, y: i32) {
     l.cancel_pointer()
+    // The hit rectangles describe the last paint, even between wheel frames.
+    if l.motion.scroll.by != 0 {
+        l.top = l.painted_top
+        l.motion.scroll = Shift {}
+    }
     l.point(x, y)
     l.held = l.hover.is_some()
 }

@@ -131,6 +131,24 @@ test "a late app keeps the chosen file in place as far as the list can scroll" {
     }
 }
 
+test "a late match does not bring back a heading scrolled above the chosen file" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "note")
+        let files = ""
+        for i in 0..12u64 { files.push("/note$i.txt\n") }
+        l.reply(Effect { name: "files", a: files, generation: l.generation })
+        assert l.key("down", false) && l.key("up", false)
+        l.wheel(120, 60, true)
+        let selected = l.frame(true).selected
+        assert l.hit(120, 80) == .Row(0) && l.hit(120, 85) == .Row(1)
+        l.reply(Effect { name: "apps", a: "pad\tNotepad\tnotepad.exe\n" })
+        assert l.frame(true).selected == selected && l.hit(120, 80) == .Row(l.session.at)
+        assert l.hit(120, 85) == .Row(l.session.at + 1)
+    }
+}
+
 test "late files cannot take a click intended for a chosen web search" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = app_list()
@@ -310,6 +328,24 @@ test "a precision scroll follows the fingers and only the visible part of a row 
         l.wheel(50, 1)
         let _ = l.frame(true)
         assert l.hit(64, 80) == .Row(2) && l.motion.next == 0
+    }
+}
+
+test "a press stops the wheel on the visible row until release" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        l.motion.enabled = true
+        l.wheel(50, 3)
+        let t = l.motion.scroll.start
+        let _ = l.frame_at(true, t + 30)
+        let row = l.hit(120, 125)
+        assert row is .Row(_)
+        l.pending.clear()
+        l.press(120, 125)
+        let _ = l.frame_at(true, t + 160)
+        assert l.held && l.hit(120, 125) == row && l.motion.next == 0
+        l.release(120, 125)
+        assert row == .Row(l.session.at) && l.pending[1].name == "run"
     }
 }
 
