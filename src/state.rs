@@ -433,7 +433,7 @@ impl State {
     }
 
     /// The hotkey of bbar. The settings can wait for it, too.
-    fn on_hotkey(&mut self, tx: &mut Tx) {
+    pub(crate) fn on_hotkey(&mut self, tx: &mut Tx) {
         match &mut self.settings {
             Some(window) if !window.settings.records.is_empty() && window.settings.records != "add-app" => {
                 // Releasing the hotkey must not record its modifiers as a second attempt.
@@ -441,7 +441,7 @@ impl State {
                 let keys = window.settings.hotkey.clone();
                 self.set("key", "", &keys, tx);
             }
-            Some(window) if window.settings.step == 1 && window.is_in_front => self.set("tried", "", "", tx),
+            Some(window) if window.is_in_front && (window.settings.step == 1 || window.first.as_ref().is_some_and(|f| f.falling())) => settings::first::press(self, tx),
             _ if is_shown() => self.hide(tx),
             _ => self.show(tx),
         }

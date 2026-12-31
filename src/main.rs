@@ -136,10 +136,15 @@ fn window_options() -> WindowOptions {
 }
 
 fn main() {
-    // As `cpu_first` in `app`, but for the settings window, too, which has no such option. With the graphics driver bbar
-    // took 270 MB while that was open, and 212 MB after it. Without it 56 MB and 40 MB.
-    // SAFETY: no other thread is running yet.
-    unsafe { std::env::set_var(DRAWS_ON, "only") };
+    // Shared windows have no cpu_first option. Only the first steps need video surfaces.
+    // Debug builds can replay them from Settings.
+    let data = folder();
+    let settings = std::fs::read_to_string(data.join("settings.txt"));
+    let new = settings.as_ref().map_or_else(|_| !data.join("bbar.txt").exists(), |s| s.lines().any(|line| line == "setup\topen"));
+    if !new && !cfg!(debug_assertions) {
+        // SAFETY: no other thread is running yet.
+        unsafe { std::env::set_var(DRAWS_ON, "only") };
+    }
     // A debug build runs beside the installed program, and without a window when Rune's `--script` asks for that.
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;

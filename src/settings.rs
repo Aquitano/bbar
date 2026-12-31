@@ -2,6 +2,9 @@
 //!
 //! What there is to set comes from `core/settings.blood`. Here is only how it looks and where the user is in it.
 
+mod film;
+pub(crate) mod first;
+
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -44,6 +47,7 @@ struct Editor {
 }
 
 pub struct Window {
+    pub(crate) first: Option<Box<first::First>>,
     pub settings: Settings,
     page: String,
     query: TextEdit,
@@ -154,11 +158,14 @@ impl Window {
             altgr: crate::typist::uses_altgr(),
             back: Vec::new(), forward: Vec::new(), drafts: HashMap::new(), confirm: None,
             results: matches(&settings, ""),
+            first: (settings.step != 0).then(|| Box::new(first::First::new())),
             settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0,
         }
     }
 
     pub fn refresh(&mut self, settings: Settings) {
+        if settings.step == 0 { self.first = None; }
+        else if self.first.is_none() { self.first = Some(Box::new(first::First::new())); }
         self.settings = settings;
         self.results = matches(&self.settings, &self.query.text);
     }
@@ -198,7 +205,7 @@ pub fn spec() -> SharedWindowSpec<State> {
         .min_size((760.0, 520.0))
         .centered()
         .titlebar(Titlebar::new(BAND))
-        .poll(|s, _, tx| s.poll(tx))
+        .poll(|s, t, tx| s.poll(tx) | first::poll(s, t, tx))
         .on_window_event(record_side)
         .on_key_capture(on_key)
         .on_mods(|s, held, tx| {
@@ -287,6 +294,8 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             open_page(s, &page, tx);
             tx.focus(format!("go-{page}"), true);
         }
+        "enter" if window.first.as_ref().is_some_and(|f| f.falling()) => first::press(s, tx),
+        "enter" if window.settings.step == 1 => return false,
         // Unless the keyboard has gone to something else, which a press of the mouse on it does not mean.
         "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => go_on(s, tx),
         _ => return false,
@@ -384,12 +393,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.focus_ring(1.5, 1.0, t.accent);
     let scale = cx.env().scale;
     let Some(window) = &s.settings else { return el().fill(t.background) };
-    let content = if window.settings.step > 0 {
-        first_steps(s, window, scale, &t)
-    } else {
-        let page = if window.settings.records == "add-app" { picker(window, scale, &t, dark) } else { pages(s, window, scale, &t) };
-        layout(window, page, &t)
-    };
+    if window.first.is_some() {
+        cx.caption_color(Color::srgb(0xf6f1ef));
+        cx.focus_ring(1.5, 1.0, Color::srgb(0xe5534b));
+        return first::view(s, window, cx);
+    }
+    let page = if window.settings.records == "add-app" { picker(window, scale, &t, dark) } else { pages(s, window, scale, &t) };
+    let content = layout(window, page, &t);
     el().w_full().h_full().fill(t.background).child(content)
 }
 
@@ -1101,6 +1111,24 @@ mod tests {
         rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::NONE });
         rt.frame(0.1);
         assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("edit-keyword")));
+    }
+
+    #[test]
+    fn the_first_shortcut_starts_the_fall_and_the_second_skips_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        rt.update(|s, tx| s.set("step", "", "1", tx));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_eq!(rt.state.settings.as_ref().unwrap().settings.step, 1);
+        rt.update(State::on_hotkey);
+        let w = rt.state.settings.as_ref().unwrap();
+        assert!(w.first.as_ref().unwrap().falling(), "step {}", w.settings.step);
+        assert!(!state::is_shown());
+        rt.update(State::on_hotkey);
+        let w = rt.state.settings.as_ref().unwrap();
+        assert_eq!(w.settings.step, 2);
+        assert!(!w.first.as_ref().unwrap().falling());
     }
 
     #[test]
