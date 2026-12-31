@@ -134,8 +134,8 @@ priv fn history(mut l: Launcher) -> bool needs { std.sys.Fs, std.sys.Clock, std.
 }
 
 priv fn cases() -> Vec<str> {
-    ["empty", "single", "preview-start", "preview", "preview-end", "thousand", "office",
-     "prior", "late", "confirm", "moved", "settings", "no-action"]
+    ["empty", "single", "preview-start", "preview", "preview-end", "thousand", "quiet-start", "quiet", "wheelpress", "owner", "office",
+     "action-start", "action-drag", "prior", "late", "confirm", "moved", "settings", "no-action"]
 }
 
 priv fn sample(mut l: Launcher, name: str, apps: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -166,6 +166,42 @@ priv fn sample(mut l: Launcher, name: str, apps: str) -> bool needs { std.sys.Fs
             let _ = l.key("end", false)
             if l.session.rows.len() < 100 { return false }
         }
+        "quiet-start" => {
+            let _ = l.send("back")
+            let _ = l.send("typed", "field notes")
+            let files = ""
+            for item in ["Alfama", "Graça", "Cascais", "Belém", "Sintra", "Ajuda", "Bairro Alto", "Estrela", "Chiado", "Baixa", "Praça do Comércio", "Marvila", "Alcântara", "Santos", "Monsanto", "Rossio"] {
+                let path = "/Users/Sam/Documents/Lisbon/Field notes — $item.md\n"
+                files.push(if is_mac() { path.clone() } else { path.replace("/Users", "C:/Users").replace("/", "\\") })
+            }
+            let _ = l.send("files", files)
+            if l.session.rows.len() < 12 { return false }
+        }
+        "quiet" => ()
+        "wheelpress" => {
+            l.motion.enabled = true
+            l.wheel(120, 3)
+            let _ = l.frame_at(true, l.motion.scroll.start + 30)
+            l.press(120, 125)
+            l.motion.scroll.start = now_ms() - 150
+            l.dirty = true
+        }
+        "owner" => {
+            l.cancel_pointer()
+            let _ = l.send("typed", "running programs")
+            let _ = l.key("enter", false)
+            let _ = l.send("processes", "port\t3000\t/bin/node\tNode.js\n")
+            let _ = l.frame(true)
+            l.press(120, 125)
+            let _ = l.send("processes", "port\t3000\t/bin/python\tPython\n")
+            let _ = l.frame(true)
+            l.release(120, 125)
+            // Test only the confirmation text. No process action may reach the OS.
+            l.pending.clear()
+            l.alarm = 0
+            l.pressed_at = 0
+            l.dirty = true
+        }
         "office" => {
             let _ = l.send("back")
             let _ = l.send("typed", "launch kit")
@@ -176,7 +212,14 @@ priv fn sample(mut l: Launcher, name: str, apps: str) -> bool needs { std.sys.Fs
             }
             let _ = l.send("files", files)
         }
+        "action-start" => {
+            let _ = l.send("typed", "project.txt")
+            let _ = l.send("files", if is_mac() { "/Users/Sam/Documents/project.txt\n" } else { "C:\\Users\\Sam\\Documents\\project.txt\n" })
+            let _ = l.key("ctrl+k", false)
+        }
+        "action-drag" => l.wheel(490, 18, true)
         "prior" => {
+            let _ = l.send("panel")
             let _ = l.send("typed", "note")
             let _ = l.send("apps", "pad\tNotepad\tnotepad.exe\none\tOneNote\tonenote.exe\nnotes\tNotes\tnotes.exe\nnpp\tNotepad++\tnotepad++.exe\n")
             for _i in 0..4 { let _ = l.key("down", false) }
@@ -286,6 +329,15 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
         if ui.l.session.at != 1 || Kit.editor(ui.field) == 0 || !capture_mac(ui, folder, "history") { return 55 }
         for name in cases() {
             if !sample(mut ui.l, name, apps) { std.sys.Stdio.eprintln("Failed in $name"); return 71 }
+            if name == "quiet" {
+                let prior = ui.review_events
+                for delta in [21i32, 12, 7] {
+                    ui.l.wheel(120, delta, true)
+                    post_event(0, 0)
+                    ui.iteration(jobs)
+                }
+                std.sys.Stdio.eprintln("Explicit selection events over three native frames: ${ui.review_events - prior}")
+            }
             post_event(0, 0)
             ui.iteration(jobs)
             if !capture_mac(ui, folder, name) { return 72 }
@@ -356,6 +408,14 @@ priv fn capture_windows(ui: WinUI, folder: str, name: str) -> bool needs { Windo
 priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     let _ = WinJobs.post(ui.hwnd, 0x12, 0, 0)
     ui.loop_messages(jobs)
+}
+
+priv fn send_pointer(mut ui: WinUI, jobs: Jobs, id: u32, flags: u64, x: i32, y: i32) needs { Windows } {
+    let pt = Point { x: px(x, ui.canvas.dpi), y: px(y, ui.canvas.dpi) }
+    let _ = Win.map(ui.hwnd, 0, mut pt, 1)
+    let lp = (pt.x & 65535).to_u64() | ((pt.y & 65535).to_u64() << 16)
+    let _ = WinJobs.post(ui.hwnd, id, flags, lp)
+    pump_windows(mut ui, jobs)
 }
 
 priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
@@ -461,8 +521,65 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         if ui.l.session.at != 1 || Win.focused() != ui.edit || !capture_windows(ui, folder, "history") { return 55 }
         for name in cases() {
             if !sample(mut ui.l, name, apps) { std.sys.Stdio.eprintln("Failed in $name"); return 71 }
+            if name == "quiet" {
+                let prior = ui.controls.review_events
+                for delta in [21i32, 12, 7] {
+                    ui.l.wheel(120, delta, true)
+                    pump_windows(mut ui, jobs)
+                }
+                std.sys.Stdio.eprintln("Explicit selection events over three native frames: ${ui.controls.review_events - prior}")
+            }
             pump_windows(mut ui, jobs)
             if !capture_windows(ui, folder, name) { return 72 }
+            if name == "preview-start" {
+                // -60 in the high word of wParam is half a wheel notch.
+                for _i in 0..2 { send_pointer(mut ui, jobs, 0x20A, 65476u64 << 16, 580, 170) }
+                if !capture_windows(ui, folder, "partial") { return 73 }
+                std.sys.Stdio.eprintln("Preview offset after two partial messages: ${ui.l.preview_top}")
+                ui.l.preview_top = 0
+                send_pointer(mut ui, jobs, 0x246, 0x20160007, 120, 181)
+                send_pointer(mut ui, jobs, 0x245, 0x20160007, 120, 149)
+                if !capture_windows(ui, folder, "swipe") { return 74 }
+                std.sys.Stdio.eprintln("List offset after touch drag: ${ui.l.top}")
+                send_pointer(mut ui, jobs, 0x247, 0xA0000007, 120, 149)
+                ui.l.top = 0
+                ui.l.dirty = true
+            }
+            if name == "owner" {
+                let _ = ui.l.send("processes", "port\t3000\tC:\\node.exe\tNode.js\n")
+                ui.l.alarm = 0
+                pump_windows(mut ui, jobs)
+                if ui.controls.buttons.len() != 3 || win_text(ui.controls.buttons[1]) != "Actions" { return 76 }
+                let actions = ui.controls.buttons[1]
+                let _ = ui.l.send("processes", "port\t3000\tC:\\python.exe\tPython\n")
+                ui.l.alarm = 0
+                pump_windows(mut ui, jobs)
+                // A delayed press of the old Actions control must not open Python's menu.
+                if Win.parent(actions) == ui.hwnd && win_text(actions) == "Actions" {
+                    let _ = Win.send(actions, 0xF5, 0, 0)
+                    pump_windows(mut ui, jobs)
+                }
+                std.sys.Stdio.eprintln("Stale Actions button opened replacement menu: ${ui.l.session.panel.is_some()}")
+                if !capture_windows(ui, folder, "provider") { return 77 }
+                if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+            }
+            if name == "office" {
+                let initial = ui.canvas.dpi
+                for d in [120i32, initial] {
+                    let _ = Win.set(ui.hwnd, BRUSH, 0)
+                    let _ = Win.send(ui.edit, 0x30, Draw.stock(17), 0)
+                    let _ = Win.position(ui.hwnd, 0, 0, 0, px(WIDTH, d), px(HEIGHT, d), 0x16)
+                    ui.canvas.open(ui.hwnd, d)
+                    ui.hint = ""
+                    ui.l.dirty = true
+                    pump_windows(mut ui, jobs)
+                    if d == 120 {
+                        let edge = Draw.pixel(ui.canvas.surface(), px(WIDTH, d) - 1, 200)
+                        std.sys.Stdio.eprintln("Right edge COLORREF at 125 percent: $edge")
+                        if !capture_windows(ui, folder, "dpi") { return 75 }
+                    }
+                }
+            }
         }
         let _ = ui.l.send("panel")
         let _ = ui.l.send("typed", "")
