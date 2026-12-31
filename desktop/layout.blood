@@ -83,7 +83,6 @@ pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false
         l.wheel_remainder %= step
     }
     if l.session.panel is .Some(p) {
-        l.motion.focus = Shift {}
         l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
     } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
         let visible = (FOOT - 13 - p.facts.len().to_i32() * 28 - BODY_TOP - 12) / 19
@@ -185,10 +184,8 @@ priv fn Rect.in_list(r: Rect) -> Rect {
 priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8, id: str = "") {
     let hit = if target is .Row(_) && bounds.y < FOOT { bounds.in_list() } else { bounds }
     f.hits.push(Area { bounds: hit, target, label: label.replace("\x01", ""), selected, id: id.clone() })
-    if selected {
-        if f.pose.focus == 0 || (f.actions && target is .Row(_)) { f.fill(bounds, f.theme.selected, radius) }
-    }
-    else if target == f.hover && f.pose.focus == 0 { f.fill(bounds, f.theme.hover, radius) }
+    if selected { f.fill(bounds, f.theme.selected, radius) }
+    else if target == f.hover { f.fill(bounds, f.theme.hover, radius) }
 }
 
 priv fn Frame.cap(mut f: Frame, x: i32, y: i32, width: i32, name: str, color: u32) {
@@ -335,10 +332,6 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     f.fill(rect(left + 1, card.y + 1, w - 2, card.h - 2), t.panel, 11)
     f.text(rect(left + 14, y + 3 + rise / 2, w - 28, 34), f.selected, t.weak, 12, .Left, true)
     if p.actions.is_empty() { f.text(rect(left + 14, y + 42, w - 28, 36), "No action has this name", t.weak) }
-    if f.pose.focus != 0 && p.at < p.actions.len() {
-        let row = std.num.clamp(p.at.to_i32() - top, 0, 8)
-        f.fill(rect(left + 6, y + 42 + row * 36 + f.pose.focus, w - 12, 36), t.selected, 6)
-    }
     for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
         let a = p.actions[i]
         let row = y + 42 + (i.to_i32() - top) * 36
@@ -397,11 +390,6 @@ pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
     let y = BODY_TOP - l.top - pose.scroll
     let viewport = rect(0, BODY_TOP, width, VISIBLE * LINE)
     f.ops.push(Ink { kind: .Clip, box: viewport })
-    if !actions && pose.focus != 0 && l.session.at < l.session.rows.len() {
-        let index = l.session.at
-        let line = l.session.position(index) + if l.session.heading(index) { 1 } else { 0 }
-        f.fill(rect(8, y + line * LINE + pose.focus, width - 16, LINE), t.selected, 8)
-    }
     for i in 0..l.session.rows.len() {
         if y >= BODY_TOP + VISIBLE * LINE { break }
         if l.session.heading(i) {
