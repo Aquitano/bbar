@@ -134,15 +134,15 @@ priv fn history(mut l: Launcher) -> bool needs { std.sys.Fs, std.sys.Clock, std.
 }
 
 /// Simulate a storage failure in memory, never touch a real history file.
-priv fn blocked_clear() -> Effect {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, Memory, DPAPI, Keychain } {
+priv fn blocked_clear(generation: u64) -> Effect needs { Secrets, std.sys.Clock } {
+    provide { std.sys.MemFs } {
         let v = Vault { folder: "clips" }
         let _ = try std.sys.write_text("clips", "blocked")
-        v.run(Effect { name: "forget" })
+        v.run(Effect { name: "forget", generation })
     }
 }
 
-priv fn clear_notice(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv fn clear_notice(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, Secrets, std.sys.Stdio } {
     let _ = l.send("back")
     let _ = l.send("typed", "clear clipboard")
     let _ = l.key("enter", false)
@@ -150,7 +150,7 @@ priv fn clear_notice(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys
     l.pending.clear()
     l.search_at = 0
     l.alarm = 0
-    let reply = blocked_clear()
+    let reply = blocked_clear(l.cleared)
     std.sys.Stdio.eprintln("Clear response: ${reply.name} ${reply.a}")
     l.reply(move reply)
     l.dirty = true
