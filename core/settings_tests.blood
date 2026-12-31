@@ -332,3 +332,9 @@ test "a saved clear history hotkey waits for Enter even after a refresh" {
     assert !s.bar.clips.list.is_empty()
     assert play(mut s, [("key", "enter")]).contains("forget\n") && s.bar.clips.list.is_empty()
 }
+
+test "settings do not send the body of every snippet when searching" {
+    let s = session()
+    s.bar.snippets.set("sig", "Regards,\nSecond line\twith a tab")
+    assert s.settings_model().contains("Regards,") && !s.settings_model().contains("Second line")
+}

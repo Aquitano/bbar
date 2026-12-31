@@ -51,7 +51,8 @@ pub fn Bar.feature_settings(b: Bar, mut out: Vec<Setting>, p: Plugin, picker: bo
         }
         "snippets" => {
             for snippet in b.snippets.list {
-                out.push(Setting { page: "snippets", section: "Snippets", kind: "snippet", id: snippet.keyword.clone(), title: snippet.keyword.clone(), detail: first_line(snippet.text), value: escape(snippet.text), icon: "snippet" })
+                let first = (try snippet.text.find("\n")).ok() ?? snippet.text.len()
+                out.push(Setting { page: "snippets", section: "Snippets", kind: "snippet", id: snippet.keyword.clone(), title: snippet.keyword.clone(), detail: first_line(snippet.text[0..first]), icon: "snippet" })
             }
             if b.snippets.list.is_empty() { out.push(info(page, "Snippets", "No snippets yet", "Use Create Snippet to save text under a keyword.")) }
             out.push(info(page, "Typing", "Expand a keyword anywhere", "Type a double quote, your keyword and a space. Use {date} or {time} in the text for the current date or time."))

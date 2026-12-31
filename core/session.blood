@@ -92,6 +92,10 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs { std.sys.Fs } {
     // Registration reports a conflict immediately, before the next input.
     if event != "hotkey-taken" { s.new_keys = ""; s.replaced.clear() }
+    if event == "snippet-text" {
+        if s.bar.snippets.find(text) is .Some(body) { return "snippet\t${escape(body)}\n" }
+        return ""
+    }
     if event == "settings-page" { s.settings_page = text.clone(); return "" }
     let out = ""
     s.bar.place.now = now

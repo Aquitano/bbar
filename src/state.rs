@@ -253,7 +253,7 @@ impl State {
         }
         self.model = model;
         if let Some(window) = &mut self.settings {
-            window.settings = self.core.settings();
+            window.refresh(self.core.settings());
             letters::recording(window.settings.records == "letters-key");
         }
         self.read_picture();
@@ -356,15 +356,25 @@ impl State {
 
     /// Opens the settings window, or brings it to the front.
     pub fn open_settings(&mut self, page: &str, tx: &mut Tx) {
-        let is_new = self.settings.is_none();
         // At the first start nobody has pressed anything here yet, and the window would come up behind the others.
         #[cfg(windows)]
         others::earn_front();
         self.core.on("settings-page", page);
-        self.settings = Some(Window::new(self.core.settings(), page));
-        if is_new { _ = tx.open_shared_window(settings::spec()) } else { tx.focus_window(settings::WINDOW) }
+        if let Some(window) = &mut self.settings {
+            window.visit(page);
+            tx.focus_window(settings::WINDOW);
+        } else {
+            self.settings = Some(Window::new(self.core.settings(), page));
+            _ = tx.open_shared_window(settings::spec());
+        }
         self.windows.request((), |()| others::apps());
         self.on("autostart", starts_itself(), tx);
+    }
+
+    /// Fetch only the snippet being edited. The list carries a short preview.
+    pub fn snippet_text(&mut self, keyword: &str) -> Option<String> {
+        let response = self.core.on("snippet-text", keyword);
+        response.first()?.get(1).map(|body| core::unescape(body))
     }
 
     pub fn open_resource(&mut self, id: &str, title: &str) {

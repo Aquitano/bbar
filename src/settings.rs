@@ -2,6 +2,7 @@
 //!
 //! What there is to set comes from `core/settings.blood`. Here is only how it looks and where the user is in it.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use rune::tok::motion;
@@ -27,26 +28,12 @@ const NOTE: TextStyle = TextStyle::new(12.5, 400.0).lh(18.0);
 const CONTENT: f32 = 560.0;
 const STEPS: usize = 4;
 
-/// The id, the icon and the name of every page.
-const PAGES: &[(&str, &str, &str)] = &[
+/// The feature pages follow these in the order sent by the core.
+const TOP: &[(&str, &str, &str)] = &[
     ("general", "gear", "General"),
     ("search", "search", "Search"),
     ("shortcuts", "keyboard", "Shortcuts"),
     ("about", "mark", "About"),
-    ("letters", "letters", "App Letters"),
-    ("clips", "clipboard", "Clipboard History"),
-    ("files", "folder", "Files"),
-    ("answers", "text", "Answers"),
-    ("snippets", "snippet", "Snippets"),
-    ("timers", "clock", "Timers"),
-    ("emoji", "emoji", "Emoji"),
-    ("web", "globe", "Web Search"),
-    ("bookmarks", "bookmark", "Bookmarks"),
-    ("windows", "windows", "Open Windows"),
-    ("processes", "pulse", "Programs and Ports"),
-    ("scripts", "terminal", "Your Own Commands"),
-    #[cfg(target_os = "macos")]
-    ("workspaces", "switch", "Workspaces"),
 ];
 
 struct Editor {
@@ -62,7 +49,8 @@ pub struct Window {
     query: TextEdit,
     back: Vec<String>,
     forward: Vec<String>,
-    editor: Option<Editor>,
+    drafts: HashMap<String, Editor>,
+    results: Vec<Match>,
     confirm: Option<String>,
     /// Whether the user is in this window. The hotkey does what it always does while they are not.
     pub is_in_front: bool,
@@ -164,9 +152,26 @@ impl Window {
         Window {
             #[cfg(windows)]
             altgr: crate::typist::uses_altgr(),
-            back: Vec::new(), forward: Vec::new(), editor: None, confirm: None,
+            back: Vec::new(), forward: Vec::new(), drafts: HashMap::new(), confirm: None,
+            results: matches(&settings, ""),
             settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0,
         }
+    }
+
+    pub fn refresh(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.results = matches(&self.settings, &self.query.text);
+    }
+
+    pub fn visit(&mut self, page: &str) {
+        if self.page != page {
+            self.back.push(std::mem::replace(&mut self.page, page.into()));
+            self.forward.clear();
+        }
+        self.query = TextEdit::new("");
+        self.selected = 0;
+        self.confirm = None;
+        self.reset_recording();
     }
 
     pub fn reset_recording(&mut self) {
@@ -226,7 +231,7 @@ pub fn spec() -> SharedWindowSpec<State> {
 
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(window) = &mut s.settings else { return false };
-    if window.settings.step == 0 && window.settings.records.is_empty() && event.mods.alt && matches!(event.key, Key::Left | Key::Right) {
+    if window.settings.step == 0 && window.settings.records.is_empty() && event.mods.alt && !tx.text_focused() && matches!(event.key, Key::Left | Key::Right) {
         history(s, event.key == Key::Right, tx);
         return true;
     }
@@ -255,17 +260,17 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     match pressed.as_str() {
-        "escape" if window.editor.is_some() || window.confirm.is_some() => cancel(s, tx),
         "escape" if !window.query.text.is_empty() => {
             let page = window.page.clone();
             open_page(s, &page, tx);
         }
-        "enter" | "ctrl+enter" if window.editor.is_some() && tx.text_focused() => {
+        "escape" if window.confirm.is_some() || window.drafts.contains_key(&window.page) => cancel(s, tx),
+        "enter" | "ctrl+enter" if matches!(tx.focused(), Some("edit-keyword" | "edit-value")) => {
             if pressed == "enter" && tx.focused() == Some("edit-value") && window.page == "snippets" { return false; }
             save_edit(s, tx);
         }
         "up" | "down" if !window.query.text.trim().is_empty() && tx.focused() == Some(SEARCH_FIELD) => {
-            let last = matches(window).len().saturating_sub(1);
+            let last = window.results.len().saturating_sub(1);
             window.selected = if pressed == "up" { window.selected.saturating_sub(1) } else { (window.selected + 1).min(last) };
             tx.scroll_into_view(format!("match-{}", window.selected));
         }
@@ -275,11 +280,12 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         "escape" => tx.close_window(),
         "ctrl+f" if window.settings.step == 0 => tx.focus(SEARCH_FIELD, false),
-        "up" | "down" if window.settings.step == 0 && window.query.text.trim().is_empty() && window.editor.is_none() => {
-            let at = PAGES.iter().position(|(id, ..)| *id == window.page).unwrap_or(0);
-            let next = if pressed == "up" { at.saturating_sub(1) } else { (at + 1).min(PAGES.len() - 1) };
-            open_page(s, PAGES[next].0, tx);
-            tx.focus(format!("go-{}", PAGES[next].0), true);
+        "up" | "down" if window.settings.step == 0 && window.query.text.trim().is_empty() && (!tx.text_focused() || tx.focused() == Some(SEARCH_FIELD)) => {
+            let at = window.results.iter().position(|r| r.page == window.page).unwrap_or(0);
+            let next = if pressed == "up" { at.saturating_sub(1) } else { (at + 1).min(window.results.len() - 1) };
+            let page = window.results[next].page.clone();
+            open_page(s, &page, tx);
+            tx.focus(format!("go-{page}"), true);
         }
         // Unless the keyboard has gone to something else, which a press of the mouse on it does not mean.
         "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => go_on(s, tx),
@@ -453,15 +459,7 @@ fn history(s: &mut State, forward: bool, tx: &mut Tx) {
 
 fn open_page(s: &mut State, page: &str, tx: &mut Tx) {
     let Some(w) = &mut s.settings else { return };
-    if w.page != page {
-        w.back.push(std::mem::replace(&mut w.page, page.into()));
-        w.forward.clear();
-    }
-    w.query = TextEdit::new("");
-    w.selected = 0;
-    w.editor = None;
-    w.confirm = None;
-    w.reset_recording();
+    w.visit(page);
     s.on("settings-page", page, tx);
     s.stop_recording(tx);
     tx.instant();
@@ -502,29 +500,32 @@ fn tile(name: &str, size: f32) -> El {
     el().size(size, size).center().radius(size * 0.23).fill(color).child(icon(glyph, size * 0.72).color(Color::WHITE))
 }
 
+#[derive(Clone)]
 struct Match {
-    page: &'static str,
-    glyph: &'static str,
+    page: String,
+    glyph: String,
     title: String,
     target: Option<String>,
 }
 
-fn matches(w: &Window) -> Vec<Match> {
-    let query = w.query.text.trim().to_lowercase();
+fn matches(settings: &Settings, query: &str) -> Vec<Match> {
+    let query = query.trim().to_lowercase();
     let fits = |text: &str| {
         let text = text.to_lowercase();
         query.split_whitespace().all(|word| text.contains(word))
     };
     let mut results: Vec<Match> = Vec::new();
-    for &(page, glyph, name) in PAGES {
-        if fits(name) {
-            results.push(Match { page, glyph, title: name.into(), target: None });
+    let features = settings.lines.iter().filter(|l| l.kind == "switch" && l.id.starts_with("plugin:"))
+        .map(|l| (l.page.as_str(), l.icon.as_str(), l.title.as_str()));
+    for (page, glyph, name) in TOP.iter().copied().chain(features) {
+        if query.is_empty() || fits(name) {
+            results.push(Match { page: page.into(), glyph: glyph.into(), title: name.into(), target: None });
             continue;
         }
-        for l in w.settings.lines.iter().filter(|l| l.page == page && l.kind != "app") {
+        for l in settings.lines.iter().filter(|l| l.page == page && l.kind != "app") {
             if l.kind == "example" && results.iter().any(|r| r.page == page && r.title.eq_ignore_ascii_case(&l.title)) { continue; }
             if fits(&format!("{name} {} {} {} {} {}", l.section, l.title, l.detail, l.value, l.choices)) {
-                results.push(Match { page, glyph, title: if l.kind == "clear" { "Clear History".into() } else { l.title.clone() }, target: Some(format!("set-{}-{}", l.kind, l.id)) });
+                results.push(Match { page: page.into(), glyph: glyph.into(), title: if l.kind == "clear" { "Clear History".into() } else { l.title.clone() }, target: Some(format!("set-{}-{}", l.kind, l.id)) });
             }
         }
     }
@@ -533,8 +534,8 @@ fn matches(w: &Window) -> Vec<Match> {
 
 fn select_match(s: &mut State, at: usize, tx: &mut Tx) {
     let Some(w) = &s.settings else { return };
-    if let Some(result) = matches(w).get(at) {
-        open_page(s, result.page, tx);
+    if let Some(result) = w.results.get(at).cloned() {
+        open_page(s, &result.page, tx);
         tx.focus(format!("go-{}", result.page), true);
         if let Some(target) = &result.target { tx.scroll_center(target.clone()); }
     }
@@ -557,6 +558,8 @@ fn sidebar(w: &Window, t: &Theme) -> El {
                 if active != searching {
                     let page = if active { String::new() } else { w.page.clone() };
                     s.on("settings-page", &page, tx);
+                } else {
+                    w.results = matches(&w.settings, &w.query.text);
                 }
             }));
     let mut list = col().key(if searching { "results" } else { "pages" }).w_full().min_h(0.0).grow(1.0)
@@ -566,20 +569,19 @@ fn sidebar(w: &Window, t: &Theme) -> El {
             if let Some(w) = &s.settings { tx.scroll_into_view(format!("go-{}", w.page)); }
         });
     }
-    let results = matches(w);
-    if results.is_empty() { list = list.child(text("No matching settings").font(BODY).color(t.weak).ml(8.0)); }
-    for (i, result) in results.into_iter().enumerate() {
-        let page = result.page;
+    if w.results.is_empty() { list = list.child(text("No matching settings").font(BODY).color(t.weak).ml(8.0)); }
+    for (i, result) in w.results.iter().enumerate() {
+        let page = result.page.clone();
         let here = if searching { i == w.selected } else { page == w.page };
         let off = w.line(&format!("plugin:{page}")).is_some_and(|l| l.value == "Off");
         let entry = row().key(if searching { format!("match-{i}") } else { format!("go-{page}") })
             .w_full().h(38.0).px(8.0).gap(10.0).radius(7.0).center_y()
             .role("tab").label(result.title.clone()).a11y_selected(here).focusable(true)
             .fill(if here { t.cap } else { Color::TRANSPARENT }).hover_fill(if here { t.cap } else { t.hover }).press_fill(t.pressed)
-            .child(tile(result.glyph, 24.0).opacity(if off { 0.5 } else { 1.0 }))
-            .child(text(result.title).grow(1.0).min_w(0.0).font(LABEL).color(if off { t.weak } else { t.text }).truncate())
-            .on_press(move |s: &mut State, tx: &mut Tx| if searching { select_match(s, i, tx) } else { open_page(s, page, tx) });
-        list = list.child(if !searching && i == 4 { entry.mt(18.0) } else { entry });
+            .child(tile(&result.glyph, 24.0).opacity(if off { 0.5 } else { 1.0 }))
+            .child(text(result.title.clone()).grow(1.0).min_w(0.0).font(LABEL).color(if off { t.weak } else { t.text }).truncate())
+            .on_press(move |s: &mut State, tx: &mut Tx| if searching { select_match(s, i, tx) } else { open_page(s, &page, tx) });
+        list = list.child(if !searching && i == TOP.len() { entry.mt(18.0) } else { entry });
     }
     let mut side = col().w(SIDEBAR).min_w(SIDEBAR).h_full().px(12.0).pt(16.0).gap(12.0).child(field).child(list);
     let shown = &w.settings.notice;
@@ -625,7 +627,7 @@ fn card(lines: impl Iterator<Item = El>, t: &Theme) -> El {
 
 /// The name and what it does on the left, and one control on the right.
 fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) -> El {
-    if let Some(edit) = &window.editor && edit.id == line.id && edit.kind == line.kind {
+    if let Some(edit) = window.drafts.get(&window.page) && edit.id == line.id && edit.kind == line.kind {
         return editor(edit, t).key(format!("edit-{}-{}", line.kind, line.id));
     }
     let head = window.settings.step == 0 && (line.kind == "switch" && line.id.starts_with("plugin:") || line.kind == "version");
@@ -715,7 +717,7 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
             .radius(12.0)
             .hover_fill(t.hover)
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Some(w) = &mut s.settings { w.editor = None; w.confirm = None; }
+                if let Some(w) = &mut s.settings { w.confirm = None; }
                 s.set("change", &id, "", tx);
             })
             .child(switch(line.value == "On", t)),
@@ -752,16 +754,13 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
 }
 
 fn cancel(s: &mut State, tx: &mut Tx) {
-    if let Some(w) = &mut s.settings {
-        w.editor = None;
-        w.confirm = None;
-    }
+    if let Some(w) = &mut s.settings && w.confirm.take().is_none() { w.drafts.remove(&w.page); }
     s.stop_recording(tx);
 }
 
 fn save_edit(s: &mut State, tx: &mut Tx) {
     let Some(w) = &mut s.settings else { return };
-    let Some(edit) = w.editor.take() else { return };
+    let Some(edit) = w.drafts.remove(&w.page) else { return };
     let keyword = edit.keyword.text.trim().replace(['\t', '\n', '\r'], " ");
     if edit.kind == "command" {
         s.set("command-alias", &edit.id, &keyword, tx);
@@ -773,7 +772,7 @@ fn save_edit(s: &mut State, tx: &mut Tx) {
         };
         s.set(&format!("edit-{}", edit.kind), &edit.id, &format!("{keyword}\n{value}"), tx);
     }
-    if let Some(w) = &mut s.settings && w.settings.is_error { w.editor = Some(edit); }
+    if let Some(w) = &mut s.settings && w.settings.is_error { w.drafts.insert(w.page.clone(), edit); }
 }
 
 fn editor(edit: &Editor, t: &Theme) -> El {
@@ -782,7 +781,7 @@ fn editor(edit: &Editor, t: &Theme) -> El {
     let field = |key, label: &'static str, value: &TextEdit, multiline| {
         let input = text_input(value, DETAIL).key(key).label(label).w_full().color(t.text).caret_color(t.accent)
             .placeholder(label, t.weak).on_edit(move |s: &mut State| {
-                let Some(edit) = s.settings.as_mut().and_then(|w| w.editor.as_mut()) else { return &mut s.action_query };
+                let Some(edit) = s.settings.as_mut().and_then(|w| w.drafts.get_mut(&w.page)) else { return &mut s.action_query };
                 if key == "edit-keyword" { &mut edit.keyword } else { &mut edit.value }
             });
         col().key(format!("field-{key}")).w_full().padding(8.0).radius(7.0).fill(t.cap).child(if multiline { input.h(84.0) } else { input.single_line() })
@@ -791,7 +790,10 @@ fn editor(edit: &Editor, t: &Theme) -> El {
         .child(field("edit-keyword", if alias { "Short name" } else { "Keyword" }, &edit.keyword, false))
         .children((!alias).then(|| field("edit-value", if snippet { "Text to paste" } else { "Web address" }, &edit.value, snippet)))
         .child(row().w_full().center_y().gap(8.0).child(spacer())
-            .child(button("cancel", "Cancel", t).on_press(cancel))
+            .child(button("cancel", "Cancel", t).on_press(|s: &mut State, tx: &mut Tx| {
+                if let Some(w) = &mut s.settings { w.drafts.remove(&w.page); }
+                s.stop_recording(tx);
+            }))
             .child(button("save", "Save", t).on_press(save_edit)))
 }
 
@@ -802,10 +804,20 @@ fn edit_button(line: &Setting, t: &Theme) -> El {
     let title = if !alias { "Edit" } else if keyword.is_empty() { "Add Alias" } else { &keyword };
     frame(control("edit", title.into(), t), t).child(text(title.to_owned()).font(SMALL).color(t.text).max_w(112.0).truncate())
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            cancel(s, tx);
+            if let Some(w) = &s.settings && let Some(edit) = w.drafts.get(&w.page) {
+                tx.scroll_into_view(format!("edit-{}-{}", edit.kind, edit.id));
+                tx.focus("edit-keyword", true);
+                s.on("failed", "Save or cancel this edit first", tx);
+                return;
+            }
+            s.stop_recording(tx);
+            let value = if kind == "snippet" {
+                let Some(body) = s.snippet_text(&id) else { s.on("failed", "This snippet no longer exists", tx); return };
+                body
+            } else { value.clone() };
             let Some(w) = &mut s.settings else { return };
-            let value = if kind == "snippet" { crate::core::unescape(&value) } else { value.clone() };
-            w.editor = Some(Editor { id: id.clone(), kind: kind.clone(), keyword: TextEdit::new(&keyword), value: TextEdit::new(&value) });
+            w.confirm = None;
+            w.drafts.insert(w.page.clone(), Editor { id: id.clone(), kind: kind.clone(), keyword: TextEdit::new(&keyword), value: TextEdit::new(&value) });
             tx.focus("edit-keyword", true);
             tx.scroll_into_view(format!("edit-{kind}-{id}"));
         })
@@ -829,7 +841,7 @@ fn removal(body: El, w: &Window, line: &Setting, t: &Theme) -> El {
         body.children((!history).then(|| edit_button(line, t)))
             .child(button("remove", if history { "Clear History…" } else { "Remove" }, t)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    cancel(s, tx);
+                    s.stop_recording(tx);
                     if let Some(w) = &mut s.settings { w.confirm = Some(id.clone()); }
                 }))
     }
@@ -1054,4 +1066,94 @@ fn examples(window: &Window, t: &Theme) -> El {
     lines.push(line(keys("ctrl+k", t.text, t), "Everything else you can do with a result"));
     lines.push(line(keys("ctrl+,", t.text, t), "Opens the settings"));
     card(lines.into_iter(), t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn window(folder: &std::path::Path) -> Runtime<State> {
+        std::fs::write(folder.join("snippets.txt"), "sig\tFirst\\nLast\n").unwrap();
+        let mut state = State::new(folder);
+        state.show_settings("general", 0);
+        let mut rt = Runtime::new(state, view, SIZE, Env::default());
+        rt.hooks.on_key_capture = Some(on_key);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn click(rt: &mut Runtime<State>, key: &str) {
+        let [x, y, w, h] = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}")).rect;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.1);
+    }
+
+    fn draft(rt: &mut Runtime<State>) {
+        click(rt, "go-snippets");
+        rt.update(|_, tx| tx.focus_in("set-snippet-sig", "edit", true));
+        rt.frame(0.1);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::NONE });
+        rt.frame(0.1);
+        rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::NONE });
+        rt.frame(0.1);
+        assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some("edit-keyword")));
+    }
+
+    #[test]
+    fn search_opens_the_hit_without_saving_a_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        draft(&mut rt);
+        click(&mut rt, SEARCH_FIELD);
+        rt.key(KeyEvent { key: Key::Text("theme".into()), mods: Mods::NONE });
+        rt.frame(0.1);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::NONE });
+        rt.frame(0.1);
+        rt.state.finish_saving();
+        assert_eq!(std::fs::read_to_string(dir.path().join("snippets.txt")).unwrap(), "sig\tFirst\\nLast\n");
+        assert_eq!(rt.state.settings.as_ref().unwrap().page, "general");
+    }
+
+    #[test]
+    fn word_navigation_in_a_field_does_not_go_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        draft(&mut rt);
+        assert_eq!(rt.state.settings.as_ref().unwrap().back, ["general"]);
+        rt.key(KeyEvent { key: Key::Left, mods: Mods { alt: true, ..Mods::NONE } });
+        rt.frame(0.1);
+        assert_eq!(rt.state.settings.as_ref().unwrap().page, "snippets");
+    }
+
+    #[test]
+    fn returning_to_an_edit_keeps_the_draft_and_the_whole_snippet() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        draft(&mut rt);
+        click(&mut rt, "go-web");
+        click(&mut rt, "back");
+        click(&mut rt, "save");
+        rt.state.finish_saving();
+        assert_eq!(std::fs::read_to_string(dir.path().join("snippets.txt")).unwrap(), "sigx\tFirst\\nLast\n");
+    }
+
+    #[test]
+    fn every_plugin_switch_gets_a_page_in_core_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        rt.update(|s, _| {
+            let w = s.settings.as_mut().unwrap();
+            let mut settings = std::mem::take(&mut w.settings);
+            settings.lines.push(Setting { page: "music".into(), id: "plugin:music".into(), kind: "switch".into(), title: "Music".into(), ..Setting::default() });
+            w.refresh(settings);
+        });
+        rt.frame(0.1);
+        let pages: Vec<_> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.starts_with("go-")).skip(4).collect();
+        let switches: Vec<_> = rt.state.settings.as_ref().unwrap().settings.lines.iter()
+            .filter(|l| l.id.starts_with("plugin:")).map(|l| format!("go-{}", l.page)).collect();
+        assert_eq!(pages, switches);
+    }
 }
