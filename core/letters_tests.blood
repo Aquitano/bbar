@@ -176,6 +176,9 @@ test "two companions in one Store package have separate letters" {
     assert play(mut s, [("letter", "p\t\n$calendar")]).contains("shell:AppsFolder\\${family}People")
     assert play(mut s, [("letter", "p\t\n$calendar$people")]).contains("window\tswitch\t1")
     assert s.bar.letter_apps().len() == 2
+    // A generic !App id must not capture every other executable in the package either.
+    let _ = play(mut s, [("set", "add-app\tHome\tapp:${family}App")])
+    assert play(mut s, [("letter", "h\t\n$calendar")]).contains("shell:AppsFolder\\${family}App")
 }
 
 test "two Blender installations stay separate" {
@@ -195,7 +198,9 @@ test "reset from settings or the launcher keeps closed apps" {
     let s = with_letters()
     let _ = play(mut s, [("letter-pin", "q\t1\n$OPEN"), ("windows", ""), ("set", "record\tletter:Thunderbird\t"), ("set", "key\t\tbackspace")])
     assert play(mut s, [("letter", "t\t\n")]).contains("run\topen\tC:\\tb.exe")
-    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat"), ("letters", ""), ("key", "ctrl+l"), ("key", "enter")])
+    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat"), ("set", "record\tletter:Chat\t"), ("set", "key\t\tb"), ("letters", ""), ("key", "ctrl+l")])
+    assert s.rows[0].title == "Use the First Letter"
+    let _ = play(mut s, [("key", "enter")])
     assert play(mut s, [("letter", "c\t\n")]).contains("shell:AppsFolder\\chat")
 }
 

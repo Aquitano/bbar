@@ -151,7 +151,11 @@ priv fn matches_file(id: str, target: str, file: str) -> bool {
         // Companions installs People\PeopleLauncher.exe and Calendar\CalendarLauncher.exe together.
         if key.starts_with(family) {
             let app = key[family.len()..key.len()].clone()
-            return app == "app" || app == split_path(folder).0 || exe == "$app.exe" || exe == "${app}launcher.exe"
+            if app == "app" {
+                let package = family.split("_")[0].clone().split(".")
+                return exe == "${package[package.len() - 1]}.exe"
+            }
+            return app == split_path(folder).0 || exe == "$app.exe" || exe == "${app}launcher.exe"
         }
         let old = std.text.lower(target)
         return store_family(old) == family && split_path(old).0 == exe
