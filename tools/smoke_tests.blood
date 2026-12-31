@@ -232,6 +232,13 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         if now_ms() >= deadline { return 41 }
         std.time.sleep(std.time.millis(10))
     }
+    if hosted_desktop() {
+        for item in ui.canvas.icons {
+            if item.path.starts_with("shell:AppsFolder") {
+                std.sys.Stdio.eprintln("AppsFolder full-resolution image: ${item.bitmap}")
+            }
+        }
+    }
     if !capture_windows(ui, folder, "results") { return 34 }
     // Windows has a single system clipboard. Only use it on a disposable runner.
     if hosted_desktop() {

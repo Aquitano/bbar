@@ -68,7 +68,9 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let ui = WinUI { hwnd, edit, icon, l: Launcher.open(paths.folder, place), paths: paths.clone() }
     let loaded = 0u32
     for path in panel_fonts(paths.program) {
-        if Draw.private_font(wide(path), 0x10, 0) > 0 { loaded += 1 }
+        let .Ok(data) = try std.sys.Fs.read(path) else { continue }
+        let count = 0u32
+        if data.len() < 2_000_000 && Draw.private_font(data, data.len().to_u32(), 0, mut count) != 0 { loaded += 1 }
     }
     ui.canvas.inter = loaded == 3
     let jobs = Jobs.open(paths, hwnd)
@@ -161,7 +163,7 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         let _ = Win.set(ui.hwnd, BRUSH, ui.canvas.bg)
     }
     if !ui.visible || ui.panel != frame.actions || ui.hint != frame.hint {
-        let font = ui.canvas.face(if frame.actions { 14 } else { 18 }, false)
+        let font = ui.canvas.face(if frame.actions { 14 } else { 18 }, false, true)
         let _ = Win.send(ui.edit, 0x30, font, 0)
         let _ = Win.send(ui.edit, 0xD3, 3, 0)
         let r = frame.field
@@ -217,12 +219,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         loop {
             let .Ok(reply) = jobs.replies.try_recv() else { break }
             if reply.name == "icon" {
-                let found = false
-                for item in mut ui.canvas.icons {
-                    if item.path == reply.a && item.handle == 0 { item.handle = reply.target; found = true; break }
-                }
-                if !found && reply.target != 0 { let _ = Draw.drop_icon(reply.target) }
-                if found { ui.l.dirty = true }
+                if ui.canvas.received(move reply) { ui.l.dirty = true }
             } else if reply.name == "put" { ui.l.pending.push(move reply) }
             else { ui.l.reply(move reply) }
         }

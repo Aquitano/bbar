@@ -20,7 +20,7 @@ pub struct WindowClass {
     style: u32 = 0x20000
     callback: u64
     class_bytes: i32 = 0
-    window_bytes: i32 = 48
+    window_bytes: i32 = 56
     instance: u64
     icon: u64
     cursor: u64
@@ -144,6 +144,7 @@ pub const FOREGROUND: i32 = 8
 pub const BACKGROUND: i32 = 16
 pub const BRUSH: i32 = 24
 pub const TASKBAR: i32 = 32
+pub const SAMPLES: i32 = 48
 
 @target(os: "windows")
 @c_fn("bbar_window")
@@ -162,7 +163,11 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
                 if dc != 0 && buffer != 0 {
                     let r = Bounds {}
                     let _ = Win.bounds(hwnd, mut r)
-                    let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, 0, 0, 0x00CC0020)
+                    if Win.get(hwnd, SAMPLES) == 2 {
+                        let _ = Draw.filter(dc, 4)
+                        let _ = Draw.origin(dc, 0, 0, 0)
+                        let _ = Draw.stretch(dc, 0, 0, r.right, r.bottom, buffer, 0, 0, r.right * 2, r.bottom * 2, 0x00CC0020)
+                    } else { let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, 0, 0, 0x00CC0020) }
                 }
                 let _ = Win.end(hwnd, state)
                 return 0

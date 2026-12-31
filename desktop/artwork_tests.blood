@@ -1,0 +1,18 @@
+namespace bbar
+
+test "a small off-centre app icon keeps its color and silhouette when fitted to the row" {
+    let pixels = Vec.zeroed_u8(64 * 64 * 4)
+    for y in 1..33u64 {
+        for x in 3..19u64 {
+            let at = (y * 64 + x) * 4
+            pixels[at + 2] = 128
+            pixels[at + 3] = 128
+        }
+    }
+    let out = app_pixels(image.Image { w: 64, h: 64, pixels: move pixels }, 24)
+    assert out.len() == 24 * 24 * 4
+    let center = (12 * 24 + 12) * 4u64
+    assert out[center] >= 253 && out[center + 2] == 0 && out[center + 3] == 128
+    assert out[center - 7 * 4 + 3] == 0 && out[center + 6 * 4 + 3] == 0
+    assert out[12 * 4 + 3] == 128 && out[(23 * 24 + 12) * 4 + 3] == 128
+}

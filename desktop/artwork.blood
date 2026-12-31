@@ -1,0 +1,54 @@
+/// App artwork from the shell and AppKit has different transparent margins.
+/// Crop the padding and optically balance squares and circles before caching
+/// one raster at the monitor's scale. Input is premultiplied BGRA, output RGBA.
+namespace bbar
+
+pub fn app_pixels(move source: image.Image, side: u32) -> Vec<u8> {
+    let w = source.w
+    let h = source.h
+    if w == 0 || h == 0 || w > 1024 || h > 1024 || side == 0 || side > 256 { return [] }
+    if source.pixels.len() != w.to_u64() * h.to_u64() * 4 { return [] }
+    let left = w
+    let right = 0u32
+    let top = h
+    let bottom = 0u32
+    let coverage = 0u32
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y * w + x).to_u64() * 4
+            let a = source.pixels[at + 3].to_u32()
+            if a == 0 { continue }
+            coverage += a
+            if a > 24 {
+                left = std.num.min(left, x)
+                top = std.num.min(top, y)
+                right = std.num.max(right, x + 1)
+                bottom = std.num.max(bottom, y + 1)
+            }
+            let red = source.pixels[at + 2]
+            source.pixels[at + 2] = source.pixels[at]
+            source.pixels[at] = red
+            if a != 255 {
+                for j in at..at + 3 {
+                    source.pixels[j] = std.num.min(255u32, (source.pixels[j].to_u32() * 255 + a / 2) / a).to_u8()
+                }
+            }
+        }
+    }
+    if left >= right { return [] }
+    let crop = image.Rect { x: left, y: top, w: right - left, h: bottom - top }
+    let .Ok(content) = try image.crop(source, crop) else { return [] }
+    let scale = side.to_f64() / std.num.max(crop.w, crop.h).to_f64()
+    // A solid square can cover at most 80% of the slot, like the old launcher.
+    scale = std.num.min(scale, side.to_f64() * std.f64.sqrt(204.0 / coverage.to_f64()))
+    let width = std.num.clamp((crop.w.to_f64() * scale + 0.5).to_u32(), 1u32, side)
+    let height = std.num.clamp((crop.h.to_f64() * scale + 0.5).to_u32(), 1u32, side)
+    let .Ok(fit) = try image.resize(content, width, height) else { return [] }
+    let data = Vec.zeroed_u8(side.to_u64() * side.to_u64() * 4)
+    for y in 0..height {
+        let start = (y * width).to_u64() * 4
+        let dest = (((side - height) / 2 + y) * side + (side - width) / 2).to_u64() * 4
+        for i in 0..width.to_u64() * 4 { data[dest + i] = fit.pixels[start + i] }
+    }
+    data
+}

@@ -43,8 +43,11 @@ priv fn mac_fill(r: Rect, color: u32, radius: i32, opacity: f64 = 1.0) needs { K
 /// keeps its provider, which owns a copy of the straight RGBA pixels.
 pub fn mac_glyph(name: str, color: u32, points: i32, scale: f64) -> u64 needs { Kit, Cocoa } {
     let side = (points.to_f64() * scale).to_u64()
-    let pixels = glyph_pixels(name, color, side)
-    if pixels.is_empty() { return 0 }
+    mac_raster(glyph_pixels(name, color, side), points, side)
+}
+
+priv fn mac_raster(pixels: [u8], points: i32, side: u64) -> u64 needs { Kit, Cocoa } {
+    if side == 0 || pixels.len() != side * side * 4 { return 0 }
     let provider = Kit.provider(ns_data(pixels))
     if provider == 0 { return 0 }
     defer Cocoa.release(provider)
@@ -76,10 +79,10 @@ pub fn MacCanvas.close(mut c: MacCanvas) needs { Cocoa } {
     c = MacCanvas {}
 }
 
-pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Cocoa } {
+pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Kit, Cocoa } {
     for icon in mut c.icons {
-        if icon.side == 0 && icon.name == result.a && icon.image == 0 {
-            icon.image = result.target
+        if icon.side == 0 && icon.name == result.a && icon.image == 0 && result.generation == (24.0 * c.scale).to_u64() {
+            icon.image = if result.bytes.is_empty() { result.target } else { mac_raster(result.bytes, 24, result.generation) }
             return true
         }
     }
@@ -109,7 +112,7 @@ pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Lau
             c.icons.push(MacIcon { name: op.text.clone(), image, color: op.color, side })
         } else {
             c.icons.push(MacIcon { name: op.text.clone(), image: 0 })
-            let _ = jobs.submit(Effect { name: "icon", a: op.text.clone() })
+            let _ = jobs.submit(Effect { name: "icon", a: op.text.clone(), generation: (24.0 * scale).to_u64() })
         }
     }
     if c.name != l.image && c.preview != 0 { Cocoa.drop(obj(c.preview)); c.preview = 0 }

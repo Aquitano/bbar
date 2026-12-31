@@ -29,13 +29,16 @@ pub extern service Draw {
     fn select(dc: u64, obj: u64) -> u64 = "SelectObject"
     fn delete(obj: u64) -> i32 = "DeleteObject"
     fn blit(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, op: u32) -> i32 = "BitBlt"
+    fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
+    fn origin(dc: u64, x: i32, y: i32, previous: u64) -> i32 = "SetBrushOrgEx"
+    fn stretch(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, op: u32) -> i32 = "StretchBlt"
     fn blend(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, mode: u32) -> i32 = "AlphaBlend"
     fn fill(dc: u64, r: Bounds, brush: u64) -> i32 = "FillRect"
     fn stock(id: i32) -> u64 = "GetStockObject"
     fn color(dc: u64, color: u32) -> u32 = "SetDCBrushColor"
     fn brush(color: u32) -> u64 = "CreateSolidBrush"
     fn rounded(dc: u64, x: i32, y: i32, right: i32, bottom: i32, rw: i32, rh: i32) -> i32 = "RoundRect"
-    fn private_font(@ptr path: [u16], flags: u32, reserved: u64) -> i32 = "AddFontResourceExW"
+    fn private_font(@ptr data: [u8], len: u32, reserved: u64, mut count: u32) -> u64 = "AddFontMemResourceEx"
     fn font(height: i32, width: i32, degrees: i32, angle: i32, weight: i32, italic: u32, underline: u32, strike: u32,
         charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr family: [u16]) -> u64 = "CreateFontW"
     fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
@@ -57,11 +60,17 @@ priv fn Rect.device(r: Rect, dpi: i32) -> Bounds {
 
 pub struct Face { size: i32, bold: bool, handle: u64 }
 pub struct Glyph { name: str, side: i32, color: u32, bitmap: u64 }
-pub struct WinIcon { path: str, handle: u64 }
+pub struct WinIcon { path: str, handle: u64, bitmap: bool = false }
+
+priv fn WinIcon.close(icon: WinIcon) needs { Draw } {
+    if icon.bitmap { let _ = Draw.delete(icon.handle) }
+    else if icon.handle != 0 { let _ = Draw.drop_icon(icon.handle) }
+}
 
 pub struct Canvas {
     dc: u64 = 0
     dpi: i32 = 96
+    density: i32 = 96
     bitmap: u64 = 0
     previous: u64 = 0
     scratch: u64 = 0
@@ -83,7 +92,7 @@ pub fn Canvas.close(mut c: Canvas) needs { Windows } {
     if c.bg != 0 { let _ = Draw.delete(c.bg) }
     for f in c.fonts { let _ = Draw.delete(f.handle) }
     for g in c.glyphs { let _ = Draw.delete(g.bitmap) }
-    for item in c.icons { if item.handle != 0 { let _ = Draw.drop_icon(item.handle) } }
+    for item in c.icons { item.close() }
     c.photo.close()
     c = Canvas { inter: c.inter }
 }
@@ -96,19 +105,29 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
     c.dpi = dpi
     c.dc = Draw.compatible(screen)
     c.scratch = Draw.compatible(screen)
-    c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi), px(HEIGHT, dpi))
+    // At 100% and 125% GDI quantizes contours and side bearings to whole
+    // pixels. Paint at double density here. EDIT still runs at screen DPI.
+    let samples: i32 = if dpi <= 120 { 2 } else { 1 }
+    c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi) * samples, px(HEIGHT, dpi) * samples)
+    if c.bitmap == 0 && samples > 1 {
+        samples = 1
+        c.bitmap = Draw.bitmap(screen, px(WIDTH, dpi), px(HEIGHT, dpi))
+    }
+    c.density = dpi * samples
+    let _ = Win.set(hwnd, SAMPLES, samples.to_u64())
     c.previous = Draw.select(c.dc, c.bitmap)
     let _ = Draw.back_mode(c.dc, 1)
     let _ = Draw.select(c.dc, Draw.stock(8))
     let _ = Draw.select(c.dc, Draw.stock(18))
 }
 
-pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool) -> u64 needs { Draw } {
-    for f in c.fonts { if f.size == size && f.bold == bold { return f.handle } }
+pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool, editor: bool = false) -> u64 needs { Draw } {
+    let em = px(size, if editor { c.dpi } else { c.density })
+    for f in c.fonts { if f.size == em && f.bold == bold { return f.handle } }
     let weight = if !bold { 400 } else if size >= 20 { 600 } else { 500 }
     let family = if !c.inter { "Segoe UI" } else if weight == 500 { "Inter Medium" } else if weight == 600 { "Inter SemiBold" } else { "Inter" }
-    let handle = Draw.font(-px(size, c.dpi), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide(family))
-    c.fonts.push(Face { size, bold, handle })
+    let handle = Draw.font(-em, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide(family))
+    c.fonts.push(Face { size: em, bold, handle })
     handle
 }
 
@@ -122,7 +141,7 @@ priv fn Canvas.width(mut c: Canvas, text: str, size: i32, bold: bool) -> i32 nee
     let extent = Extent {}
     let chars = wide(text)
     let _ = Draw.measure(c.dc, chars, chars.len().to_i32() - 1, mut extent)
-    points(extent.w, c.dpi)
+    points(extent.w, c.density)
 }
 
 pub fn Canvas.label(mut c: Canvas, op: Ink) needs { Draw } {
@@ -131,16 +150,16 @@ pub fn Canvas.label(mut c: Canvas, op: Ink) needs { Draw } {
         let font = c.face(run.size, run.bold)
         let _ = Draw.select(c.dc, font)
         let _ = Draw.text_color(c.dc, bgr(run.color))
-        let r = run.box.device(c.dpi)
+        let r = run.box.device(c.density)
         let _ = Draw.text(c.dc, wide(run.text), -1, mut r, 0x924)
     }
 }
 
 pub fn Canvas.fill(c: Canvas, box: Rect, color: u32, radius: i32) needs { Draw } {
-    let r = box.device(c.dpi)
+    let r = box.device(c.density)
     let _ = Draw.color(c.dc, bgr(color))
     if radius > 0 {
-        let d = px(radius * 2, c.dpi)
+        let d = px(radius * 2, c.density)
         let _ = Draw.rounded(c.dc, r.left, r.top, r.right + 1, r.bottom + 1, d, d)
     } else { let _ = Draw.fill(c.dc, r, Draw.stock(18)) }
 }
@@ -149,7 +168,13 @@ pub fn Canvas.fill(c: Canvas, box: Rect, color: u32, radius: i32) needs { Draw }
 priv fn Canvas.glyph(mut c: Canvas, name: str, side: i32, color: u32) -> u64 needs { Draw, Memory } {
     for g in c.glyphs { if g.name == name && g.color == color && g.side == side { return g.bitmap } }
     let data = glyph_pixels(name, color, side.to_u64())
-    if data.is_empty() { return 0 }
+    let bitmap = c.rgba(move data, side)
+    if bitmap != 0 { c.glyphs.push(Glyph { name: name.clone(), side, color, bitmap }) }
+    bitmap
+}
+
+priv fn Canvas.rgba(c: Canvas, move data: Vec<u8>, side: i32) -> u64 needs { Draw, Memory } {
+    if side <= 0 || data.len() != side.to_u64() * side.to_u64() * 4 { return 0 }
     for i in 0..data.len() / 4 {
         let p = i * 4
         let a = data[p + 3].to_u32()
@@ -162,8 +187,32 @@ priv fn Canvas.glyph(mut c: Canvas, name: str, side: i32, color: u32) -> u64 nee
     let bitmap = Draw.dib(c.dc, BitmapInfo { width: side, height: -side }, 0, mut ptr, 0, 0)
     if bitmap == 0 || ptr == 0 { return 0 }
     let _ = Memory.write(ptr, data, data.len())
-    c.glyphs.push(Glyph { name: name.clone(), side, color, bitmap })
     bitmap
+}
+
+pub fn Canvas.received(mut c: Canvas, move result: Effect) -> bool needs { Draw, Memory } {
+    let side = px(24, c.density)
+    if result.generation == side.to_u64() && c.dc != 0 {
+        for i in 0..c.icons.len() {
+            if c.icons[i].path != result.a || c.icons[i].handle != 0 { continue }
+            if !result.bytes.is_empty() {
+                let bitmap = c.rgba(std.mem.take(mut result.bytes), side)
+                c.icons[i].bitmap = true
+                c.icons[i].handle = bitmap
+            } else { c.icons[i].handle = result.target }
+            return true
+        }
+    }
+    if result.target != 0 { let _ = Draw.drop_icon(result.target) }
+    false
+}
+
+priv fn Canvas.stamp(c: Canvas, bitmap: u64, r: Bounds) needs { Draw } {
+    if bitmap == 0 { return }
+    let old = Draw.select(c.scratch, bitmap)
+    let w = r.right - r.left
+    let _ = Draw.blend(c.dc, r.left, r.top, w, r.bottom - r.top, c.scratch, 0, 0, w, w, 0x01FF0000)
+    let _ = Draw.select(c.scratch, old)
 }
 
 pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) needs { Windows } {
@@ -172,11 +221,11 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
         let old = std.mem.take(mut c.icons)
         std.Vec.drain_with(move old, { move item =>
             if frame.shows_icon(item.path) { c.icons.push(move item) }
-            else if item.handle != 0 { let _ = Draw.drop_icon(item.handle) }
+            else { item.close() }
         })
     }
     for op in frame.ops {
-        let r = op.box.device(c.dpi)
+        let r = op.box.device(c.density)
         let w = r.right - r.left
         let h = r.bottom - r.top
         match op.kind {
@@ -184,11 +233,7 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
             .Text => c.label(op)
             .Glyph => {
                 let bitmap = c.glyph(op.text, w, op.color)
-                if bitmap != 0 {
-                    let old = Draw.select(c.scratch, bitmap)
-                    let _ = Draw.blend(c.dc, r.left, r.top, w, h, c.scratch, 0, 0, w, w, 0x01FF0000)
-                    let _ = Draw.select(c.scratch, old)
-                }
+                c.stamp(bitmap, r)
             }
             .Shade => {
                 // AlphaBlend cannot use the scratch DC's default monochrome bitmap.
@@ -202,13 +247,16 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
             }
             .Icon => {
                 let handle = 0u64
-                let known = false
-                for item in c.icons { if item.path == op.text { handle = item.handle; known = true; break } }
+                let bitmap = false
+                let known = for item in c.icons {
+                    if item.path == op.text { handle = item.handle; bitmap = item.bitmap; break true }
+                } else { false }
                 if !known {
                     c.icons.push(WinIcon { path: op.text.clone(), handle: 0 })
-                    let _ = jobs.submit(Effect { name: "icon", a: op.text.clone() })
+                    let _ = jobs.submit(Effect { name: "icon", a: op.text.clone(), generation: px(24, c.density).to_u64() })
                 }
-                if handle != 0 { let _ = Draw.icon(c.dc, r.left, r.top, handle, w, h, 0, 0, 3) }
+                if bitmap { c.stamp(handle, r) }
+                else if handle != 0 { let _ = Draw.icon(c.dc, r.left, r.top, handle, w, h, 0, 0, 3) }
                 else {
                     c.fill(op.box, op.secondary, 5)
                     c.label(Ink { kind: .Text, box: op.box, text: op.detail.clone(), bold: true, color: op.color, align: .Center })

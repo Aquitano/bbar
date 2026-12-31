@@ -57,6 +57,7 @@ priv fn path_of_glyph(name: str) -> str {
         "clock" => r#"<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>"#
         "code" => r#"<path d="M8.5 7.500L4 12l4.5 4.500M15.5 7.500L20 12l-4.500 4.500M13.300 5.500l-2.600 13"/>"#
         "emoji" => r#"<circle cx="12" cy="12" r="8"/><path d="M8.500 14a4 4 0 0 0 7 0M9.300 9.500v.5M14.700 9.500v.5"/>"#
+        "music" => r#"<path d="M10 17V6.5l8-2V15M10 10l8-2"/><ellipse cx="7.5" cy="17.5" rx="2.5" ry="2" fill="currentColor" stroke="none"/><ellipse cx="15.5" cy="15.5" rx="2.5" ry="2" fill="currentColor" stroke="none"/>"#
         "text" => r#"<path d="M5 7h14M5 12h14M5 17h8"/>"#
         "terminal" => r#"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 9.500l3 2.5-3 2.500M13 15h3.5"/>"#
         "drop" => r#"<path d="M12 2.500c3.6 4.3 6.5 7.7 6.5 11.700a6.5 6.5 0 0 1-13 0C5.5 10.2 8.4 6.8 12 2.500Z" fill="currentColor"/>"#
@@ -71,10 +72,18 @@ priv fn path_of_glyph(name: str) -> str {
 pub fn Rgb.value(c: Rgb) -> u32 { (c.r.to_u32() << 16) | (c.g.to_u32() << 8) | c.b.to_u32() }
 
 pub fn glyph_pixels(name: str, color: u32, side: u64) -> Vec<u8> {
-    let path = path_of_glyph(name)
+    let tile = name.starts_with("tile:")
+    let path = path_of_glyph(if tile { name[5..name.len()].clone() } else { name.clone() })
     if path.is_empty() || side == 0 { return [] }
     let hex = Rgb { r: ((color >> 16) & 255).to_u8(), g: ((color >> 8) & 255).to_u8(), b: (color & 255).to_u8() }.hex()
-    let content = path.replace("currentColor", hex)
+    let content = path.replace("currentColor", if tile { "#FFFFFF" } else { hex.clone() })
+    if tile {
+        // One cached square, including the highlight and antialiased corners.
+        let base = "<rect width='24' height='24' rx='6' fill='$hex' stroke='none'/>"
+        let light = "<defs><linearGradient id='shine' x1='0' x2='0' y1='0' y2='1'><stop stop-color='white' stop-opacity='0.16'/><stop offset='1' stop-color='white' stop-opacity='0'/></linearGradient></defs>"
+        let top = "<rect width='24' height='24' rx='6' fill='url(#shine)' stroke='none'/>"
+        content = "$base$light$top<g transform='translate(4 4) scale(0.666667)' stroke='white'>$content</g>"
+    }
     let doc = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"$hex\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">$content</svg>"
     let .Ok(surface) = try svg.render(doc, side, side) else { return [] }
     surface.pixels
@@ -89,6 +98,9 @@ priv fn file_glyph(ext: str) -> (str, u32) {
         "json" | "jsonc" | "toml" | "yaml" | "yml" | "ini" | "sql" | "lua" => ("code", SLATE)
         "sh" | "ps1" | "bat" | "cmd" => ("terminal", GREEN)
         "md" | "txt" | "log" | "csv" => ("text", SLATE)
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "aiff" => ("music", VIOLET)
+        "mp4" | "mov" | "avi" | "mkv" | "webm" => ("video", RED)
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "avif" => ("clip-image", BLUE)
         _ => ("", 0)
     }
 }
@@ -115,8 +127,7 @@ pub fn Frame.picture(mut f: Frame, r: Row, y: i32) {
     if !source.is_empty() {
         f.ops.push(Ink { kind: .Icon, box, text: source, detail: std.text.upper(initial), color: f.theme.weak, secondary: f.theme.cap })
     } else if !glyph.is_empty() && !path_of_glyph(glyph).is_empty() {
-        f.fill(box, hue, 6)
-        f.glyph(rect(20, y + 12, 16, 16), glyph, 0xFFFFFF)
+        f.glyph(box, "tile:$glyph", hue)
     } else {
         f.fill(box, f.theme.cap, 6)
         f.text(box, std.text.upper(initial), f.theme.weak, 12, .Center, true)

@@ -20,6 +20,12 @@ pub shareable extern service Shell {
     @indirect fn next(method: u64, items: u64, n: u32, mut item: u64, mut fetched: u32) -> i32
     @indirect fn name(method: u64, item: u64, flags: u32, mut text: u64) -> i32
     @indirect fn property(method: u64, item: u64, key: Property, mut text: u64) -> i32
+    @indirect fn image(method: u64, obj: u64, size: u64, flags: u32, mut bmp: u64) -> i32
+    fn describe(bmp: u64, size: i32, @ptr mut data: [u8]) -> i32 = "GetObjectW"
+    fn pixels(dc: u64, bmp: u64, start: u32, count: u32, @ptr mut data: [u8], mut info: BitmapInfo, usage: u32) -> i32 = "GetDIBits"
+    fn compatible(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn dispose(dc: u64) -> i32 = "DeleteDC"
+    fn delete(bmp: u64) -> i32 = "DeleteObject"
     fn parse(@ptr name: [u16], ctx: u64, mut pidl: u64, attrs: u32, result: u64) -> i32 = "SHParseDisplayName"
     fn icon(pidl: u64, attrs: u32, @ptr mut info: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
     fn type_icon(@ptr name: [u16], attrs: u32, @ptr mut info: [u8], size: u32, flags: u32) -> u64 = "SHGetFileInfoW"
@@ -124,6 +130,34 @@ pub fn win_apps() -> str needs { Shell, Memory } {
         }
     }
     list
+}
+
+/// Ask AppsFolder itself for the app's large artwork. A file icon for
+/// a packaged app can be the launcher stub or the desktop version instead.
+pub fn windows_artwork(name: str, side: u32) -> Vec<u8> needs { Shell, Memory } {
+    if name == "folder" || name.starts_with(".") || side < 1 || side > 256 { return [] }
+    let factory = 0u64
+    let iid = guid("{bcc18b79-ba16-442f-80c4-8a59c30c463b}")
+    if Shell.item(wide(name), 0, iid, mut factory) < 0 || factory == 0 { return [] }
+    defer release(factory)
+    // IShellItemImageFactory::GetImage takes SIZE by value on x64. ICONONLY
+    // avoids previewing the contents of a file in a row.
+    let size = std.num.max(64u64, side.to_u64() * 2)
+    let bitmap = 0u64
+    if Shell.image(method(factory, 3), factory, size | (size << 32), 4, mut bitmap) < 0 || bitmap == 0 { return [] }
+    defer { let _ = Shell.delete(bitmap) }
+    let desc = [0u8; 32]
+    if Shell.describe(bitmap, 32, mut desc) != 32 { return [] }
+    let w = std.bytes.load_u32_le(desc, 4)
+    let h = std.bytes.load_u32_le(desc, 8)
+    if w < 1 || h < 1 || w > 1024 || h > 1024 { return [] }
+    let dc = Shell.compatible(0)
+    if dc == 0 { return [] }
+    defer { let _ = Shell.dispose(dc) }
+    let info = BitmapInfo { width: w.to_i32(), height: -h.to_i32() }
+    let pixels = Vec.zeroed_u8(w.to_u64() * h.to_u64() * 4)
+    if Shell.pixels(dc, bitmap, 0, h, mut pixels, mut info, 0) != h.to_i32() { return [] }
+    app_pixels(image.Image { w, h, pixels: move pixels }, side)
 }
 
 /// Resolve shell names and normal paths the same way. The returned HICON

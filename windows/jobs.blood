@@ -41,7 +41,11 @@ pub fn windows_job(paths: Paths, job: Effect) -> Effect needs { Services } {
         "find" => Effect { name: "files", a: win_files(paths, job.a), generation: job.generation }
         "blood-tree" => if start_tree(paths, job.a, "") || job.a == "quiet" { Effect { name: "" } } else { failed("blood-tree did not start") }
         "apps" => Effect { name: "apps", a: win_apps() }
-        "icon" => Effect { name: "icon", a: job.a.clone(), target: win_icon(job.a) }
+        "icon" => {
+            let bytes = windows_artwork(job.a, job.generation.to_u32())
+            let target = if bytes.is_empty() { win_icon(job.a) } else { 0u64 }
+            Effect { name: "icon", a: job.a.clone(), target, bytes: move bytes, generation: job.generation }
+        }
         _ => Effect { name: "" }
     }
 }

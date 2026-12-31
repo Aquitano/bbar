@@ -14,6 +14,11 @@ pub shareable extern service Cocoa {
     @objc("dictionary") fn dictionary(o: Obj) -> Obj
     @objc("setObject:forKey:") fn set(o: Obj, value: Obj, key: Obj)
     @objc("numberWithUnsignedLongLong:") fn handle(o: Obj, raw: u64) -> Obj
+    @objc("CGImageForProposedRect:context:hints:") fn cg_icon(o: Obj, mut area: MRect, context: u64, hints: u64) -> u64
+    fn icon_space() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn raster(data: u64, w: u64, h: u64, bits: u64, stride: u64, space: u64, flags: u32) -> u64 = "CGBitmapContextCreate"
+    fn raster_data(ctx: u64) -> u64 = "CGBitmapContextGetData"
+    fn draw_icon(ctx: u64, move area: MRect, image: u64) = "CGContextDrawImage"
     fn image_source(data: Obj, options: u64) -> u64 = "CGImageSourceCreateWithData"
     fn thumbnail(source: u64, index: u64, options: Obj) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
     @objc("initWithCGImage:") fn from_cg(o: Obj, image: u64) -> u64
@@ -107,6 +112,25 @@ pub fn mac_wake(app: u64) needs { Cocoa } {
     Cocoa.post(Obj { raw: app }, Cocoa.message(Cocoa.event(), 15, MPoint {}, 0, 0.0, 0, 0, 0, 0, 0), false)
 }
 
+/// Ask for a representation larger than the destination so even small
+/// list icons have clean edges on Retina screens.
+priv fn mac_artwork(icon: Obj, side: u32) -> Vec<u8> needs { Cocoa, Memory } {
+    if side == 0 || side > 256 { return [] }
+    let n = std.num.max(64u64, side.to_u64() * 2)
+    let area = MRect { w: n.to_f64(), h: n.to_f64() }
+    let rep = Cocoa.cg_icon(icon, mut area, 0, 0)
+    if rep == 0 { return [] }
+    let space = Cocoa.icon_space()
+    if space == 0 { return [] }
+    defer Cocoa.release(space)
+    let ctx = Cocoa.raster(0, n, n, 8, n * 4, space, 0x2002)
+    if ctx == 0 { return [] }
+    defer Cocoa.release(ctx)
+    Cocoa.draw_icon(ctx, MRect { w: n.to_f64(), h: n.to_f64() }, rep)
+    let pixels = copy_bytes(Cocoa.raster_data(ctx), n * n * 4)
+    app_pixels(image.Image { w: n.to_u32(), h: n.to_u32(), pixels: move pixels }, side)
+}
+
 pub fn mac_job(paths: Paths, job: Effect) -> Effect needs { Services } {
     match job.name {
         "apps" => Effect { name: "apps", a: mac_apps(paths.home) }
@@ -116,7 +140,9 @@ pub fn mac_job(paths: Paths, job: Effect) -> Effect needs { Services } {
             let image = if job.a == "folder" { Cocoa.type_icon(workspace(), ns("public.folder")) }
                 else if job.a.starts_with(".") { Cocoa.type_icon(workspace(), ns(job.a[1..job.a.len()])) }
                 else { Cocoa.icon(workspace(), ns(app_around(job.a))) }
-            Effect { name: "icon", a: job.a.clone(), target: Cocoa.hold(image).id() }
+            let bytes = mac_artwork(image, job.generation.to_u32())
+            let target = if bytes.is_empty() { Cocoa.hold(image).id() } else { 0u64 }
+            Effect { name: "icon", a: job.a.clone(), target, generation: job.generation, bytes: move bytes }
         }
         "workspace" => mac_workspace(paths, job)
         "windows" => Effect { name: "windows", a: mac_windows() }
