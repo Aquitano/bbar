@@ -59,6 +59,9 @@ priv extern service Snapshot {
     @objc("bitmapImageRepForCachingDisplayInRect:") fn bitmap(o: Obj, move r: MRect) -> u64
     @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache(o: Obj, move r: MRect, image: Obj)
     @objc("windowNumber") fn number(o: Obj) -> i64
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    fn mouse(o: Obj, kind: u64, move point: MPoint, flags: u64, time: f64, window: i64, context: u64,
+        number: i64, clicks: i64, pressure: f32) -> Obj
     @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
     fn key(o: Obj, kind: u64, move point: MPoint, flags: u64, time: f64, window: i64, context: u64,
         chars: Obj, plain: Obj, repeat: bool, code: u16) -> Obj
@@ -81,6 +84,13 @@ priv fn type_mac(mut ui: MacUI, jobs: Jobs, text: str, code: u16, flags: u64 = 0
     ui.iteration(jobs)
 }
 
+priv fn mouse_mac(mut ui: MacUI, jobs: Jobs, kind: u64, x: i32, y: i32) needs { Mac, Snapshot } {
+    let point = MPoint { x: x.to_f64(), y: (HEIGHT - y).to_f64() }
+    let event = Snapshot.mouse(Cocoa.event(), kind, point, 0, 0.0, Snapshot.number(ui.panel), 0, 1, 1, 1.0)
+    Cocoa.post(ui.app, event, true)
+    ui.iteration(jobs)
+}
+
 /// Exercise the catalogues on the actual runner, with the same mix of
 /// sample paths as the screenshot in the README.
 priv fn notes(mut l: Launcher, apps: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -91,6 +101,22 @@ priv fn notes(mut l: Launcher, apps: str) -> bool needs { std.sys.Fs, std.sys.Cl
     let files = "/Users/Sam/Documents/Studio/notes.html\n/Users/Sam/Documents/Notes/\n/Users/Sam/Documents/Meeting notes.md\n/Users/Sam/Documents/Trip to Lisbon/packing notes.txt\n/Users/Sam/Documents/Studio/release notes.txt\n/Users/Sam/Music/Blue notes.mp3\n"
     let _ = l.send("files", if is_mac() { files.clone() } else { files.replace("/Users/Sam/Music", "D:/Music").replace("/Users", "C:/Users").replace("/", "\\") })
     l.session.rows.len() >= 6
+}
+
+/// Two near-identical names, a path much wider than its column, a compact
+/// name and accents exercise the same file search and layout as real hits.
+priv fn decks(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let root = "/Users/Sam/Documents/Studio/Board meetings/2026/September/International/Approved"
+    let deck = "Q3 Board Deck — International Expansion and Acquisition Strategy [approved by legal]"
+    let files = "$root/$deck v12.pdf\n$root/$deck v13.pdf\n$root/$deck sources.tar.gz\n$root/Board minutes — Đặng Thị Ngọc Hân.md\n/Users/Sam/Documents/Board/\n"
+    let _ = l.send("typed", "board")
+    l.search_at = 0
+    let _ = l.send("files", if is_mac() { files.clone() } else { files.replace("/Users", "C:/Users").replace("/", "\\") })
+}
+
+priv fn encoding(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = l.send("typed", "base64 Saturday in Lisbon, morning train to Cascais.")
+    l.search_at = 0
 }
 
 /// A nested search exercises the back button, alternate placeholder, split
@@ -154,8 +180,28 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     }
     if !capture_mac(ui, folder, "results") { return 32 }
     if hosted_desktop() {
+        ui.l.motion.enabled = false
+        mouse_mac(mut ui, jobs, 1, 650, 455)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "press") { return 56 }
+        mouse_mac(mut ui, jobs, 6, 2, 120)
+        mouse_mac(mut ui, jobs, 2, 2, 120)
+        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        decks(mut ui.l)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "names") { return 57 }
+        encoding(mut ui.l)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "encoding") { return 58 }
+        ui.l.motion.enabled = true
         if !history(mut ui.l) { return 53 }
         type_mac(mut ui, jobs, "\u{f701}", 125)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "selection") { return 59 }
         let settled = now_ms() + 2000
         loop {
             ui.iteration(jobs)
@@ -294,9 +340,29 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     if !capture_windows(ui, folder, "results") { return 34 }
     // Windows has a single system clipboard. Only use it on a disposable runner.
     if hosted_desktop() {
+        ui.l.motion.enabled = false
+        let dpi = ui.canvas.dpi
+        let button = (px(455, dpi).to_u64() << 16) | px(650, dpi).to_u64()
+        let outside = (px(120, dpi).to_u64() << 16) | px(2, dpi).to_u64()
+        let _ = WinJobs.post(ui.hwnd, 0x201, 1, button)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "press") { return 56 }
+        let _ = WinJobs.post(ui.hwnd, 0x200, 1, outside)
+        let _ = WinJobs.post(ui.hwnd, 0x202, 0, outside)
+        pump_windows(mut ui, jobs)
+        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        decks(mut ui.l)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "names") { return 57 }
+        encoding(mut ui.l)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "encoding") { return 58 }
+        ui.l.motion.enabled = true
         if !history(mut ui.l) { return 53 }
         pump_windows(mut ui, jobs)
         let _ = WinJobs.post(ui.edit, 0x100, 40, 1)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "selection") { return 59 }
         let settled = now_ms() + 2000
         loop {
             pump_windows(mut ui, jobs)
