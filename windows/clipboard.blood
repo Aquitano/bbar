@@ -117,10 +117,9 @@ priv fn clipboard_bytes(text: str, files: bool) -> Vec<u8> {
     data.into_vec()
 }
 
-priv fn set_contents(hwnd: u64, item: Effect, mut sequence: u32) -> bool needs { Windows } {
+priv fn set_contents(hwnd: u64, item: Effect) -> bool needs { Windows } {
     if Clipboard.open(hwnd) == 0 { return false }
     defer { let _ = Clipboard.close() }
-    defer { sequence = Clipboard.sequence() }
     if Clipboard.empty() == 0 { return false }
     if item.b == "private" {
         let no = [0u8; 4]
@@ -144,8 +143,11 @@ priv fn set_contents(hwnd: u64, item: Effect, mut sequence: u32) -> bool needs {
 
 pub fn WinUI.put(mut ui: WinUI, job: Effect) needs { Windows } {
     ui.paste_at = 0
-    if !set_contents(ui.hwnd, job, mut ui.sequence) { ui.open(); let _ = ui.l.send("failed", "Windows could not write the clipboard"); return }
-    if job.name != "put" || job.a != "paste" { return }
+    if !set_contents(ui.hwnd, job) { ui.open(); let _ = ui.l.send("failed", "Windows could not write the clipboard"); return }
+    // CloseClipboard can synthesize more formats and advance the sequence.
+    // Read it first, then reject anything another owner wrote in the gap.
+    ui.sequence = Clipboard.sequence()
+    if job.name != "put" || job.a != "paste" || Clipboard.owner() != ui.hwnd { return }
     let front = win_before()
     if front != 0 && job.target != 0 && front != job.target { return }
     if WinJobs.foreground() == ui.hwnd && !ui.visible { win_switch(job.target) }
@@ -168,7 +170,7 @@ pub fn input(mut data: std.bytes.Bytes, vk: u16, unit: u16, flags: u32) {
 
 pub fn WinUI.paste(mut ui: WinUI) needs { Windows } {
     ui.paste_at = 0
-    if ui.l.shown || Clipboard.sequence() != ui.sequence || now_ms() >= ui.deadline { return }
+    if ui.l.shown || Clipboard.sequence() != ui.sequence || Clipboard.owner() != ui.hwnd || now_ms() >= ui.deadline { return }
     let front = win_before()
     if front != 0 && ui.paste_target != 0 && front != ui.paste_target { return }
     if front == 0 { ui.paste_at = now_ms() + 15; return }

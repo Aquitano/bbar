@@ -121,8 +121,9 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     }
     if !capture_mac(ui, folder, "results") { return 32 }
     post_event(MAC_KEY, 0)
-    for _i in 0..24u64 { if !ui.l.shown { break }; ui.iteration(jobs) }
-    if Kit.visible(ui.panel) { return 16 }
+    let closing = now_ms() + 5000
+    while ui.l.shown && now_ms() < closing { ui.iteration(jobs) }
+    if ui.l.shown || Kit.visible(ui.panel) { return 16 }
     0
 }
 
@@ -187,12 +188,12 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     if std.sys.Env.var("BBAR_TEST_CLIPBOARD") == .Some("1") && std.sys.Env.var("GITHUB_ACTIONS") == .Some("true") {
         let before = ui.l.session.bar.clips.list.len()
         ui.put(Effect { name: "put", a: "copy", b: "private", d: "never in history" })
-        if ui.sequence != Clipboard.sequence() { return 35 }
+        if ui.sequence != Clipboard.sequence() || Clipboard.owner() != ui.hwnd { return 35 }
         ui.read_clipboard()
         if ui.l.session.bar.clips.list.len() != before { return 36 }
         let sample = "κείμενο\nß"
         ui.put(Effect { name: "put", a: "copy", b: "text", d: sample.clone() })
-        if ui.sequence != Clipboard.sequence() { return 37 }
+        if ui.sequence != Clipboard.sequence() || Clipboard.owner() != ui.hwnd { return 37 }
         ui.read_clipboard()
         let clips = ui.l.session.bar.clips.list
         if clips.is_empty() || clips[0].text != sample { return 42 }
