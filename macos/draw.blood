@@ -12,7 +12,7 @@ pub fn mac_font(size: i32, bold: bool) -> Obj needs { Kit, Cocoa } {
     Kit.system_font(Kit.font_type(), size.to_f64(), if bold { 0.23 } else { 0.0 })
 }
 
-priv fn attributes(size: i32, bold: bool, color: u32) -> Obj needs { Kit, Cocoa } {
+pub fn attributes(size: i32, bold: bool, color: u32) -> Obj needs { Kit, Cocoa } {
     let attributes = Cocoa.dictionary(Cocoa.dictionary_type())
     Cocoa.set(attributes, mac_font(size, bold), ns("NSFont"))
     Cocoa.set(attributes, mac_color(color), ns("NSColor"))
@@ -129,6 +129,11 @@ priv fn MacCanvas.draw(c: MacCanvas) needs { Kit, Cocoa } {
     let .Some(frame) = c.frame else { return }
     for op in frame.ops {
         match op.kind {
+            .Clip => {
+                Kit.save_state(Kit.graphics_type())
+                Kit.clip_path(Kit.rounded(Kit.path_type(), ns_rect(op.box), 0.0, 0.0))
+            }
+            .Unclip => Kit.restore_state(Kit.graphics_type())
             .Fill => mac_fill(op.box, op.color, op.radius, if op.box == rect(0, 0, WIDTH, HEIGHT) { 0.72 } else { 1.0 })
             .Shade => mac_fill(op.box, 0, 0, op.color.to_f64() / 255.0)
             .Text => mac_label(op)

@@ -28,7 +28,10 @@ pub extern service Draw {
     fn dib(dc: u64, info: BitmapInfo, usage: u32, mut bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection"
     fn select(dc: u64, obj: u64) -> u64 = "SelectObject"
     fn delete(obj: u64) -> i32 = "DeleteObject"
+    fn clip(dc: u64, left: i32, top: i32, right: i32, bottom: i32) -> i32 = "IntersectClipRect"
+    fn unclip(dc: u64, shape: u64) -> i32 = "SelectClipRgn"
     fn blit(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, op: u32) -> i32 = "BitBlt"
+    fn pixel(dc: u64, x: i32, y: i32) -> u32 = "GetPixel"
     fn filter(dc: u64, mode: i32) -> i32 = "SetStretchBltMode"
     fn origin(dc: u64, x: i32, y: i32, previous: u64) -> i32 = "SetBrushOrgEx"
     fn stretch(to: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, sw: i32, sh: i32, op: u32) -> i32 = "StretchBlt"
@@ -229,6 +232,8 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
         let w = r.right - r.left
         let h = r.bottom - r.top
         match op.kind {
+            .Clip => { let _ = Draw.clip(c.dc, r.left, r.top, r.right, r.bottom) }
+            .Unclip => { let _ = Draw.unclip(c.dc, 0) }
             .Fill => c.fill(op.box, op.color, op.radius)
             .Text => c.label(op)
             .Glyph => {

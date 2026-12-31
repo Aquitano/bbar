@@ -115,6 +115,8 @@ priv fn MacUI.open(mut ui: MacUI) needs { Mac } {
     if !ui.l.shown {
         ui.l.before = mac_target_window()
         std.hot.with_box_mut<MacTap, ()>(ui.listener.id, { mut t => t.reset(true) })
+        ui.scroll = 0.0
+        ui.l.motion.enabled = !Kit.reduce_motion(workspace())
         ui.l.show()
         place_panel(ui.panel)
     } else {
@@ -160,8 +162,11 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     if !ui.visible || ui.actions != frame.actions || ui.hint != frame.hint {
         let r = frame.field
         Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 2, r.w, r.h)))
-        Kit.font(ui.field, mac_font(if frame.actions { 14 } else { 18 }, false))
-        Kit.hint(ui.field, ns(frame.hint))
+        let size = if frame.actions { 14i32 } else { 18i32 }
+        Kit.font(ui.field, mac_font(size, false))
+        let hint = Kit.attributed(Cocoa.alloc(Kit.attributed_type()), ns(frame.hint), attributes(size, false, frame.theme.weak))
+        Kit.hint(ui.field, hint)
+        Cocoa.drop(hint)
         ui.hint = frame.hint.clone()
         ui.actions = frame.actions
     }
@@ -194,7 +199,7 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
 priv fn MacUI.display(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     if ui.l.shown {
         let dark = ns_text(Kit.appearance_name(Kit.appearance(ui.panel)).id()).contains("Dark")
-        if ui.dark != dark { ui.l.dirty = true; ui.dark = dark }
+        if ui.dark != dark { ui.l.dirty = true; ui.dark = dark; ui.hint = "" }
         if ui.l.dirty { ui.redraw(jobs) }
     }
     Kit.update(ui.app)
@@ -285,10 +290,10 @@ priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
             let x = p.x.to_i32()
             let y = HEIGHT - p.y.to_i32()
             if kind == 22 {
-                ui.scroll -= Kit.wheel(event) * if Kit.precise(event) { 1.0 / 40.0 } else { 1.0 }
-                let lines = ui.scroll.to_i32()
-                ui.scroll -= lines.to_f64()
-                if lines != 0 { ui.l.wheel(x, lines) }
+                ui.scroll -= Kit.wheel(event)
+                let delta = ui.scroll.to_i32()
+                ui.scroll -= delta.to_f64()
+                if delta != 0 { ui.l.wheel(x, delta, Kit.precise(event)) }
             } else if kind == 5 { ui.l.point(x, y); return false }
             else if ui.l.hit(x, y) != .None { ui.l.click(x, y) }
             else { return false }

@@ -62,6 +62,7 @@ pub extern service Win {
     fn module(name: u64) -> u64 = "GetModuleHandleW"
     fn find(@ptr name: [u16], title: u64) -> u64 = "FindWindowW"
     fn mutex(attributes: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn parameter(action: u32, param: u32, mut value: i32, flags: u32) -> i32 = "SystemParametersInfoW"
     fn dpi_mode(mode: i64) -> i32 = "SetProcessDpiAwarenessContext"
     fn dpi(monitor: u64, kind: u32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor"
     fn client(hwnd: u64, mut pt: Point) -> i32 = "ScreenToClient"
@@ -146,6 +147,22 @@ pub const BRUSH: i32 = 24
 pub const TASKBAR: i32 = 32
 pub const SAMPLES: i32 = 48
 
+/// Accessible controls are native children. Their visible portions have to
+/// sample the same pixels as the parent, including the scale and the origin.
+pub fn present(parent: u64, hwnd: u64, dc: u64) needs { Win, Draw } {
+    let buffer = Win.get(parent, SURFACE)
+    if dc == 0 || buffer == 0 { return }
+    let r = Bounds {}
+    let _ = Win.bounds(hwnd, mut r)
+    let p = Point {}
+    if parent != hwnd { let _ = Win.map(hwnd, parent, mut p, 1) }
+    if Win.get(parent, SAMPLES) == 2 {
+        let _ = Draw.filter(dc, 4)
+        let _ = Draw.origin(dc, 0, 0, 0)
+        let _ = Draw.stretch(dc, 0, 0, r.right, r.bottom, buffer, p.x * 2, p.y * 2, r.right * 2, r.bottom * 2, 0x00CC0020)
+    } else { let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, p.x, p.y, 0x00CC0020) }
+}
+
 @target(os: "windows")
 @c_fn("bbar_window")
 pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
@@ -159,16 +176,7 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
             0x000F => {
                 let state = [0u8; 80]
                 let dc = Win.begin(hwnd, mut state)
-                let buffer = Win.get(hwnd, SURFACE)
-                if dc != 0 && buffer != 0 {
-                    let r = Bounds {}
-                    let _ = Win.bounds(hwnd, mut r)
-                    if Win.get(hwnd, SAMPLES) == 2 {
-                        let _ = Draw.filter(dc, 4)
-                        let _ = Draw.origin(dc, 0, 0, 0)
-                        let _ = Draw.stretch(dc, 0, 0, r.right, r.bottom, buffer, 0, 0, r.right * 2, r.bottom * 2, 0x00CC0020)
-                    } else { let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, 0, 0, 0x00CC0020) }
-                }
+                present(hwnd, hwnd, dc)
                 let _ = Win.end(hwnd, state)
                 return 0
             }

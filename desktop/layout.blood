@@ -50,7 +50,7 @@ priv fn Session.heading(s: Session, index: u64) -> bool {
 
 priv fn units(row: Row) -> i32 { if row.kind == "answer" { 4 } else { 1 } }
 
-/// The list scrolls by one row at a time. Never split the selected answer.
+/// The selected row and its section heading should fit in the viewport.
 priv fn Session.position(s: Session, at: u64) -> i32 {
     let n: i32 = 0
     for i in 0..std.num.min(at, s.rows.len()) {
@@ -65,23 +65,35 @@ pub fn Launcher.reveal_row(mut l: Launcher) {
     if i == 0 || i >= l.session.rows.len() { l.top = 0; return }
     let head = l.session.position(i)
     let end = head + units(l.session.rows[i]) + if l.session.heading(i) { 1 } else { 0 }
-    l.top = std.num.clamp(l.top, std.num.max(0, end - VISIBLE), head)
+    l.top = std.num.clamp(l.top, std.num.max(0, end - VISIBLE) * LINE, head * LINE)
 }
 
 pub fn Launcher.clamp_scroll(mut l: Launcher) {
     let n = l.session.position(l.session.rows.len())
-    l.top = std.num.clamp(l.top, 0, std.num.max(0, n - VISIBLE))
+    l.top = std.num.clamp(l.top, 0, std.num.max(0, n - VISIBLE) * LINE)
 }
 
-pub fn Launcher.wheel(mut l: Launcher, x: i32, lines: i32) {
+pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false) {
+    let pixels = if precise { delta } else { delta * LINE }
+    let lines = delta
+    if precise {
+        l.wheel_remainder += delta
+        let step = if l.session.panel.is_some() { 36 } else { 19 }
+        lines = l.wheel_remainder / step
+        l.wheel_remainder %= step
+    }
     if l.session.panel is .Some(p) {
+        l.motion.focus = Shift {}
         l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
     } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
         let visible = (FOOT - 13 - p.facts.len().to_i32() * 28 - BODY_TOP - 12) / 19
         l.preview_top = std.num.clamp(l.preview_top + lines, 0, std.num.max(0, l.preview_lines.len().to_i32() - visible))
     } else {
-        l.top += lines
+        let old = if precise { l.top + l.motion.scroll.at(now_ms()) } else { l.top }
+        l.wheel_remainder = 0
+        l.top = old + pixels
         l.clamp_scroll()
+        l.motion.slide(old, l.top, precise, now_ms())
     }
     l.dirty = true
 }
@@ -94,6 +106,7 @@ pub struct Theme {
     text: u32
     accent: u32
     weak: u32
+    faint: u32
     secondary: u32
     line: u32
     edge: u32
@@ -106,17 +119,17 @@ pub struct Theme {
 pub fn theme(dark: bool) -> Theme {
     if dark {
         Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, accent: 0x81B9FF,
-            weak: 0xA3A3A3, secondary: 0xC0C0C0, line: 0x333333, edge: 0x505050,
+            weak: 0xA3A3A3, faint: 0xAAAAAF, secondary: 0xC0C0C0, line: 0x333333, edge: 0x505050,
             selected: 0x404040, hover: 0x282828, cap: 0x303030, error: 0xFF7B72 }
     } else {
         Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, accent: 0x1964C5,
-            weak: 0x636363, secondary: 0x575757, line: 0xE1E1E1, edge: 0xD6D6D6,
+            weak: 0x636363, faint: 0x656569, secondary: 0x575757, line: 0xE1E1E1, edge: 0xD6D6D6,
             selected: 0xE6E6E6, hover: 0xF1F1F1, cap: 0xEBEBEB, error: 0xB3261E }
     }
 }
 
 @derive(Copy, std.Eq)
-pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade }
+pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade, Clip, Unclip }
 
 @derive(Copy, std.Eq)
 pub enum Align { Left, Center, Right }
@@ -141,6 +154,7 @@ pub struct Frame {
     hits: Vec<Area> = []
     theme: Theme
     hover: Target
+    pose: Pose = Pose {}
     field: Rect = Rect { x: 52, y: 18, w: 680, h: 28 }
     hint: str
     query: str
@@ -162,10 +176,18 @@ pub fn Frame.glyph(mut f: Frame, box: Rect, name: str, color: u32) {
     f.ops.push(Ink { kind: .Glyph, box, text: name.clone(), color })
 }
 
+priv fn Rect.in_list(r: Rect) -> Rect {
+    let y = std.num.max(BODY_TOP, r.y)
+    rect(r.x, y, r.w, std.num.max(0, std.num.min(r.y + r.h, BODY_TOP + VISIBLE * LINE) - y))
+}
+
 priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8, id: str = "") {
-    f.hits.push(Area { bounds, target, label: label.replace("\x01", ""), selected, id: id.clone() })
-    if selected { f.fill(bounds, f.theme.selected, radius) }
-    else if target == f.hover { f.fill(bounds, f.theme.hover, radius) }
+    let hit = if target is .Row(_) && bounds.y < FOOT { bounds.in_list() } else { bounds }
+    f.hits.push(Area { bounds: hit, target, label: label.replace("\x01", ""), selected, id: id.clone() })
+    if selected {
+        if f.pose.focus == 0 || (f.actions && target is .Row(_)) { f.fill(bounds, f.theme.selected, radius) }
+    }
+    else if target == f.hover && f.pose.focus == 0 { f.fill(bounds, f.theme.hover, radius) }
 }
 
 priv fn Frame.cap(mut f: Frame, x: i32, y: i32, width: i32, name: str, color: u32) {
@@ -207,7 +229,7 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     let t = f.theme
     let bounds = rect(8, y, width - 16, LINE * units(r))
     if r.kind == "answer" {
-        f.hits.push(Area { bounds, target: .Row(i), label: r.title.replace("\x01", ""), selected, id: r.id.clone() })
+        f.hits.push(Area { bounds: bounds.in_list(), target: .Row(i), label: r.title.replace("\x01", ""), selected, id: r.id.clone() })
         f.fill(bounds, if selected { t.cap } else { t.hover }, 8)
         f.answer(r, y)
         if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
@@ -235,7 +257,7 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     } else if width == WIDTH {
         let role = role_name(r.kind)
         if !role.is_empty() {
-            f.text(rect(right - 100, y, 100, LINE), role, weak, 12, .Right)
+            f.text(rect(right - 100, y, 100, LINE), role, if selected { t.secondary } else { t.faint }, 12, .Right)
             right -= 12 + letters(role).to_i32() * 7
         }
     }
@@ -298,16 +320,22 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) 
 priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     let t = f.theme
     let h = 89 + 36 * std.num.clamp(p.actions.len().to_i32(), 1, 9)
+    let rise = f.pose.card
     let y = FOOT - 8 - h
-    let left: i32 = if is_mac() { 402 } else { 368 }
+    let left: i32 = 382
     let w = WIDTH - 8 - left
-    let card = rect(left, y, w, h)
+    let card = rect(left, y + rise, w, h - rise)
     f.hits.clear()
-    f.ops.push(Ink { kind: .Shade, box: rect(0, 0, WIDTH, HEIGHT), color: if t.background == 0x1C1C1C { 102 } else { 26 } })
+    let shade = if t.background == 0x1C1C1C { 102u32 } else { 26u32 }
+    f.ops.push(Ink { kind: .Shade, box: rect(0, 0, WIDTH, HEIGHT), color: shade * (12 - rise.to_u32()) / 12 })
     f.fill(card, t.edge, 12)
-    f.fill(rect(left + 1, y + 1, w - 2, h - 2), t.panel, 11)
-    f.text(rect(left + 14, y + 3, w - 28, 34), f.selected, t.weak, 12, .Left, true)
+    f.fill(rect(left + 1, card.y + 1, w - 2, card.h - 2), t.panel, 11)
+    f.text(rect(left + 14, y + 3 + rise / 2, w - 28, 34), f.selected, t.weak, 12, .Left, true)
     if p.actions.is_empty() { f.text(rect(left + 14, y + 42, w - 28, 36), "No action has this name", t.weak) }
+    if f.pose.focus != 0 && p.at < p.actions.len() {
+        let row = std.num.clamp(p.at.to_i32() - top, 0, 8)
+        f.fill(rect(left + 6, y + 42 + row * 36 + f.pose.focus, w - 12, 36), t.selected, 6)
+    }
     for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
         let a = p.actions[i]
         let row = y + 42 + (i.to_i32() - top) * 36
@@ -318,7 +346,7 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     }
     f.fill(rect(left + 1, FOOT - 49, w - 2, 1), t.line)
     f.field = rect(left + 14, FOOT - 40, w - 28, 24)
-    f.hits.push(Area { bounds: card, target: .None })
+    f.hits.push(Area { bounds: rect(left, y, w, h), target: .None })
     f.hits.push(Area { bounds: rect(0, 0, WIDTH, HEIGHT), target: .Panel })
 }
 
@@ -345,11 +373,14 @@ priv fn Frame.preview(mut f: Frame, p: Preview, lines: Vec<str>, top: i32) {
     }
 }
 
-pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
+pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame { l.frame_at(dark, now_ms()) }
+
+pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
     let t = theme(dark)
     let actions = l.session.panel.is_some()
     let selected = if l.session.at < l.session.rows.len() { l.session.rows[l.session.at].title.replace("\x01", "") } else { "" }
-    let f = Frame { theme: t, hover: l.hover, actions, selected,
+    let pose = l.motion.sample(now)
+    let f = Frame { theme: t, hover: l.hover, actions, selected, pose,
         hint: if actions { "Search for actions…" } else { l.session.hint() },
         query: if actions { l.action_query.clone() } else { l.session.query.clone() } }
     f.fill(rect(0, 0, WIDTH, HEIGHT), t.background)
@@ -360,21 +391,29 @@ pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
     if actions { f.text(f.field, if l.session.query.is_empty() { l.session.hint() } else { l.session.query.clone() }, t.text, 18) }
     f.fill(rect(0, 64, WIDTH, 1), t.line)
     let width: i32 = if l.preview.is_some() { 300 } else { WIDTH }
-    let y = BODY_TOP - l.top * LINE
+    let y = BODY_TOP - l.top - pose.scroll
+    let viewport = rect(0, BODY_TOP, width, VISIBLE * LINE)
+    f.ops.push(Ink { kind: .Clip, box: viewport })
+    if !actions && pose.focus != 0 && l.session.at < l.session.rows.len() {
+        let index = l.session.at
+        let line = l.session.position(index) + if l.session.heading(index) { 1 } else { 0 }
+        f.fill(rect(8, y + line * LINE + pose.focus, width - 16, LINE), t.selected, 8)
+    }
     for i in 0..l.session.rows.len() {
-        if y >= FOOT - LINE { break }
+        if y >= BODY_TOP + VISIBLE * LINE { break }
         if l.session.heading(i) {
-            if y >= BODY_TOP { f.text(rect(16, y + 18, width - 32, 18), l.session.rows[i].section, t.weak, 12, .Left, true) }
+            if y + LINE > BODY_TOP { f.text(rect(16, y + 19, width - 32, 18), l.session.rows[i].section, t.weak, 12, .Left, true) }
             y += LINE
         }
         let h = units(l.session.rows[i]) * LINE
-        if y >= BODY_TOP && y + h <= FOOT {
+        if y + h > BODY_TOP && y < BODY_TOP + VISIBLE * LINE {
             let r = l.session.rows[i].clone()
             let marked = if r.kind == "web" || r.kind == "prompt" || r.kind == "answer" { "" } else { l.session.marked(r.title) }
             f.row(r, i, y, width, i == l.session.at, l.numbers && i < 9, marked)
         }
         y += h
     }
+    f.ops.push(Ink { kind: .Unclip, box: viewport })
     if l.preview is .Some(p) { f.preview(p, l.preview_lines, l.preview_top) }
     else if !l.session.nothing().is_empty() {
         f.glyph(rect(359, 192, 32, 32), "find", t.weak)

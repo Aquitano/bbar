@@ -38,7 +38,10 @@ pub struct Launcher {
     search: str = ""
     generation: u64 = 0
     action_query: str = ""
+    // Scroll target in points. Trackpads can stop between two rows.
     top: i32 = 0
+    wheel_remainder: i32 = 0
+    motion: Motion = Motion {}
     action_top: i32 = 0
     preview_top: i32 = 0
     preview_lines: Vec<str> = []
@@ -118,11 +121,28 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
         } else { [] }
     }
     let previous = l.session.at
+    let old_top = l.top
+    let old_action_top = l.action_top
+    let old_action: Option<u64> = if l.session.panel is .Some(p) { .Some(p.at) } else { .None }
     let rows = l.session.rows.len()
-    let actions = l.session.panel.is_some()
+    let actions = old_action.is_some()
     let effects = l.session.on(event, text, now)
     if event == "typed-action" { l.action_query = text.clone() }
-    if event == "typed" || event == "hidden" { l.top = 0 }
+    if event == "typed" || event == "hidden" {
+        l.top = 0
+        l.wheel_remainder = 0
+        l.motion = Motion { enabled: l.motion.enabled }
+    }
+    if actions != l.session.panel.is_some() {
+        l.wheel_remainder = 0
+        l.motion.focus = Shift {}
+        l.motion.card = if l.motion.enabled && !actions { Shift { by: 6, start: now_ms(), duration: 145 } } else { Shift {} }
+    }
+    if event == "typed-action" || previous != l.session.at { l.wheel_remainder = 0 }
+    if event == "typed-action" || rows != l.session.rows.len() {
+        l.motion.focus = Shift {}
+        l.motion.scroll = Shift {}
+    }
     if actions != l.session.panel.is_some() || event == "typed-action" { l.action_top = 0 }
     if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
     let next = l.session.preview()
@@ -150,7 +170,7 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
                 l.search_at = if name == "find" { now_ms() + 10 } else { 0 }
             }
             "scroll" => l.reveal_row()
-            "clear" => l.top = 0
+            "clear" => { l.top = 0; l.motion.scroll = Shift {} }
             "focus" => l.action_query = ""
             "wake" => l.alarm = std.num.parse_u64(field) ?? 0
             "follow" => l.follows = field == "on"
@@ -176,6 +196,10 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
             l.action_top = std.num.clamp(l.action_top, std.num.max(0, at - 8), at)
         }
     }
+    if old_action_top != l.action_top { l.motion.focus = Shift {} }
+    else if (event == "key" || event == "held") && rows == l.session.rows.len() && actions == l.session.panel.is_some() {
+        l.navigate(previous, old_top, old_action)
+    } else if previous != l.session.at || event == "select" || event == "select-action" { l.motion.focus = Shift {} }
     used
 }
 
@@ -220,6 +244,7 @@ pub fn Launcher.key(mut l: Launcher, keys: str, repeated: bool) -> bool needs { 
 
 pub fn Launcher.tick(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let t = now_ms()
+    if l.motion.next != 0 && t >= l.motion.next { l.dirty = true }
     if l.numbers_at != 0 && t >= l.numbers_at {
         l.numbers_at = 0
         l.numbers = true
@@ -235,11 +260,11 @@ pub fn Launcher.tick(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys
     }
 }
 
-/// No animation timer. Sleep until a real deadline, a message or worker output.
+/// Motion only schedules another frame while there is something left to draw.
 pub fn Launcher.delay(l: Launcher, maximum: u64) -> u64 {
     let t = now_ms()
     let wait = if l.alarm != 0 { std.num.min(maximum, 500u64) } else { maximum }
-    for deadline in [l.search_at, l.numbers_at] {
+    for deadline in [l.search_at, l.numbers_at, l.motion.next] {
         if deadline != 0 { wait = std.num.min(wait, std.num.max(t, deadline) - t) }
     }
     wait

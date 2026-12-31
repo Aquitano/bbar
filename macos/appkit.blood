@@ -92,6 +92,10 @@ pub extern service Kit {
     @objc("clearColor") fn clear(o: Obj) -> Obj
     @objc("colorWithSRGBRed:green:blue:alpha:") fn color(o: Obj, red: f64, green: f64, blue: f64, alpha: f64) -> Obj
     @objc("setFill") fn fill(o: Obj)
+    @objc_class("NSGraphicsContext") fn graphics_type() -> Obj
+    @objc("saveGraphicsState") fn save_state(o: Obj)
+    @objc("restoreGraphicsState") fn restore_state(o: Obj)
+    @objc("addClip") fn clip_path(o: Obj)
     @objc_class("NSBezierPath") fn path_type() -> Obj
     @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(o: Obj, move r: MRect, x: f64, y: f64) -> Obj
     @objc("fill") fn paint_path(o: Obj)
@@ -137,6 +141,7 @@ pub extern service Kit {
     @objc("keyCode") fn code(o: Obj) -> u16
     @objc("charactersIgnoringModifiers") fn chars(o: Obj) -> u64
     @objc("isARepeat") fn repeats(o: Obj) -> bool
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(o: Obj) -> bool
     @objc("scrollingDeltaY") fn wheel(o: Obj) -> f64
     @objc("hasPreciseScrollingDeltas") fn precise(o: Obj) -> bool
     @objc_class("NSPanel") fn panel() -> Obj
@@ -191,7 +196,9 @@ pub extern service Kit {
     @objc("setLineBreakMode:") fn line_break(o: Obj, mode: u64)
     @objc("setFont:") fn font(o: Obj, font: Obj)
     @objc("setTextColor:") fn text_color(o: Obj, color: Obj)
-    @objc("setPlaceholderString:") fn hint(o: Obj, hint: Obj)
+    @objc_class("NSAttributedString") fn attributed_type() -> Obj
+    @objc("initWithString:attributes:") fn attributed(o: Obj, text: Obj, attributes: Obj) -> Obj
+    @objc("setPlaceholderAttributedString:") fn hint(o: Obj, hint: Obj)
     @objc("stringValue") fn text(o: Obj) -> Obj
     @objc("setStringValue:") fn set_text(o: Obj, text: Obj)
     @objc("currentEditor") fn editor(o: Obj) -> u64

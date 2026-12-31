@@ -14,7 +14,6 @@ pub struct WinUI {
     hint: str = ""
     placeholder: u64 = 0
     panel: bool = false
-    wheel: i32 = 0
     hook: u64 = 0
     clip_at: u64 = 0
     tree_at: u64 = 0
@@ -102,6 +101,8 @@ pub fn WinUI.open(mut ui: WinUI) needs { Windows } {
 }
 
 priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
+    let animate = 0i32
+    ui.l.motion.enabled = Win.parameter(0x1042, 0, mut animate, 0) != 0 && animate != 0
     let mouse = Point {}
     let _ = Win.mouse(mut mouse)
     let monitor = Win.screen(mouse, 2)
@@ -293,11 +294,12 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         0x200 if msg.window == ui.hwnd => ui.l.point(x, y)
         0x201 if msg.window == ui.hwnd => ui.l.click(x, y)
         0x20A if ui.l.shown => {
-            ui.wheel -= signed_word(msg.wp >> 16)
+            let delta = -signed_word(msg.wp >> 16)
             let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
             let _ = Win.client(ui.hwnd, mut pt)
-            ui.l.wheel(points(pt.x, ui.canvas.dpi), ui.wheel / 120 * 3)
-            ui.wheel %= 120
+            let x = points(pt.x, ui.canvas.dpi)
+            if delta % 120 == 0 { ui.l.wheel(x, delta / 120 * 3) }
+            else { ui.l.wheel(x, delta, true) }
         }
         _ => return false
     }

@@ -123,3 +123,50 @@ test "a delayed accessibility press cannot open a different file with the same n
         assert !l.pending.is_empty()
     }
 }
+
+test "fast Enter launches the new selection while its highlight is still moving" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("apps", "alpha\tAlpha\talpha.exe\nbeta\tBeta\tbeta.exe\n")
+        l.motion.enabled = true
+        assert l.key("down", false)
+        let f = l.frame_at(true, l.motion.focus.start + 20)
+        assert f.pose.focus < 0 && f.pose.focus > -LINE
+        assert f.selected == "Beta"
+        l.pending.clear()
+        assert l.key("enter", false)
+        assert l.pending[1].name == "run" && l.pending[1].c == "Beta"
+        l.hide()
+        assert l.motion.next == 0
+    }
+}
+
+test "a precision scroll follows the fingers and only the visible part of a row responds" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let apps = ""
+        for i in 0..30u64 { apps.push("editor$i\tEditor $i\tEditor.exe\n") }
+        let _ = l.send("apps", apps)
+        l.motion.enabled = true
+        l.wheel(50, 60, true)
+        let _ = l.frame(true)
+        assert l.hit(64, 64) == .None
+        assert l.hit(64, 65) == .Row(0)
+        assert l.hit(64, 85) == .Row(1)
+        assert l.hit(64, 424) == .Row(9)
+        assert l.hit(64, 425) == .None
+        assert l.motion.next == 0
+        l.wheel(50, 1)
+        let t = l.motion.scroll.start
+        let _ = l.frame_at(true, t)
+        assert l.hit(64, 80) == .Row(0)
+        let _ = l.frame_at(true, t + 200)
+        assert l.hit(64, 80) == .Row(1) && l.motion.next == 0
+        l.motion.enabled = false
+        l.wheel(50, 1)
+        let _ = l.frame(true)
+        assert l.hit(64, 80) == .Row(2) && l.motion.next == 0
+    }
+}

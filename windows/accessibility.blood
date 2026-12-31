@@ -25,14 +25,7 @@ pub fn control_proc(hwnd: u64, msg: u32, wp: u64, lp: u64, kind: u64, first: u64
         if msg == 15 || msg == 0x318 {
             let paint = [0u8; 80]
             let dc = if msg == 15 { Win.begin(hwnd, mut paint) } else { wp }
-            let surface = Win.get(parent, SURFACE)
-            if dc != 0 && surface != 0 {
-                let origin = Point {}
-                let r = Bounds {}
-                let _ = Win.map(hwnd, parent, mut origin, 1)
-                let _ = Win.bounds(hwnd, mut r)
-                let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, surface, origin.x, origin.y, 0x00CC0020)
-            }
+            present(parent, hwnd, dc)
             if msg == 15 { let _ = Win.end(hwnd, paint) }
             return 0
         }
