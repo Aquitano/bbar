@@ -8,6 +8,7 @@ run = "blood pkg fetch"
 [tasks.app]
 description = "Open bbar in a development build"
 depends = ["fetch"]
+env = { BBAR_FONT_DIR = "{{config_root}}/assets/fonts" }
 run = "blood run --dev"
 
 [tasks.test]
@@ -18,6 +19,7 @@ run = "blood test --skip-tag gui --skip-tag packaged"
 [tasks."test:gui"]
 description = "Open a temporary launcher and exercise the native editor"
 depends = ["fetch"]
+env = { BBAR_FONT_DIR = "{{config_root}}/assets/fonts" }
 run = "blood test --tag gui --show-output"
 
 [tasks.lint]

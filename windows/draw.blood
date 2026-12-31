@@ -35,6 +35,7 @@ pub extern service Draw {
     fn color(dc: u64, color: u32) -> u32 = "SetDCBrushColor"
     fn brush(color: u32) -> u64 = "CreateSolidBrush"
     fn rounded(dc: u64, x: i32, y: i32, right: i32, bottom: i32, rw: i32, rh: i32) -> i32 = "RoundRect"
+    fn private_font(@ptr path: [u16], flags: u32, reserved: u64) -> i32 = "AddFontResourceExW"
     fn font(height: i32, width: i32, degrees: i32, angle: i32, weight: i32, italic: u32, underline: u32, strike: u32,
         charset: u32, precision: u32, clip: u32, quality: u32, pitch: u32, @ptr family: [u16]) -> u64 = "CreateFontW"
     fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
@@ -64,6 +65,7 @@ pub struct Canvas {
     bitmap: u64 = 0
     previous: u64 = 0
     scratch: u64 = 0
+    inter: bool = false
     fonts: Vec<Face> = []
     glyphs: Vec<Glyph> = []
     icons: Vec<WinIcon> = []
@@ -83,7 +85,7 @@ pub fn Canvas.close(mut c: Canvas) needs { Windows } {
     for g in c.glyphs { let _ = Draw.delete(g.bitmap) }
     for item in c.icons { if item.handle != 0 { let _ = Draw.drop_icon(item.handle) } }
     c.photo.close()
-    c = Canvas {}
+    c = Canvas { inter: c.inter }
 }
 
 pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
@@ -103,9 +105,9 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
 
 pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool) -> u64 needs { Draw } {
     for f in c.fonts { if f.size == size && f.bold == bold { return f.handle } }
-    // At 100% scaling GDI rounds the x-height down on small Segoe UI faces.
-    let height = px(size, c.dpi) + if c.dpi == 96 && size >= 12 && size <= 18 { 1 } else { 0 }
-    let handle = Draw.font(-height, 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))
+    let weight = if !bold { 400 } else if size >= 20 { 600 } else { 500 }
+    let family = if !c.inter { "Segoe UI" } else if weight == 500 { "Inter Medium" } else if weight == 600 { "Inter SemiBold" } else { "Inter" }
+    let handle = Draw.font(-px(size, c.dpi), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide(family))
     c.fonts.push(Face { size, bold, handle })
     handle
 }

@@ -1,5 +1,20 @@
 namespace bbar
 
+/// Keep bbar's faces private to this process. Development builds are outside
+/// the app bundle, so mise supplies the same files from the checkout.
+pub fn panel_fonts(program: str) -> Vec<str> needs { std.sys.Env } {
+    let flavor = std.path.host_flavor()
+    let bin = std.path.parent_in(flavor, program) ?? ""
+    let dir = std.sys.Env.var_non_empty("BBAR_FONT_DIR") ?? if is_mac() {
+        std.path.join_in(flavor, std.path.parent_in(flavor, bin) ?? bin, "Resources/fonts")
+    } else { std.path.join_in(flavor, bin, "fonts") }
+    let list: Vec<str> = []
+    for weight in ["Regular", "Medium", "SemiBold"] {
+        list.push(std.path.join_in(flavor, dir, "Inter-$weight.ttf"))
+    }
+    list
+}
+
 /// The painter supplies widths from the exact font it will draw with. Keep
 /// highlights, aliases and details on the same baseline on both platforms.
 pub struct Run { text: str, box: Rect, size: i32, bold: bool, color: u32 }

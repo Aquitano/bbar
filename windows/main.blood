@@ -66,6 +66,11 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let money = locale(0x15)
     let place = Place { home: paths.home.clone(), has_comma: locale(14) == ",", money: if money.is_empty() { "EUR" } else { money } }
     let ui = WinUI { hwnd, edit, icon, l: Launcher.open(paths.folder, place), paths: paths.clone() }
+    let loaded = 0u32
+    for path in panel_fonts(paths.program) {
+        if Draw.private_font(wide(path), 0x10, 0) > 0 { loaded += 1 }
+    }
+    ui.canvas.inter = loaded == 3
     let jobs = Jobs.open(paths, hwnd)
     let keys = ui.l.session.bar.usage.hotkey.clone()
     let registered = register_key(hwnd, 1, keys)

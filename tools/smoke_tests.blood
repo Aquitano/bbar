@@ -48,6 +48,7 @@ priv fn hosted_desktop() -> bool needs { std.sys.Env } {
 
 @target(os: "macos")
 priv extern service Snapshot {
+    @objc("fontName") fn font_name(o: Obj) -> u64
     @objc("accessibilityChildren") fn children(o: Obj) -> u64
     @objc("accessibilityLabel") fn label(o: Obj) -> u64
     @objc("isAccessibilitySelected") fn selected(o: Obj) -> bool
@@ -96,6 +97,7 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     post_event(0, 0)
     ui.iteration(jobs)
     if !Kit.visible(ui.panel) || Kit.editor(ui.field) == 0 { return 10 }
+    if hosted_desktop() && ns_text(Snapshot.font_name(mac_font(14, true))) != "Inter-Medium" { return 51 }
     for (text, code) in [("1", 18u16), ("2", 19), ("*", 28), ("7", 26), ("+", 24), ("3", 20)] {
         type_mac(mut ui, jobs, text, code)
     }
@@ -191,6 +193,7 @@ priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
 priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
     pump_windows(mut ui, jobs)
     if WinJobs.visible(ui.hwnd) == 0 { return 20 }
+    if hosted_desktop() && !ui.canvas.inter { return 51 }
     // WM_GETOBJECT prompts the window to expose its native accessibility controls.
     let _ = Win.send(ui.hwnd, 0x3D, 0, 0xFFFFFFFC)
     for c in std.utf16.utf8_to_utf16("12*7+3") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }
@@ -215,6 +218,11 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     ui.dark = true
     let apps = win_apps()
     if !notes(mut ui.l, apps) { return 33 }
+    if hosted_desktop() {
+        for line in apps.lines() {
+            if line.contains("\tNotepad\t") { std.sys.Stdio.eprintln("Notepad from the Windows app catalogue: $line") }
+        }
+    }
     let deadline = now_ms() + 5000
     loop {
         pump_windows(mut ui, jobs)

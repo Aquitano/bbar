@@ -44,6 +44,7 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     defer { Kit.delegate(app, 0); Cocoa.drop(delegate) }
     Kit.finish(app)
     let from_login = associated(delegate.id()) == 1
+    for path in panel_fonts(paths.program) { let _ = Kit.private_font(ns_file(path).id(), 1, 0) }
     let panel = make_panel(delegate)
     let canvas = std.hot.box_new<MacCanvas>(MacCanvas {})
     let view = make_view(panel, canvas)

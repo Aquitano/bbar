@@ -96,6 +96,8 @@ pub extern service Kit {
     @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(o: Obj, move r: MRect, x: f64, y: f64) -> Obj
     @objc("fill") fn paint_path(o: Obj)
     @objc_class("NSFont") fn font_type() -> Obj
+    fn private_font(url: u64, scope: u32, error: u64) -> bool = "CTFontManagerRegisterFontsForURL"
+    @objc("fontWithName:size:") fn named_font(o: Obj, name: Obj, size: f64) -> u64
     @objc("systemFontOfSize:weight:") fn system_font(o: Obj, size: f64, weight: f64) -> Obj
     @objc("sizeWithAttributes:") fn measure(o: Obj, attributes: Obj) -> MSize
     @objc("drawAtPoint:withAttributes:") fn text_at(o: Obj, move at: MPoint, attributes: Obj)

@@ -12,7 +12,7 @@ Package {
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
         macos: Link {
-            frameworks: ["AppKit", "Foundation", "CoreServices", "Carbon", "CoreGraphics", "ApplicationServices", "Security", "ServiceManagement", "QuartzCore", "ImageIO"]
+            frameworks: ["AppKit", "Foundation", "CoreServices", "Carbon", "CoreGraphics", "ApplicationServices", "Security", "ServiceManagement", "QuartzCore", "ImageIO", "CoreText"]
         }
     }
     deps: [Dep { name: "fuzzy", source: .Blood }, Dep { name: "lz4", source: .Blood }, Dep { name: "svg", source: .Blood }]

@@ -5,7 +5,10 @@ pub fn mac_color(c: u32, opacity: f64 = 1.0) -> Obj needs { Kit } {
         (c & 255).to_f64() / 255.0, opacity)
 }
 
-pub fn mac_font(size: i32, bold: bool) -> Obj needs { Kit } {
+pub fn mac_font(size: i32, bold: bool) -> Obj needs { Kit, Cocoa } {
+    let name = if !bold { "Inter-Regular" } else if size >= 20 { "Inter-SemiBold" } else { "Inter-Medium" }
+    let font = Kit.named_font(Kit.font_type(), ns(name), size.to_f64())
+    if font != 0 { return obj(font) }
     Kit.system_font(Kit.font_type(), size.to_f64(), if bold { 0.23 } else { 0.0 })
 }
 
