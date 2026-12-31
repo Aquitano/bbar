@@ -177,13 +177,18 @@ pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>) {
     for w in b.windows { apps.push((w.detail.clone(), w.icon.clone())) }
     for p in b.settings.pins { apps.push((p.title.clone(), p.file.clone())) }
     apps.sort_by_key { app => std.text.lower(app.0) }
+    let names: Vec<str> = []
+    for app in apps { if !names.contains(app.0) { names.push(app.0.clone()) } }
     let last = ""
     for app in apps {
         if app.0 == last { continue }
         last = app.0.clone()
+        let letter = b.letter_of(app.0)
+        let same = [name.clone() for name in names if name != app.0 && !letter.is_empty() && b.letter_of(name) == letter]
+        let detail = if same.is_empty() { "" } else if same.len() == 1 { "Shared with ${same[0]}" } else { "Shared with ${same.len()} other apps" }
         let is_pinned = false
         for p in b.settings.pins { if p.title == app.0 { is_pinned = true } }
-        out.push(Setting { page: "letters", section: "Your Apps", kind: "letter", id: "letter:${app.0}", icon: "windows", title: app.0.clone(), value: std.text.upper(b.letter_of(app.0)), choices: if is_pinned { "pinned" } else { "" }, file: app.1.clone() })
+        out.push(Setting { page: "letters", section: "Your Apps", kind: "letter", id: "letter:${app.0}", icon: "windows", title: app.0.clone(), detail, value: std.text.upper(letter), choices: if is_pinned { "pinned" } else { "" }, file: app.1.clone() })
     }
 }
 

@@ -1,5 +1,6 @@
 //! Draws the window: the search field, the list, and what the keys do.
 
+use rune::tok::motion;
 use rune::{Anim, Chord, Color, Cx, El, GrowthSpec, ScrollFade, ScrollSpec, Span, Tx, col, el, icon, rich, row, spacer, text, text_input};
 
 use crate::core::Row;
@@ -175,7 +176,7 @@ fn title(s: &State, item: &Row, t: &Theme) -> El {
 }
 
 /// A text where what stands between two bytes 1 has another colour.
-fn parts(marked: &str, colour: Color, inside: Color) -> El {
+pub fn parts(marked: &str, colour: Color, inside: Color) -> El {
     let mut plain = String::new();
     let mut spans = Vec::new();
     for (index, part) in marked.split('\u{1}').enumerate() {
@@ -189,9 +190,8 @@ fn parts(marked: &str, colour: Color, inside: Color) -> El {
 }
 
 pub fn switch(is_on: bool, t: &Theme) -> El {
-    let knob = el().size(14.0, 14.0).radius(7.0).fill(if is_on { Color::WHITE } else { t.weak });
-    let track = row().w(32.0).h(18.0).px(2.0).radius(9.0).center_y().fill(if is_on { t.on } else { t.cap });
-    if is_on { track.child(spacer()).child(knob) } else { track.child(knob) }
+    let knob = el().key("knob").size(14.0, 14.0).absolute(if is_on { 16.0 } else { 2.0 }, 2.0).radius(7.0).fill(Color::WHITE);
+    el().key("switch").size(32.0, 18.0).radius(9.0).fill(if is_on { t.on } else { t.off }).motion(motion::SNAP).child(knob)
 }
 
 /// Windows' icon, or a glyph on a tile.

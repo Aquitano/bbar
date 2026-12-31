@@ -45,7 +45,7 @@ const HELD: Duration = Duration::from_millis(300);
 /// What the core calls `ctrl`.
 const CTRL: [Modifier; 2] = if cfg!(target_os = "macos") { [Modifier::SuperLeft, Modifier::SuperRight] } else { [Modifier::ControlLeft, Modifier::ControlRight] };
 /// As long as Windows waits for the second click of two.
-const DOUBLE: Duration = Duration::from_millis(500);
+pub const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
 const MARGIN: f32 = 170.0;
 /// How long a program may take to paste a snippet before the clipboard gets back what was in it.
@@ -253,8 +253,10 @@ impl State {
             window.settings = self.core.settings();
         }
         self.read_picture();
-        // A launcher that glides is a launcher that waits.
-        tx.instant();
+        // A launcher that glides is a launcher that waits. In the settings it helps to see what moved.
+        if is_shown() || self.settings.is_none() {
+            tx.instant();
+        }
         if self.model.is_panel_open && matches!(event, "key" | "held" | "typed-action" | "panel")
             && let Some(action) = self.model.actions.get(self.model.selected_action)
         {
@@ -351,6 +353,9 @@ impl State {
     /// Opens the settings window, or brings it to the front.
     pub fn open_settings(&mut self, page: &str, tx: &mut Tx) {
         let is_new = self.settings.is_none();
+        // At the first start nobody has pressed anything here yet, and the window would come up behind the others.
+        #[cfg(windows)]
+        others::earn_front();
         self.settings = Some(Window::new(self.core.settings(), page));
         if is_new { _ = tx.open_shared_window(settings::spec()) } else { tx.focus_window(settings::WINDOW) }
         self.windows.request((), |()| others::apps());
@@ -372,6 +377,18 @@ impl State {
     /// Leaves the setting that still waits for keys.
     pub fn stop_recording(&mut self, tx: &mut Tx) {
         self.set("record", "", "", tx);
+    }
+
+    /// Leaves the settings for the search bar, with something typed in it.
+    pub fn leave_settings(&mut self, typed: &str, tx: &mut Tx) {
+        self.set("step", "", "0", tx);
+        tx.close_window();
+        self.show(tx);
+        if !typed.is_empty() {
+            self.query = TextEdit::new(typed);
+            self.query.focused = true;
+            self.on("typed", typed, tx);
+        }
     }
 
     /// The hotkey of bbar. The settings can wait for it, too.

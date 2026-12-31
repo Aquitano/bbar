@@ -41,6 +41,7 @@ glyphs! {
     "logout" AMBER, r#"<path d="M10 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H10"/>"#
     "trash" SLATE, r#"<path d="M5 7h14M10 7V5h4v2M7 7l.8 11a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7"/>"#
     "letters" AMBER, r#"<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.800 16.200L12 8l3.200 8.200M9.900 13.500h4.200"/>"#
+    "flag" GREEN, r#"<path d="M7 20V5h10.500l-2.500 3.800 2.500 3.800H7"/>"#
     "pulse" GREEN, r#"<path d="M4 12h3.5l2.5-6 4 12 2.5-6H20"/>"#
     "gear" SLATE, r#"<circle cx="12" cy="12" r="3"/><path d="M12 4v2.2M12 17.8V20M4 12h2.2M17.8 12H20M6.3 6.3l1.6 1.6M16.1 16.1l1.6 1.6M6.3 17.7l1.6-1.6M16.1 7.9l1.6-1.6"/>"#
     "display" BLUE, r#"<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>"#

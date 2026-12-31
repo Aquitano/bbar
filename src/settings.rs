@@ -2,13 +2,16 @@
 //!
 //! What there is to set comes from `core/settings.blood`. Here is only how it looks and where the user is in it.
 
-use rune::{Align, Color, Cx, El, KeyEvent, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Tx, col, el, icon, row, spacer, text, text_input};
+use std::time::Instant;
+
+use rune::tok::motion;
+use rune::{Align, Color, Cx, El, KeyEvent, Mods, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Transition, Tx, col, el, icon, row, spacer, text, text_input};
 
 use crate::core::{Row, Setting, Settings};
-use crate::icons::{self, MARK, SEARCH};
+use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
 use crate::state::{self, State};
 use crate::theme::*;
-use crate::view::{cap, key_name, keys, picture, switch};
+use crate::view::{cap, key_name, keys, parts, picture, switch};
 
 pub const WINDOW: &str = "settings";
 const SIZE: (f32, f32) = (860.0, 600.0);
@@ -30,11 +33,29 @@ pub struct Window {
     query: TextEdit,
     /// Whether the user is in this window. The hotkey does what it always does while they are not.
     pub is_in_front: bool,
+    /// What is held, which the first steps show on the keys there.
+    held: Mods,
+    /// When the large button turned the app letters on. The second click of two is not meant for the next step.
+    turned_on: Option<Instant>,
 }
 
 impl Window {
     pub fn new(settings: Settings, page: &str) -> Window {
-        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true }
+        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None }
+    }
+
+    fn line(&self, id: &str) -> Option<&Setting> {
+        self.settings.lines.iter().find(|line| line.id == id)
+    }
+
+    /// The name of the key to hold for the app letters.
+    fn letters_key(&self) -> &str {
+        let Some(line) = self.line("letters-key") else { return "" };
+        line.choices.split('|').filter_map(|choice| choice.split_once('=')).find(|(id, _)| *id == line.value).map_or("", |(_, name)| name)
+    }
+
+    fn is_on(&self, id: &str) -> bool {
+        self.line(id).is_some_and(|line| line.value == "On")
     }
 }
 
@@ -45,6 +66,11 @@ pub fn spec() -> SharedWindowSpec<State> {
         .titlebar(Titlebar::new(BAND))
         .poll(|s, _, tx| s.poll(tx))
         .on_key_capture(on_key)
+        .on_mods(|s, held, _| {
+            if let Some(window) = &mut s.settings {
+                window.held = held;
+            }
+        })
         .on_focus(|s, is_focused, tx| {
             let Some(window) = &mut s.settings else { return };
             window.is_in_front = is_focused;
@@ -78,14 +104,21 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         "escape" if !window.query.text.is_empty() => window.query = TextEdit::new(""),
         "escape" => tx.close_window(),
         "ctrl+f" if window.settings.step == 0 => tx.focus(SEARCH_FIELD, false),
-        // Without a button that has the focus.
-        "enter" if window.settings.step > 0 && tx.focused().is_none() => go_on(s, tx),
+        "up" | "down" if window.settings.step == 0 && window.query.text.is_empty() => {
+            let at = PAGES.iter().position(|(id, ..)| *id == window.page).unwrap_or(0);
+            let next = if pressed == "up" { at.saturating_sub(1) } else { (at + 1).min(PAGES.len() - 1) };
+            open_page(s, PAGES[next].0, tx);
+        }
+        // Unless the keyboard has gone to something else, which a press of the mouse on it does not mean.
+        "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => go_on(s, tx),
         _ => return false,
     }
     true
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // As in every dialog of Windows.
+    cx.press_on_return();
     let t = theme(cx.system_dark());
     let scale = cx.env().scale;
     let Some(window) = &s.settings else { return el().fill(t.background) };
@@ -113,16 +146,27 @@ fn scene(s: &mut State, page: &str, step: usize) {
     rune::scene_window(spec());
 }
 
+/// Goes to a page. What still waits for keys does not anymore.
+fn open_page(s: &mut State, page: &str, tx: &mut Tx) {
+    s.stop_recording(tx);
+    if let Some(window) = &mut s.settings {
+        window.page = page.to_owned();
+        window.query = TextEdit::new("");
+    }
+    // Only what changes on a page moves, not the page itself.
+    tx.instant();
+}
+
 // The pages
 
 fn pages(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
     let typed = window.query.text.trim().to_lowercase();
     let is_search = !typed.is_empty();
-    let mut content = col().w_full().max_w(CONTENT).gap(PAD * 3.0);
+    let mut content = col().w_full().max_w(CONTENT).gap(PAD * 2.0);
     for (id, _, name) in PAGES.into_iter().filter(|(id, ..)| is_search || *id == window.page) {
         let lines: Vec<&Setting> = window.settings.lines.iter().filter(|line| line.page == id && (!is_search || is_found(line, &typed))).collect();
         if !lines.is_empty() {
-            content = content.child(text(name).key(format!("name-{id}")).font(HEADING).color(t.text)).children(cards(s, window, &lines, scale, t));
+            content = content.child(row().key(format!("name-{id}")).h(34.0).center_y().child(text(name).font(HEADING).color(t.text))).children(cards(s, window, &lines, scale, t));
         }
     }
     if is_search && !window.settings.lines.iter().any(|line| is_found(line, &typed)) {
@@ -137,7 +181,7 @@ fn pages(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
         .child(
             col().grow(1.0).min_w(0.0).h_full().child(el().w_full().h(BAND).window_drag()).child(
                 // A page of its own for each, or the next one would start where the last one was scrolled to.
-                col().key(format!("page-{page}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).items_center().px(PAD * 4.0).pb(PAD * 4.0).child(content),
+                col().key(format!("page-{page}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).scroll_fade(ScrollFade::strength(PAD * 3.0).full_at(PAD * 3.0)).items_center().px(PAD * 4.0).pb(PAD * 4.0).child(content),
             ),
         )
 }
@@ -172,12 +216,12 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
     let field = row()
         .h(34.0)
         .px(PAD)
-        .gap(PAD)
+        .gap(10.0)
         .mb(PAD)
         .radius(PAD)
         .center_y()
         .fill(t.cap)
-        .child(icon(&SEARCH, 16.0).color(t.weak))
+        .child(el().size(20.0, 20.0).center().child(icon(&SEARCH, 16.0).color(t.weak)))
         .child(
             text_input(&window.query, DETAIL)
                 .key(SEARCH_FIELD)
@@ -191,16 +235,13 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
         );
     let mut list = col().w(SIDEBAR).min_w(SIDEBAR).h_full().px(PAD + 4.0).pb(PAD + 4.0).gap(2.0).fill(t.footer).child(el().w_full().h(BAND).window_drag()).child(field);
     for (id, glyph, name) in PAGES {
-        list = list.child(entry(id, glyph, name, !is_search && id == window.page).on_press(move |s: &mut State, tx: &mut Tx| {
-            s.stop_recording(tx);
-            if let Some(window) = &mut s.settings {
-                window.page = id.to_owned();
-                window.query = TextEdit::new("");
-            }
-        }));
+        list = list.child(entry(id, glyph, name, !is_search && id == window.page).on_press(move |s: &mut State, tx: &mut Tx| open_page(s, id, tx)));
     }
     let notice = text(window.settings.notice.clone()).font(SMALL).color(if window.settings.is_error { t.error } else { t.weak }).wrap().px(PAD).pb(PAD);
-    list.child(spacer()).child(notice).child(entry("steps", "open", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| s.set("step", "", "1", tx)))
+    list.child(spacer()).child(notice).child(entry("steps", "flag", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| {
+        open_page(s, "general", tx);
+        s.set("step", "", "1", tx);
+    }))
 }
 
 /// A card for each heading.
@@ -208,7 +249,7 @@ fn cards(s: &State, window: &Window, lines: &[&Setting], scale: f32, t: &Theme) 
     lines
         .chunk_by(|one, next| one.section == next.section)
         .map(|lines| {
-            let heading = (!lines[0].section.is_empty()).then(|| text(lines[0].section.clone()).font(SMALL).color(t.weak).ml(PAD * 2.0));
+            let heading = (!lines[0].section.is_empty()).then(|| text(lines[0].section.clone()).font(SMALL).color(t.weak).ml(PAD * 2.0).mt(PAD));
             col().key(format!("card-{}-{}", lines[0].page, lines[0].section)).w_full().gap(PAD).children(heading).child(card(lines.iter().map(|line| setting(s, window, line, scale, t)), t))
         })
         .collect()
@@ -224,22 +265,24 @@ fn card(lines: impl Iterator<Item = El>, t: &Theme) -> El {
 
 /// The name and what it does on the left, and one control on the right.
 fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) -> El {
-    let has_picture = matches!(line.page.as_str(), "features" | "shortcuts") || line.kind == "letter";
+    // Among the features in the first steps every line has one.
+    let has_picture = matches!(line.page.as_str(), "features" | "shortcuts") || line.kind == "letter" || window.settings.step == 3;
     let picture = (has_picture && line.kind != "note").then(|| {
         let kind = if line.file.is_empty() { "" } else { "window" };
         picture(s, &Row { kind: kind.to_owned(), icon: line.icon.clone(), title: line.title.clone(), left: line.file.clone(), ..Row::default() }, scale, t)
     });
-    let detail = (!line.detail.is_empty()).then(|| text(line.detail.clone()).font(KIND.lh(17.0)).color(t.weak).wrap());
+    let is_letter = line.kind == "letter";
+    let detail = (!line.detail.is_empty() && !is_letter).then(|| found(&line.detail, window, t.weak, t).font(KIND.lh(17.0)).wrap());
     let body = row()
         .key(format!("set-{}-{}", line.kind, line.id))
         .w_full()
-        .min_h(if line.detail.is_empty() { 44.0 } else { 58.0 })
+        .min_h(if detail.is_none() { 44.0 } else { 58.0 })
         .px(PAD * 2.0)
         .py(PAD)
         .gap(GAP)
         .center_y()
         .children(picture)
-        .child(col().grow(1.0).min_w(0.0).gap(1.0).child(text(line.title.clone()).font(TITLE).color(t.text).truncate()).children(detail));
+        .child(col().grow(1.0).min_w(0.0).gap(1.0).child(found(&line.title, window, t.text, t).font(TITLE).truncate()).children(detail));
     let is_waiting = window.settings.records == line.id;
     let (id, value) = (line.id.clone(), line.value.clone());
     match line.kind.as_str() {
@@ -254,22 +297,24 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
             .on_press(move |s: &mut State, tx: &mut Tx| s.set("change", &id, "", tx))
             .child(switch(line.value == "On", t)),
         "choice" => body.child(choices(line, t)),
-        "keys" => body.child(recorder(line, is_waiting, "Press the new keys", keys(&line.value, t.text, t), t)),
+        "keys" => body.child(recorder(line, is_waiting, "Press the new keys", &keys_text(&line.value), t)),
         "letter" => {
             let own = (line.choices == "pinned").then(|| {
                 let title = line.title.clone();
-                button("own", "Use First Letter", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("own-letter", &title, "", tx))
+                button("own", "Reset", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("own-letter", &title, "", tx))
             });
-            let shown = if line.value.is_empty() { text("None").font(SMALL).color(t.weak) } else { cap(text(line.value.clone()).font(KEYCAP).color(t.text), t) };
-            body.children(own).child(recorder(line, is_waiting, "Press a letter", shown, t))
+            let shown = if line.value.is_empty() { "None" } else { &line.value };
+            // The lines of the apps stay equally high, so this stands beside the letter.
+            let shared = (!line.detail.is_empty()).then(|| text(line.detail.clone()).font(KIND.lh(17.0)).color(t.weak).truncate());
+            body.children(own).children(shared).child(recorder(line, is_waiting, "Press a letter", shown, t))
         }
         "name" => {
             let is_keys = line.choices == "keys";
             let change = if is_keys {
-                recorder(line, is_waiting, "Press the new keys", keys(&line.value, t.text, t), t)
+                recorder(line, is_waiting, "Press the new keys", &keys_text(&line.value), t)
             } else {
                 let id = line.id.clone();
-                control("alias", format!("Change {}", line.value), t).on_press(move |s: &mut State, tx: &mut Tx| s.set("alias", &id, "", tx)).child(cap(text(line.value.clone()).font(KEYCAP).color(t.text), t))
+                frame(control("alias", format!("Change {}", line.value), t), t).on_press(move |s: &mut State, tx: &mut Tx| s.set("alias", &id, "", tx)).child(text(line.value.clone()).font(SMALL).color(t.text))
             };
             let kind = line.choices.clone();
             body.child(change).child(button("remove", "Remove", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("remove", &id, &kind, tx)))
@@ -277,6 +322,28 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
         "hidden" => body.child(button("show", "Show Again", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("show", &id, &value, tx))),
         _ => body,
     }
+}
+
+/// A text in which the words that were searched for stand out.
+fn found(title: &str, window: &Window, colour: Color, t: &Theme) -> El {
+    let (typed, low) = (window.query.text.trim().to_lowercase(), title.to_lowercase());
+    // Some letters get longer in lower case, and then the places would not fit.
+    match typed.split_whitespace().find_map(|word| Some((low.find(word)?, word.len()))) {
+        Some((at, len)) if low.len() == title.len() && title.is_char_boundary(at) && title.is_char_boundary(at + len) => {
+            parts(&format!("{}\u{1}{}\u{1}{}", &title[..at], &title[at..at + len], &title[at + len..]), colour, t.accent)
+        }
+        _ => text(title.to_owned()).color(colour),
+    }
+}
+
+/// `Ctrl+Alt+V`, or `⌘⌥V` on a Mac.
+fn keys_text(chord: &str) -> String {
+    chord.split('+').filter(|key| !key.is_empty()).map(key_name).collect::<Vec<_>>().join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
+/// What stands in a frame can be changed by a press on it.
+fn frame(control: El, t: &Theme) -> El {
+    control.min_w(28.0).border(1.0, t.edge)
 }
 
 fn control(key: &'static str, label: String, t: &Theme) -> El {
@@ -288,14 +355,13 @@ fn button(key: &'static str, label: &'static str, t: &Theme) -> El {
 }
 
 /// Shows keys, and takes new ones after a press on them.
-fn recorder(line: &Setting, is_waiting: bool, asks: &'static str, shown: El, t: &Theme) -> El {
+fn recorder(line: &Setting, is_waiting: bool, asks: &'static str, shown: &str, t: &Theme) -> El {
     let id = line.id.clone();
     let body = control("record", format!("Change {}", line.title), t).on_press(move |s: &mut State, tx: &mut Tx| s.set("record", &id, "", tx));
     if is_waiting {
         return body.fill(t.accent.alpha(0.16)).border(1.0, t.accent).child(text(asks).font(SMALL).color(t.text));
     }
-    // The keys end where the switches do, unless a button comes after them.
-    body.child(shown).mr(if line.kind == "name" { 0.0 } else { -PAD })
+    frame(body, t).child(text(shown.to_owned()).font(SMALL).color(t.text))
 }
 
 fn choices(line: &Setting, t: &Theme) -> El {
@@ -326,41 +392,56 @@ fn choices(line: &Setting, t: &Theme) -> El {
 // The first steps
 
 fn go_on(s: &mut State, tx: &mut Tx) {
-    let step = s.settings.as_ref().map_or(0, |window| window.settings.step);
-    if step < STEPS {
-        return s.set("step", "", &(step + 1).to_string(), tx);
+    let Some(window) = &mut s.settings else { return };
+    match window.settings.step {
+        // The step is about this, so the large button does it.
+        2 if !window.is_on("plugin:letters") => {
+            window.turned_on = Some(Instant::now());
+            s.set("change", "plugin:letters", "", tx);
+        }
+        2 if window.turned_on.is_some_and(|at| at.elapsed() < state::DOUBLE) => {}
+        STEPS => s.leave_settings("", tx),
+        step => s.set("step", "", &(step + 1).to_string(), tx),
     }
-    s.set("step", "", "0", tx);
-    tx.close_window();
-    s.show(tx);
 }
 
 fn first_steps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
     let step = window.settings.step;
-    let of = |ids: &[&str]| -> Vec<&Setting> { ids.iter().filter_map(|id| window.settings.lines.iter().find(|line| line.id == *id)).collect() };
-    let some = |ids: &[&str]| card(of(ids).into_iter().map(|line| setting(s, window, line, scale, t)), t);
+    let some = |ids: &[&str]| card(ids.iter().filter_map(|id| window.line(id)).map(|line| setting(s, window, line, scale, t)), t);
+    let has_letters = window.is_on("plugin:letters");
+    let (says, colour) = if step == 1 { welcome(window, t) } else { (String::new(), t.weak) };
     let (title, about, body) = match step {
-        1 => ("Welcome to bbar", "These keys open it from anywhere:".to_owned(), hotkey(window, t)),
+        1 => ("Welcome to bbar", says, hotkey(window, t)),
         2 => (
             "Switch apps with one letter",
-            "Every open app already has its letter.".to_owned(),
-            col().w_full().gap(PAD * 2.0).child(some(&["plugin:letters", "letters-key"])).child(open_apps(s, window, scale, t)),
+            if has_letters { format!("Try it: hold {}", window.letters_key()) } else { window.line("plugin:letters").map_or(String::new(), |line| line.detail.clone()) },
+            col().w_full().gap(PAD * 2.0).child(open_apps(s, window, has_letters, scale, t)).child(some(&["letters-key"])),
         ),
-        3 => ("Pick what you want", "You can change all of this later in the settings.".to_owned(), some(&["autostart", "plugin:clips", "plugin:snippets", "plugin:files"])),
-        _ => ("You are ready", "Some things to type or press in bbar:".to_owned(), examples(t)),
+        3 => ("Pick what you want", "You can change all of this later in the settings".to_owned(), some(&["autostart", "plugin:clips", "plugin:snippets", "plugin:files"])),
+        _ => ("You are ready", "Try one of these now".to_owned(), examples(window, t)),
     };
-    let dots = row().gap(6.0).center_y().children((1..=STEPS).map(|at| el().size(if at == step { 18.0 } else { 6.0 }, 6.0).radius(3.0).fill(if at == step { t.accent } else { t.cap })));
-    let back = if step == 1 {
-        button("skip", "Skip", t).on_press(|s: &mut State, tx: &mut Tx| s.set("step", "", "0", tx))
-    } else {
-        button("back", "Back", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("step", "", &(step - 1).to_string(), tx))
+    let dots = row().gap(6.0).center_y().motion(motion::SNAP).children(
+        (1..=STEPS).map(|at| el().key(format!("dot-{at}")).size(if at == step { 18.0 } else { 6.0 }, 6.0).radius(3.0).fill(if at == step { t.accent } else { t.weak.alpha(0.45) })),
+    );
+    let large = |key: &'static str, name: &str| control(key, name.to_owned(), t).h(32.0).px(PAD * 1.5).radius(PAD);
+    let back = (step > 1).then(|| {
+        large("back", "Back").fill(t.cap).on_press(move |s: &mut State, tx: &mut Tx| s.set("step", "", &(step - 1).to_string(), tx)).child(text("Back").font(TITLE).color(t.text))
+    });
+    let is_offer = step == 2 && !has_letters;
+    // The way out always stands beside the large button.
+    let later = match step {
+        1 => Some(large("skip", "Skip").on_press(|s: &mut State, tx: &mut Tx| s.leave_settings("", tx)).child(text("Skip").font(TITLE).color(t.weak))),
+        2 if is_offer => Some(large("later", "Not Now").on_press(|s: &mut State, tx: &mut Tx| s.set("step", "", "3", tx)).child(text("Not Now").font(TITLE).color(t.weak))),
+        _ => None,
     };
-    let next = control("next", "Continue".to_owned(), t)
+    let name = if is_offer { "Turn On" } else if step == STEPS { "Start Using bbar" } else { "Continue" };
+    let next = large("next", name)
         .px(PAD * 2.0)
         .fill(t.accent)
         .hover_fill(t.accent.alpha(0.88))
         .on_press(go_on)
-        .child(text(if step == STEPS { "Start Using bbar" } else { "Continue" }).font(SMALL).color(t.background));
+        .child(text(name).font(TITLE).color(t.background))
+        .child(icon(&RETURN, 13.0).color(t.background.alpha(0.7)));
     col()
         .w_full()
         .h_full()
@@ -369,43 +450,57 @@ fn first_steps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
         .child(
             col()
                 .key(format!("step-{step}"))
+                // The next step comes up a little, and the last one is gone at once, or their texts would mix.
+                .transition(Transition::asymmetric(Transition::opacity().combined(Transition::offset(0.0, PAD)), Transition::none()))
                 .w(CONTENT)
                 .grow(1.0)
                 .min_h(0.0)
                 .center()
                 .gap(PAD * 3.0)
                 .children((step == 1).then(|| icon(&MARK, 56.0).color(t.accent)))
-                .child(col().items_center().gap(PAD).child(text(title).font(WELCOME).color(t.text)).child(text(about).font(DETAIL).color(t.weak).wrap().align(Align::Center)))
+                .child(col().items_center().gap(PAD).child(text(title).font(WELCOME).color(t.text)).child(text(about).font(DETAIL).color(colour).wrap().align(Align::Center)))
                 .child(body),
         )
-        .child(row().w(CONTENT).h(72.0).center_y().child(row().w(0.0).grow(1.0).child(back)).child(dots).child(row().w(0.0).grow(1.0).child(spacer()).child(next)))
+        .child(row().w(CONTENT).h(72.0).center_y().child(row().w(0.0).grow(1.0).children(back)).child(dots).child(row().w(0.0).grow(1.0).gap(PAD).child(spacer()).children(later).child(next)))
 }
 
-fn hotkey(window: &Window, t: &Theme) -> El {
+/// What the first step says about the hotkey now.
+fn welcome(window: &Window, t: &Theme) -> (String, Color) {
     let settings = &window.settings;
-    let is_waiting = settings.records == "hotkey";
-    let caps = settings.hotkey.split('+').map(|key| {
-        row().h(48.0).min_w(48.0).px(PAD * 2.0).radius(10.0).center().fill(t.cap).border(1.0, t.edge).child(text(key_name(key)).font(HEADING).color(t.text))
-    });
-    let (says, colour) = if !settings.notice.is_empty() && settings.is_error {
+    if !settings.notice.is_empty() && settings.is_error {
         (settings.notice.clone(), t.error)
-    } else if is_waiting {
+    } else if settings.records == "hotkey" {
         ("Press the new keys, or Esc to keep these".to_owned(), t.accent)
     } else if settings.has_tried {
         ("That works".to_owned(), t.on)
     } else {
-        ("Try them now".to_owned(), t.weak)
-    };
+        ("Press these keys to open it from anywhere".to_owned(), t.weak)
+    }
+}
+
+fn hotkey(window: &Window, t: &Theme) -> El {
+    let settings = &window.settings;
+    let caps = settings.hotkey.split('+').map(|key| {
+        // Whoever holds one sees that bbar notices.
+        let is_held = match key {
+            "ctrl" => window.held.cmd,
+            "alt" => window.held.alt,
+            "shift" => window.held.shift,
+            "super" => window.held.logo,
+            _ => false,
+        };
+        let (fill, edge) = if settings.has_tried { (t.on.alpha(0.18), t.on) } else if is_held { (t.accent.alpha(0.18), t.accent) } else { (t.cap, t.edge) };
+        row().key(format!("key-{key}")).h(48.0).min_w(48.0).px(PAD * 2.0).radius(10.0).center().motion(motion::SNAP).fill(fill).border(1.0, edge).child(text(key_name(key)).font(HEADING).color(t.text))
+    });
     col()
         .items_center()
         .gap(PAD * 2.0)
         .child(row().gap(PAD).children(caps))
-        .child(text(says).font(TITLE).color(colour))
         .child(button("record", "Use Other Keys", t).on_press(|s: &mut State, tx: &mut Tx| s.set("record", "hotkey", "", tx)))
 }
 
 /// Some apps that are open, with their letters.
-fn open_apps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
+fn open_apps(s: &State, window: &Window, is_on: bool, scale: f32, t: &Theme) -> El {
     let apps = window.settings.lines.iter().filter(|line| line.kind == "letter" && !line.value.is_empty()).take(6).map(|line| {
         let row_of = Row { kind: "window".to_owned(), icon: line.icon.clone(), title: line.title.clone(), left: line.file.clone(), ..Row::default() };
         row()
@@ -420,18 +515,34 @@ fn open_apps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
             .child(text(line.title.clone()).font(ASIDE).color(t.text).truncate().max_w(130.0))
             .child(cap(text(line.value.clone()).font(KEYCAP).color(t.text), t))
     });
-    row().w_full().gap(PAD).flex_wrap().justify_center().children(apps)
+    row().w_full().gap(PAD).flex_wrap().justify_center().opacity(if is_on { 1.0 } else { 0.5 }).children(apps)
 }
 
-fn examples(t: &Theme) -> El {
-    let typed = |what: &'static str| row().h(24.0).px(PAD).radius(6.0).center().fill(t.cap).child(text(what).font(SMALL).color(t.text));
-    let line = |what: El, does: &'static str| row().h(48.0).px(PAD * 2.0).gap(GAP).center_y().child(row().w(180.0).child(what)).child(text(does).font(DETAIL).color(t.weak));
-    let lines = [
-        line(typed("20% off 150"), "Sums, units, money and dates"),
-        line(typed("clipboard history"), "What you copied before"),
-        line(typed("a file name"), "Finds it anywhere on this computer"),
-        line(keys("ctrl+k", t.text, t), "Everything else you can do with a result"),
-        line(keys("ctrl+,", t.text, t), "Opens the settings"),
-    ];
+/// What to type, which a press on it does, and two keys.
+fn examples(window: &Window, t: &Theme) -> El {
+    let line = |what: El, does: &'static str| row().w_full().h(48.0).px(PAD * 2.0).gap(GAP).radius(12.0).center_y().child(row().w(150.0).child(what)).child(text(does).font(DETAIL).color(t.weak)).child(spacer());
+    let typed = |what: &'static str, does: &'static str| {
+        line(row().h(24.0).px(PAD).radius(6.0).center().fill(t.cap).child(text(what).font(SMALL).color(t.text)), does)
+            .key(format!("try-{what}"))
+            .role("button")
+            .label(format!("Try {what}"))
+            .focusable(true)
+            .hover_fill(t.hover)
+            .press_fill(t.pressed)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.leave_settings(what, tx))
+            .child(icon(&ARROW, 16.0).color(t.weak))
+    };
+    let mut lines = Vec::new();
+    if window.is_on("plugin:answers") {
+        lines.push(typed("20% off 150", "Sums, units, money and dates"));
+    }
+    if window.is_on("plugin:clips") {
+        lines.push(typed("clipboard history", "What you copied before"));
+    }
+    if window.is_on("plugin:timers") {
+        lines.push(typed("timer 10 min", "Tells you when it ends"));
+    }
+    lines.push(line(keys("ctrl+k", t.text, t), "Everything else you can do with a result"));
+    lines.push(line(keys("ctrl+,", t.text, t), "Opens the settings"));
     card(lines.into_iter(), t)
 }
