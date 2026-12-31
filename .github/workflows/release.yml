@@ -46,6 +46,9 @@ jobs:
           working_directory: bbar
       - run: mise run lint
       - run: mise run test
+      - name: Time the development build
+        shell: bash
+        run: time mise exec -- blood run --dev -- --benchmark
       - run: mise run test:gui
         env:
           BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
@@ -58,15 +61,6 @@ jobs:
           if-no-files-found: warn
       - run: ./tools/package.ps1
         shell: pwsh
-      - name: Compare with the last successful run on main
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52856096285
-          name: bbar-windows-x64
-          path: ${{ runner.temp }}/main
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: github.event_name == 'pull_request'
         with:
@@ -102,6 +96,9 @@ jobs:
           working_directory: bbar
       - run: mise run lint
       - run: mise run test
+      - name: Time the development build
+        shell: bash
+        run: time mise exec -- blood run --dev -- --benchmark
       - run: mise run test:gui
         env:
           BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
@@ -129,7 +126,7 @@ jobs:
             local exe=$1
             shift
             echo "Testing $exe $*"
-            BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
+            BBAR_PROFILE=1 BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
             pid=$!
             sleep 5
             ps -o pid,rss,comm -p "$pid"
