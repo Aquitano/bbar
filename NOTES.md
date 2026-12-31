@@ -2,15 +2,26 @@
 
 Things we know about and left alone on purpose.
 
-## Measuring memory
+## Measuring startup and memory
 
-On a clean Windows runner, `tools/measure.ps1` starts the published 0.2.1
-zip and the new zip separately. It measures each after five seconds in the
-tray and after a fresh launch with the panel open. Working set includes
-shared pages. Private bytes measure committed memory.
+Each package job measures a fresh process after five seconds in the tray
+and another with the panel open. On macOS, compare the physical footprint
+from `vmmap`. On Windows, working set includes shared pages. Private bytes
+measure committed memory. The numbers cover bbar alone.
+
+The launch test waits for the operating system to report a visible panel
+at least 500 by 300 pixels. Set `BBAR_MAIN` to an older executable to time
+the two in alternating order. On Windows run `tools/measure.ps1` after
+packaging. On a Mac, quit bbar and run the test after `mise run dist:mac`.
+
+```sh
+BBAR_DATA="$(mktemp -d)" BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar" \
+  BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
+```
 
 The Windows backing bitmap is the size of the panel at the current DPI.
-Hiding the panel frees it and the cached icons on both platforms.
+Hiding the panel frees that bitmap. Both platforms drop cached icons and
+the clipboard preview when the panel closes.
 
 ## Small limits
 
