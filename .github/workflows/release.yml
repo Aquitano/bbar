@@ -10,10 +10,17 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 8
       matrix:
         os: [windows-2025, macos-26]
         build:
+          - { ref: 'fe6fc07c6d76e1c6515589b6ada51de1b26317b4', label: 'hold-scroll', first: 'wheelpress', second: 'partial' }
+          - { ref: 'ee0273ecd8a3995fbd1fe19d0b5d01edc90b0e33', label: 'wheel-distance', first: 'partial', second: 'dpi' }
+          - { ref: '3e9a2c42a456d2bb59b30eeaaec8d6fa8addadb3', label: 'dpi-edges', first: 'dpi', second: 'swipe' }
+          - { ref: '940579d7d56613017226906eae4281f2b72658d2', label: 'touch-pan', first: 'swipe', second: 'owner' }
+          - { ref: 'b1b544007b040aa9989a7579331b709f9d74e898', label: 'check-owner', first: 'owner', second: 'quiet' }
+          - { ref: '11f65a1f948793ebf945c1b24b37d01449058f1f', label: 'quiet-scroll', first: 'quiet', second: 'results' }
+          - { ref: '3bb94c9a0bedf05b6b05ce81abf1cf1f8764ef5b', label: 'scroll-actions', first: 'action-drag', second: 'provider' }
           - { ref: 'b6c6c9492eead0f03d0829d1fce4e9436ce3acd9', label: 'retire-controls', first: 'provider', second: 'office' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,6 +40,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           for file, before, after in [
+              ('windows/main.blood', 'priv fn WinUI.consume(', 'pub fn WinUI.consume('),
               ('windows/accessibility.blood', 'pub struct Controls {', 'pub struct Controls {\n    review_events: u64 = 0'),
               ('windows/accessibility.blood', '{ Win.announce(0x8006,', '{ c.review_events += 1; Win.announce(0x8006,'),
               ('macos/main.blood', 'pub struct MacUI {', 'pub struct MacUI {\n    review_events: u64 = 0'),
