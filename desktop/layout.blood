@@ -8,6 +8,7 @@ pub const BODY_TOP: i32 = 65
 pub const FOOT: i32 = 435
 pub const LINE: i32 = 40
 pub const VISIBLE: i32 = 9
+priv const PREVIEW_LINE: i32 = 19
 
 @derive(Copy, std.Eq)
 pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
@@ -87,22 +88,21 @@ pub fn Launcher.clamp_scroll(mut l: Launcher) {
 
 pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false) {
     l.cancel_pointer()
-    let pixels = if precise { delta } else { delta * LINE }
-    let lines = delta
-    if precise {
-        l.wheel_remainder += delta
-        let step = if l.session.panel.is_some() { 36 } else { 19 }
-        lines = l.wheel_remainder / step
-        l.wheel_remainder %= step
-    }
     if l.session.panel is .Some(p) {
+        let lines = delta
+        if precise {
+            l.wheel_remainder += delta
+            lines = l.wheel_remainder / 36
+            l.wheel_remainder %= 36
+        }
         l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
     } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
-        let visible = (FOOT - 13 - p.facts.len().to_i32() * 28 - BODY_TOP - 12) / 19
-        l.preview_top = std.num.clamp(l.preview_top + lines, 0, std.num.max(0, l.preview_lines.len().to_i32() - visible))
+        let pixels = if precise { delta } else { delta * PREVIEW_LINE }
+        let limit = l.preview_lines.len().to_i32() * PREVIEW_LINE - p.text_bounds().h
+        l.preview_top = std.num.clamp(l.preview_top + pixels, 0, std.num.max(0, limit))
     } else {
+        let pixels = if precise { delta } else { delta * LINE }
         let old = if precise { l.top + l.motion.scroll.at(now_ms()) } else { l.top }
-        l.wheel_remainder = 0
         l.top = old + pixels
         l.clamp_scroll()
         l.motion.slide(old, l.top, precise, now_ms())
@@ -364,19 +364,27 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     f.hits.push(Area { bounds: rect(0, 0, WIDTH, HEIGHT), target: .Panel })
 }
 
+priv fn Preview.text_bounds(p: Preview) -> Rect {
+    let y = BODY_TOP + 12
+    rect(317, y, 417, FOOT - 13 - p.facts.len().to_i32() * 28 - y)
+}
+
 priv fn Frame.preview(mut f: Frame, p: Preview, lines: Vec<str>, top: i32) {
     let t = f.theme
     f.fill(rect(300, BODY_TOP, 1, FOOT - BODY_TOP), t.line)
-    let bottom = FOOT - 13 - p.facts.len().to_i32() * 28
+    let viewport = p.text_bounds()
+    let bottom = viewport.y + viewport.h
     if p.kind == "image" {
         f.ops.push(Ink { kind: .Image, box: rect(317, BODY_TOP + 16, 417, bottom - BODY_TOP - 32), text: p.body.clone() })
     } else {
-        let y = BODY_TOP + 12
-        for i in top.to_u64()..lines.len() {
-            if y + 19 > bottom { break }
-            f.text(rect(317, y, 417, 19), lines[i], t.text, 13)
-            y += 19
+        f.ops.push(Ink { kind: .Clip, box: viewport })
+        let y = viewport.y - top % PREVIEW_LINE
+        for i in (top / PREVIEW_LINE).to_u64()..lines.len() {
+            if y >= bottom { break }
+            f.text(rect(viewport.x, y, viewport.w, PREVIEW_LINE), lines[i], t.text, 13)
+            y += PREVIEW_LINE
         }
+        f.ops.push(Ink { kind: .Unclip, box: viewport })
     }
     f.fill(rect(301, bottom, 449, 1), t.line)
     let y = bottom + 6
