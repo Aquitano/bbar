@@ -166,7 +166,7 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     if refocus { Kit.end_editing(ui.panel, ui.field) }
     if !ui.visible || restyle {
         let r = frame.field
-        Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 2, r.w, r.h)))
+        Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 3, r.w, r.h)))
         let size = if frame.actions { 14i32 } else { 18i32 }
         Kit.font(ui.field, mac_font(size, false))
         let hint = Kit.attributed(Cocoa.alloc(Kit.attributed_type()), ns(frame.hint), attributes(size, false, frame.theme.weak))
