@@ -1,0 +1,72 @@
+namespace bbar
+
+test "a Windows swipe inside one row scrolls without opening it, even with no move event" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        let _ = l.frame(true)
+        l.pending.clear()
+        let c = Contact {}
+        let down = Message { id: 0x246, wp: 0x20160007 }
+        let moved = Message { id: 0x245, wp: 0x20160007 }
+        let up = Message { id: 0x247, wp: 0x20000007 }
+        c.update(mut l, down, 120, 165)
+        c.update(mut l, up, 120, 153)
+        assert l.top == 12 && l.pending.is_empty()
+        let _ = l.frame(true)
+        assert l.hit(120, 153) == .Row(1)
+        c.update(mut l, down, 120, 153)
+        c.update(mut l, moved, 140, 151)
+        c.update(mut l, up, 120, 153)
+        assert l.top == 12 && l.pending.is_empty()
+        c.update(mut l, down, 120, 153)
+        c.update(mut l, moved, 120, 113)
+        assert l.top == 52 && !l.held
+        c.update(mut l, up, 120, 118)
+        assert l.top == 47 && l.pending.is_empty()
+        let _ = l.frame(true)
+        c.update(mut l, down, 120, 158)
+        c.update(mut l, Message { id: 0x247, wp: 0xA0000007 }, 120, 158)
+        assert !l.held && l.pending.is_empty()
+        c.update(mut l, down, 120, 158)
+        c.update(mut l, up, 123, 156)
+        assert l.pending[1].name == "run"
+    }
+}
+
+test "a Windows swipe stays in its original pane when the finger crosses the divider" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        for i in 0..15u64 { let _ = l.send("clip", "text\tEditor\nitem $i") }
+        let long = "W".repeat(900)
+        let _ = l.send("clip", "text\tEditor\n$long")
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
+        let _ = l.frame(true)
+        let c = Contact {}
+        let down = Message { id: 0x246, wp: 0x20160007 }
+        let up = Message { id: 0x247, wp: 0x20000007 }
+        c.update(mut l, down, 306, 250)
+        c.update(mut l, up, 291, 213)
+        assert l.preview_top == 37 && l.top == 0
+        c.update(mut l, down, 291, 250)
+        c.update(mut l, up, 306, 201)
+        assert l.preview_top == 37 && l.top == 49
+    }
+}
+
+test "a Windows swipe scrolls the open Actions list" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "project.txt")
+        let _ = l.send("files", "/One/project.txt\n")
+        assert l.key("ctrl+k", false)
+        let _ = l.frame(true)
+        let c = Contact {}
+        c.update(mut l, Message { id: 0x246, wp: 0x20160007 }, 490, 190)
+        c.update(mut l, Message { id: 0x247, wp: 0x20000007 }, 490, 154)
+        assert l.action_top == 1 && l.session.panel.is_some()
+    }
+}

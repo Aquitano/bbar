@@ -14,7 +14,7 @@ pub struct WinUI {
     hint: str = ""
     placeholder: u64 = 0
     panel: bool = false
-    contact: u64 = 0
+    contact: Contact = Contact {}
     hook: u64 = 0
     clip_at: u64 = 0
     tree_at: u64 = 0
@@ -137,7 +137,7 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
 pub fn WinUI.hide(mut ui: WinUI) needs { Windows } {
     if !ui.l.shown { return }
     ui.visible = false
-    ui.contact = 0
+    ui.contact = Contact {}
     if Win.captured() == ui.hwnd { let _ = Win.release_capture() }
     ui.l.hide()
     ui.controls.clear()
@@ -271,6 +271,43 @@ pub fn Launcher.win_wheel(mut l: Launcher, x: i32, delta: i32) {
     } else { l.wheel(x, pixels, true) }
 }
 
+@derive(Copy)
+priv enum Gesture { Tap, Scroll, Ignore }
+
+@derive(Copy)
+pub struct Contact { id: u64 = 0, x: i32 = 0, y: i32 = 0, gesture: Gesture = .Tap }
+
+/// Touch and pen have implicit capture. Keep the primary contact until lift
+/// even after a sideways drag, so it cannot turn into a mouse click.
+pub fn Contact.update(mut c: Contact, mut l: Launcher, msg: Message, x: i32, y: i32) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let id = msg.wp & 65535
+    if msg.id == 0x246 && msg.wp & 0xA0100000 == 0x20100000 && c.id == 0 && !l.held && l.shown {
+        c = Contact { id, x, y }
+        l.press(x, y)
+        return
+    }
+    if c.id == 0 || id != c.id { return }
+    if msg.wp & 0x80000000 != 0 { c = Contact {}; l.cancel_pointer(); return }
+    // A quick swipe can reach POINTERUP without an intermediate update.
+    let delta = c.y - y
+    if c.gesture is .Tap {
+        let dx = std.i32.abs(c.x - x)
+        let dy = std.i32.abs(delta)
+        if std.num.max(dx, dy) >= 8 {
+            let body = if l.session.panel.is_some() { l.hit(c.x, c.y) is .Action(_) } else { c.y >= BODY_TOP && c.y < FOOT }
+            c.gesture = if body && dy >= dx { .Scroll } else { .Ignore }
+            l.cancel_pointer()
+        }
+    }
+    if c.gesture is .Tap {
+        if msg.id == 0x247 { l.release(x, y) } else { l.drag(x, y) }
+    } else if c.gesture is .Scroll && delta != 0 {
+        l.wheel(c.x, delta, true)
+        c.y = y
+    }
+    if msg.id == 0x247 { c = Contact {} }
+}
+
 priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
     // Wheel and pointer messages use screen coordinates, mouse events use client coordinates.
@@ -294,11 +331,12 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         QUIT => ui.l.quit = true
         REOPEN => ui.open()
         HIDE => {
+            ui.contact = Contact {}
             ui.l.cancel_pointer()
             if WinJobs.foreground() != ui.hwnd || msg.wp != 0 { ui.hide() }
         }
-        CAPTURE_LOST => if ui.contact == (msg.wp & 65535) && Win.captured() != ui.hwnd {
-            ui.contact = 0
+        CAPTURE_LOST => if ui.contact.id == (msg.wp & 65535) && (ui.contact.id != 0 || Win.captured() != ui.hwnd) {
+            ui.contact = Contact {}
             ui.l.cancel_pointer()
         }
         EDITED => ui.edited()
@@ -320,7 +358,7 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
             return false
         }
         0x101 | 0x105 if ui.l.shown => { let _ = ui.l.key("", false); return false }
-        0x200 if msg.window == ui.hwnd && ui.contact == 0 => {
+        0x200 if msg.window == ui.hwnd && ui.contact.id == 0 => {
             if msg.wp & 1 != 0 { ui.l.drag(x, y) }
             else if !ui.l.held {
                 if ui.l.hover.is_none() {
@@ -330,28 +368,16 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
                 ui.l.point(x, y)
             }
         }
-        0x2A3 if msg.window == ui.hwnd && ui.contact == 0 => ui.l.cancel_pointer()
-        0x201 if msg.window == ui.hwnd && ui.contact == 0 => {
+        0x2A3 if msg.window == ui.hwnd && ui.contact.id == 0 => ui.l.cancel_pointer()
+        0x201 if msg.window == ui.hwnd && ui.contact.id == 0 => {
             ui.l.press(x, y)
             if ui.l.held { let _ = Win.capture(ui.hwnd) }
         }
-        0x202 if msg.window == ui.hwnd && ui.contact == 0 => {
+        0x202 if msg.window == ui.hwnd && ui.contact.id == 0 => {
             if Win.captured() == ui.hwnd { let _ = Win.release_capture(); ui.l.release(x, y) }
             else { ui.l.cancel_pointer() }
         }
-        // Touch and pen have implicit capture. Track only the primary contact
-        // and handle it before Windows can synthesize a mouse hover or click.
-        0x245 | 0x246 | 0x247 if msg.window == ui.hwnd => {
-            let id = msg.wp & 65535
-            if msg.id == 0x246 && msg.wp & 0xA0100000 == 0x20100000 && !ui.l.held {
-                ui.contact = id
-                ui.l.press(x, y)
-            } else if id == ui.contact {
-                if msg.wp & 0x80000000 != 0 { ui.contact = 0; ui.l.cancel_pointer() }
-                else if msg.id == 0x247 { ui.contact = 0; ui.l.release(x, y) }
-                else { ui.l.drag(x, y) }
-            }
-        }
+        0x245 | 0x246 | 0x247 if msg.window == ui.hwnd => ui.contact.update(mut ui.l, msg, x, y)
         0x20A if ui.l.shown => ui.l.win_wheel(x, -signed_word(msg.wp >> 16))
         _ => return false
     }
