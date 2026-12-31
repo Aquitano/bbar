@@ -24,7 +24,7 @@ function Measure-Bbar([string]$Path, [string]$Build, [bool]$Hidden) {
         [pscustomobject]@{
             Build = $Build
             State = $state
-            VisibleMs = $visible
+            FirstWindowMs = $visible
             WorkingSetMiB = [math]::Round($process.WorkingSet64 / 1MB, 2)
             PrivateMiB = [math]::Round($process.PrivateMemorySize64 / 1MB, 2)
         }
@@ -33,20 +33,18 @@ function Measure-Bbar([string]$Path, [string]$Build, [bool]$Hidden) {
         $process.Dispose()
     }
 }
-$previous = "$env:RUNNER_TEMP\bbar-old.zip"
 $main = "$env:RUNNER_TEMP\main\bbar-windows-x64.zip"
 if (Test-Path $main) {
     Expand-Archive $main "$env:RUNNER_TEMP\main-package"
-    foreach ($hidden in $true, $false) { Measure-Bbar "$env:RUNNER_TEMP\main-package\bbar\bbar.exe" 'main' $hidden }
+    $env:BBAR_MAIN = "$env:RUNNER_TEMP\main-package\bbar\bbar.exe"
+    foreach ($hidden in $true, $false) { Measure-Bbar $env:BBAR_MAIN 'main' $hidden }
 }
 $latest = Get-Item target\bbar-windows-x64.zip
 Expand-Archive $latest.FullName "$env:RUNNER_TEMP\current"
-try {
-    Invoke-WebRequest 'https://github.com/Aquitano/bbar/releases/download/v0.2.1/bbar-windows-x64.zip' -OutFile $previous
-    if ((Get-FileHash $previous).Hash -ne '4ccb0b9c1494c607e0972d6f3da23ee11986d169d71bbba5bcfe511ebf3d50b0') {
-        throw 'The old release failed its checksum.'
-    }
-    Expand-Archive $previous "$env:RUNNER_TEMP\previous"
-    foreach ($hidden in $true, $false) { Measure-Bbar "$env:RUNNER_TEMP\previous\bbar\bbar.exe" '0.2.1' $hidden }
-} catch { Write-Warning "Baseline unavailable. $_" }
-foreach ($hidden in $true, $false) { Measure-Bbar "$env:RUNNER_TEMP\current\bbar\bbar.exe" 'Blood' $hidden }
+$env:BBAR_CURRENT = "$env:RUNNER_TEMP\current\bbar\bbar.exe"
+foreach ($hidden in $true, $false) { Measure-Bbar $env:BBAR_CURRENT 'Blood' $hidden }
+
+$env:BBAR_DATA = Join-Path $env:RUNNER_TEMP 'startup'
+$env:BLOOD_NO_VERDICT_CACHE = '1'
+mise exec -- blood test tools/launch_tests.blood --tag gui --show-output --timeout 120
+if ($LASTEXITCODE) { exit $LASTEXITCODE }

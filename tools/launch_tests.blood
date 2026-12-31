@@ -1,0 +1,54 @@
+namespace bbar
+
+/// The previous shell can create a visible helper window even for a tray
+/// launch. Time only a panel large enough to hold the results.
+priv fn has_panel(pid: u32) -> bool needs { Win, WinJobs } {
+    let w = WinJobs.first(0)
+    for _i in 0..2048u64 {
+        if w == 0 { break }
+        if win_owner(w) == pid && WinJobs.visible(w) != 0 {
+            let r = Bounds {}
+            if Win.bounds(w, mut r) != 0 && r.right >= 500 && r.bottom >= 300 { return true }
+        }
+        w = WinJobs.related(w, 2)
+    }
+    false
+}
+
+priv fn until_visible(path: str) -> u64 needs { Win, WinJobs, std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(path)
+    let start = std.perf.now_ns()
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
+    }) else { return 0 }
+    defer child.abort()
+    while std.perf.now_ns() - start < 5_000_000_000 {
+        if has_panel(child.pid()) { return (std.perf.now_ns() - start) / 1000 }
+        std.time.sleep(std.time.millis(1))
+    }
+    0
+}
+
+@tag("gui")
+@target(os: "windows")
+test "the packaged launcher presents a full-sized panel" {
+    provide { std.Unsafe, Win, WinJobs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live } {
+        let .Some(current) = std.sys.Env.var_non_empty("BBAR_CURRENT") else { return }
+        let old = std.sys.Env.var_non_empty("BBAR_MAIN") ?? ""
+        let previous: Vec<u64> = []
+        let samples: Vec<u64> = []
+        for i in 0..9u64 {
+            for j in 0..2u64 {
+                let baseline = (j + i) % 2 == 0
+                if baseline && old.is_empty() { continue }
+                let time = until_visible(if baseline { old.clone() } else { current.clone() })
+                assert time > 0
+                if baseline { previous.push(time) } else { samples.push(time) }
+                std.time.sleep(std.time.millis(100))
+            }
+        }
+        previous.sort()
+        samples.sort()
+        std.sys.Stdio.eprintln("Visible panel in µs, main $previous, Blood $samples")
+    }
+}
