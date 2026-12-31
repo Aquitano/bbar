@@ -142,3 +142,72 @@ test "a list that was opened by itself stays when the key is let go" {
     let _ = play(mut s, [("typed", "app letters"), ("key", "enter")])
     assert s.view_name == "letters" && !play(mut s, [("letters-release", "")]).contains("hide")
 }
+
+test "a pinned program never opens the wrong shortcut with the same executable" {
+    let s = with_letters()
+    let galaxy = "C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe"
+    let _ = play(mut s, [("apps", "sdk\tWindows Software Development Kit\tC:\\WINDOWS\\explorer.exe\nMicrosoft.Windows.Explorer\tFile Explorer\t::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}\ngame\tCyberpunk 2077\t$galaxy\nGogCom.GalaxyClient.Main\tGOG GALAXY\t$galaxy\n")])
+    for (name, file, target) in [
+        ("Windows Explorer", "C:\\Windows\\explorer.exe", "shell:AppsFolder\\Microsoft.Windows.Explorer"),
+        ("GOG Galaxy", galaxy.clone(), "shell:AppsFolder\\GogCom.GalaxyClient.Main"),
+        ("Galaxy Client", galaxy.clone(), galaxy.clone())
+    ] {
+        let _ = play(mut s, [("letter-pin", "z\t1\n1\tTitle\t$name\t$file\n")])
+        assert play(mut s, [("letter", "z\t\n")]).contains("run\topen\t$target\t")
+        s.bar.settings.pins.clear()
+    }
+}
+
+test "one launcher can have several apps in the picker" {
+    let s = with_letters()
+    let _ = play(mut s, [("apps", "game\tCyberpunk 2077\tC:\\GalaxyClient.exe\ngog\tGOG GALAXY\tC:\\GalaxyClient.exe\n"), ("set", "add-app\t\t")])
+    assert s.settings_model().contains("app:gog") && s.settings_model().contains("app:game")
+    let _ = play(mut s, [("windows", "1\tTitle\tGOG Galaxy\tC:\\GalaxyClient.exe\n")])
+    assert !s.settings_model().contains("app:gog") && s.settings_model().contains("app:game")
+}
+
+test "two companions in one Store package have separate letters" {
+    let s = with_letters()
+    let family = "Microsoft.M365Companions_8wekyb3d8bbwe!"
+    let folder = "C:\\Program Files\\WindowsApps\\Microsoft.M365Companions_1.2_x64__8wekyb3d8bbwe\\"
+    let people = "1\tPeople\tContacts\t${folder}People\\PeopleLauncher.exe\n"
+    let calendar = "2\tToday\tSchedule\t${folder}Calendar\\CalendarLauncher.exe\n"
+    let _ = play(mut s, [("apps", "${family}People\tPeople\t\n${family}Calendar\tCalendar\t\n"), ("set", "add-app\tPeople\tapp:${family}People")])
+    assert play(mut s, [("letter", "p\t\n$calendar")]).contains("shell:AppsFolder\\${family}People")
+    assert play(mut s, [("letter", "p\t\n$calendar$people")]).contains("window\tswitch\t1")
+    assert s.bar.letter_apps().len() == 2
+}
+
+test "two Blender installations stay separate" {
+    let s = with_letters()
+    let _ = play(mut s, [("apps", "old\tBlender 4.2\tC:\\Blender 4.2\\blender.exe\n"), ("set", "add-app\tBlender 4.2\tapp:old")])
+    assert play(mut s, [("letter", "b\t\n1\tDocument\tBlender 4.3\tC:\\Blender 4.3\\blender.exe\n")]).contains("shell:AppsFolder\\old")
+}
+
+test "taking a letter moves the closed app to a free letter" {
+    let s = with_letters()
+    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat"), ("letter-pin", "c\t1\n$OPEN")])
+    assert shown_value(s, "letter:Thunderbird") == "C" && shown_value(s, "letter:Chat") == "H"
+    assert play(mut s, [("letter", "h\t\n$OPEN")]).contains("shell:AppsFolder\\chat")
+}
+
+test "reset from settings or the launcher keeps closed apps" {
+    let s = with_letters()
+    let _ = play(mut s, [("letter-pin", "q\t1\n$OPEN"), ("windows", ""), ("set", "record\tletter:Thunderbird\t"), ("set", "key\t\tbackspace")])
+    assert play(mut s, [("letter", "t\t\n")]).contains("run\topen\tC:\\tb.exe")
+    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat"), ("letters", ""), ("key", "ctrl+l"), ("key", "enter")])
+    assert play(mut s, [("letter", "c\t\n")]).contains("shell:AppsFolder\\chat")
+}
+
+test "a row hotkey works while adding an app" {
+    let s = with_letters()
+    give(mut s, "onenote", "hotkey", "ctrl+alt+o")
+    let _ = play(mut s, [("set", "add-app\t\t")])
+    assert play(mut s, [("fired", "ctrl+alt+o")]).contains("shell:AppsFolder\\note")
+}
+
+test "removing an app from the launcher says how to add it back" {
+    let s = with_letters()
+    let _ = play(mut s, [("letters", OPEN), ("key", "ctrl+shift+x")])
+    assert s.notice.starts_with("Removed Brave") && s.notice.contains("Add App")
+}

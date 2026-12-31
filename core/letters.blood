@@ -126,41 +126,56 @@ priv fn store_family(file: str) -> str {
     ""
 }
 
-/// A shortcut can point to Update.exe while the window runs app-1.2\Discord.exe.
+/// Keep Hex across updates in its versions folder. A number in an ordinary
+/// folder name can also mean two installations side by side.
 priv fn same_program(target: str, file: str) -> bool {
     if target.is_empty() || file.is_empty() { return false }
     if target == file { return true }
     let (exe, parent) = split_path(target)
     let (running, folder) = split_path(file)
     if parent.is_empty() || folder.is_empty() { return false }
-    if exe == "update.exe" || exe == "launcher.exe" {
-        return file.starts_with("$parent\\") && (split_path(parent).0 == running.replace(".exe", "") || folder.starts_with("$parent\\app-"))
-    }
+    // Discord's shortcut starts its updater.
+    if exe == "update.exe" { return folder.starts_with("$parent\\app-") && running == "${split_path(parent).0}.exe" }
     if exe != running { return false }
-    if folder == "$parent\\frontend" || folder.starts_with("$parent\\app-") { return true }
-    let (version, root) = split_path(folder)
-    let (old, base) = split_path(parent)
-    !root.is_empty() && root == base && (version.starts_with("app-") && old.starts_with("app-") || version.contains(".") && old.contains("."))
+    let base = split_path(parent).1
+    base.ends_with("\\versions") && base == split_path(folder).1
 }
 
-/// Compare a Start menu entry or an old pin with a window. An id is opaque,
-/// never a substring to look for in an executable path.
 priv fn matches_file(id: str, target: str, file: str) -> bool {
     if file.starts_with("app:") { return file == "app:$id" }
     let path = std.text.lower(app_file(file))
     let family = store_family(path)
-    if !family.is_empty() && (std.text.lower(id).starts_with(family) || store_family(std.text.lower(target)) == family) { return true }
+    if !family.is_empty() {
+        let (exe, folder) = split_path(path)
+        let key = std.text.lower(id)
+        // Companions installs People\PeopleLauncher.exe and Calendar\CalendarLauncher.exe together.
+        if key.starts_with(family) {
+            let app = key[family.len()..key.len()].clone()
+            return app == "app" || app == split_path(folder).0 || exe == "$app.exe" || exe == "${app}launcher.exe"
+        }
+        let old = std.text.lower(target)
+        return store_family(old) == family && split_path(old).0 == exe
+    }
     same_program(std.text.lower(target), path)
 }
 
+/// Several shortcuts can run the same program with different arguments.
+/// A name disambiguates them. Otherwise a plain file is safer than a guess.
 priv fn Bar.installed(b: Bar, p: Pin) -> Option<Item> {
     let by_name: Option<Item> = .None
+    let by_file: Option<Item> = .None
+    let ambiguous = false
     let name = app_key(p.title)
     for app in b.apps {
-        if matches_file(app.id, app.target, p.file) { return .Some(app.clone()) }
-        if app_key(app.name) == name { by_name = .Some(app.clone()) }
+        let named = app_key(app.name) == name
+        if matches_file(app.id, app.target, p.file) {
+            if named || p.file.starts_with("app:") { return .Some(app.clone()) }
+            if by_file.is_some() { ambiguous = true }
+            by_file = .Some(app.clone())
+        }
+        if named { by_name = .Some(app.clone()) }
     }
-    by_name
+    if by_name.is_some() { by_name } else if ambiguous { .None } else { by_file }
 }
 
 /// Resolve once per pin, before comparing it with all windows.
@@ -171,7 +186,12 @@ priv fn Bar.resolved(b: Bar) -> Vec<Pin> {
         if !file.starts_with("app:") { continue }
         // Mac ids already are bundle paths, even before the app scan finishes.
         if file.starts_with("app:/") { pins[i].file = file[4..file.len()].clone(); continue }
-        if b.installed(pins[i]) is .Some(app) && !app.target.is_empty() { pins[i].file = app.target.clone() }
+        let .Some(app) = b.installed(pins[i]) else { continue }
+        if app.target.is_empty() { continue }
+        let shared = for other in b.apps {
+            if other.id != app.id && other.target == app.target { break true }
+        } else { false }
+        if !shared { pins[i].file = app.target.clone() }
     }
     pins
 }
@@ -219,10 +239,37 @@ pub fn Bar.opening(b: Bar, p: Pin) -> str {
     run("open", p.file, p.title)
 }
 
-pub fn Bar.pin(mut b: Bar, letter: str, file: str, title: str) {
-    b.settings.pins.retain { p => p.title != title && (p.letter != letter || letter.is_empty()) }
-    if !letter.is_empty() { b.settings.pins.push(Pin { letter: letter.clone(), file: app_file(file), title: title.clone() }) }
+priv fn Bar.free_letter(b: Bar, title: str, replacing: str, reserved: str) -> str {
+    let taken = std.text.join([app.letter.clone() for app in b.letter_apps() if app.title != replacing], "")
+    first_letter("${letter_name(app_key(title))}abcdefghijklmnopqrstuvwxyz", "$reserved$taken")
+}
+
+/// A pin may be the only way back to a closed app. Move it when its letter is taken.
+pub fn Bar.pin(mut b: Bar, letter: str, file: str, title: str) -> bool {
+    // Resetting an ordinary open window can return it to automatic assignment.
+    // Added and closed apps need to keep a pin so their letter still launches them.
+    if letter.is_empty() && !file.starts_with("app:") {
+        let pins = b.resolved()
+        for w in b.windows {
+            if b.window_pin(pins, w).title != title { continue }
+            b.settings.pins.retain { p => p.title != title }
+            b.save_settings()
+            return true
+        }
+    }
+    let chosen = if letter.is_empty() { b.free_letter(title, title, "") } else { letter.clone() }
+    if chosen.is_empty() { return false }
+    for i in 0..b.settings.pins.len() {
+        let other = b.settings.pins[i].clone()
+        if other.title == title || other.letter != chosen { continue }
+        let free = b.free_letter(other.title, title, chosen)
+        if free.is_empty() { return false }
+        b.settings.pins[i].letter = free
+    }
+    b.settings.pins.retain { p => p.title != title }
+    b.settings.pins.push(Pin { letter: chosen, file: app_file(file), title: title.clone() })
     b.save_settings()
+    true
 }
 
 priv fn Bar.pin_front(mut b: Bar, letter: str) {
@@ -231,7 +278,10 @@ priv fn Bar.pin_front(mut b: Bar, letter: str) {
     let p = b.window_pin(b.resolved(), w)
     let had = false
     for pin in b.settings.pins { if pin.title == p.title && pin.letter == letter { had = true } }
-    b.pin(if had { "" } else { letter }, p.file, p.title)
+    if !b.pin(if had { "" } else { letter }, p.file, p.title) {
+        b.effects.push("notify\tApp Letters\tAll letters are in use. Remove an app first.\n")
+        return
+    }
     let now = b.window_pin(b.resolved(), w)
     b.effects.push("notify\t${now.title}\t${b.letters_key()} and ${std.text.upper(now.letter)} open it now\n")
 }
@@ -291,23 +341,23 @@ pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>, picker: bool) {
 }
 
 priv fn Bar.pick_apps(b: Bar, mut out: Vec<Setting>, apps: Vec<Pin>) {
-    let offered: Vec<(str, str)> = []
+    let offered: Vec<str> = []
+    let known = [b.installed(p) for p in apps]
     for app in b.apps {
         let file = "app:${app.id}"
         let name = app_key(app.name)
-        let target = std.text.lower(app.target)
-        let duplicate = for seen in offered {
-            if seen.0 == name || !target.is_empty() && seen.1 == target { break true }
-        } else { false }
+        let duplicate = for seen in offered { if seen == name { break true } } else { false }
         if duplicate { continue }
         let removed = false
         let skip = false
-        for p in apps {
-            if !matches_file(app.id, app.target, p.file) && name != app_key(p.title) { continue }
+        for i in 0..apps.len() {
+            let p = apps[i].clone()
+            let same = match known[i] { .Some(item) => item.id == app.id, .None => false }
+            if !same && name != app_key(p.title) { continue }
             if p.letter.is_empty() { removed = true } else { skip = true }
         }
         if skip { continue }
-        offered.push((name, target))
+        offered.push(name)
         out.push(Setting { page: "letters", section: "Installed Apps", kind: "app", id: file.clone(), icon: "windows", title: app.name.clone(), detail: if removed { "Removed" } else { "" }, file })
     }
     // Portable programs may have no shortcut.
@@ -328,14 +378,13 @@ pub fn Bar.remove_app(mut b: Bar, title: str) {
 }
 
 pub fn Bar.add_app(mut b: Bar, file: str, title: str) -> bool {
-    let taken = std.text.join([app.letter.clone() for app in b.letter_apps() if app.title != title], "")
-    let letter = first_letter("${letter_name(app_key(title))}abcdefghijklmnopqrstuvwxyz", taken)
+    let letter = b.free_letter(title, title, "")
     if letter.is_empty() { return false }
-    let target = ""
-    if file.starts_with("app:") {
-        for app in b.apps { if "app:${app.id}" == file { target = app.target.clone() } }
+    let previous = ""
+    for p in b.settings.pins {
+        if !p.letter.is_empty() { continue }
+        if app_key(p.title) == app_key(title) || file == p.file || b.installed(p) is .Some(app) && file == "app:${app.id}" { previous = p.title.clone(); break }
     }
-    b.settings.pins.retain { p => !(p.letter.is_empty() && (app_key(p.title) == app_key(title) || file == p.file || file.starts_with("app:") && matches_file(file[4..file.len()], target, p.file))) }
+    b.settings.pins.retain { p => p.title != previous }
     b.pin(letter, file, title)
-    true
 }

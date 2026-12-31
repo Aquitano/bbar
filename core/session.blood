@@ -116,7 +116,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             s.remake(mut out, before, now)
         }
         // bbar listens for these keys, so the settings window does not get them.
-        "fired" => if s.records.is_empty() { s.fire(mut out, text, now) } else { s.set(mut out, "key\t\t$text", now) }
+        "fired" => if s.records.is_empty() || s.records == "add-app" { s.fire(mut out, text, now) } else { s.set(mut out, "key\t\t$text", now) }
         "letters" => if s.bar.settings.is_on("letters") {
             out.push("show\n")
             s.show_view(mut out, "letters", now)
@@ -769,7 +769,7 @@ priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
         "letter" => {
             let letter = typed_letter(typed)
             if letter.is_empty() && !typed.is_empty() { return }
-            s.bar.pin(letter, p.row.left, p.row.title)
+            if !s.bar.pin(letter, p.row.left, p.row.title) { s.say("All letters are in use. Remove an app first.", true); return }
         }
         "text" => {
             p.row.detail = move typed

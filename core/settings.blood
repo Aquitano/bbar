@@ -282,9 +282,7 @@ priv fn Session.take_keys(mut s: Session, mut out: str, id: str, keys: str) -> b
         if !is_none && (keys.len() != 1 || typed_letter(keys).is_empty()) { return false }
         for app in s.bar.letter_apps() {
             if app.title != title { continue }
-            // An added app must keep working when closed after resetting its letter.
-            if is_none && app.file.starts_with("app:") { let _ = s.bar.add_app(app.file, title) }
-            else { s.bar.pin(if is_none { "" } else { keys }, app.file, title) }
+            if !s.bar.pin(if is_none { "" } else { keys }, app.file, title) { s.say("All letters are in use. Remove an app first.", true); return false }
             break
         }
         return true
