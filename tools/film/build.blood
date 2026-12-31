@@ -1,0 +1,429 @@
+/// What the film shows: the moon, the slab, the cat and the dust. Built once.
+namespace bloodshot.first_press
+
+pub struct Glyph { priv outer: Vec<bloodshot.Point2>, priv holes: Vec<Vec<bloodshot.Point2>> }
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn mix(a: f32, b: f32, x: f32) -> f32 { a + (b - a) * x }
+
+/// Seeded numbers, the same in every run.
+priv struct Dice { priv s: u64 }
+priv fn Dice.unit(mut d: Dice) -> f32 {
+    d.s = (d.s * 48271u64 + 11u64) % 2147483647u64
+    (d.s % 1000003u64).to_f32() / 1000003.0
+}
+priv fn Dice.span(mut d: Dice, a: f32, b: f32) -> f32 { a + (b - a) * d.unit() }
+priv fn Dice.bell(mut d: Dice, s: f32) -> f32 { (d.unit() + d.unit() + d.unit() - 1.5) * 1.15 * s }
+
+// The cat. Every pixel of its paint is a face of its own.
+
+@derive(Copy)
+priv enum Skin { Fur, Ear, EarIn, Suit, Limb, Boot, Glove, Pack, Collar, Panel, Cream, Pink, Mouth, Tail, TailTip, Plain }
+
+priv const ORANGE: bloodshot.V3 = bloodshot.V3 { x: 0.80, y: 0.235, z: 0.022 }
+priv const RUST: bloodshot.V3 = bloodshot.V3 { x: 0.60, y: 0.135, z: 0.014 }
+priv const BROWN: bloodshot.V3 = bloodshot.V3 { x: 0.27, y: 0.050, z: 0.010 }
+priv const CREAM: bloodshot.V3 = bloodshot.V3 { x: 0.78, y: 0.66, z: 0.50 }
+priv const WHITE: bloodshot.V3 = bloodshot.V3 { x: 0.72, y: 0.68, z: 0.63 }
+priv const GREY: bloodshot.V3 = bloodshot.V3 { x: 0.36, y: 0.34, z: 0.32 }
+priv const STEEL: bloodshot.V3 = bloodshot.V3 { x: 0.13, y: 0.125, z: 0.135 }
+priv const INK: bloodshot.V3 = bloodshot.V3 { x: 0.035, y: 0.033, z: 0.040 }
+priv const RED: bloodshot.V3 = bloodshot.V3 { x: 0.64, y: 0.020, z: 0.018 }
+
+/// The paint of one pixel: where it lies in the block (0 to 1), which way it looks, and its cell.
+priv fn ink(skin: Skin, c: bloodshot.V3, n: bloodshot.V3, i: i32, j: i32, k: i32) -> bloodshot.V3 {
+    let grain = bloodshot.Noise { seed: 31u32 }
+    let r = grain.signed(i / 3, j * 7, k / 3, 5i32)
+    match skin {
+        .Fur => {
+            let front = n.z > 0.5
+            let mid = std.f32.abs(c.x - 0.5)
+            if front && c.y < 0.36 { return CREAM }
+            if front && mid < 0.085 && c.y < 0.80 { return CREAM }
+            if front && c.y > 0.80 && (i == 3i32 || i == 9i32 || i == 6i32) { return BROWN }
+            if !front && c.y < 0.16 { return CREAM.mul(0.92) }
+            if j % 3i32 == 1i32 && r > -0.45 && !(front && mid < 0.33) { return if r > -0.05 { BROWN } else { RUST } }
+            if r > 0.45 { RUST } else { ORANGE }
+        }
+        .Ear => if c.y > 0.72 { BROWN } else if r > 0.3 { RUST } else { ORANGE }
+        .EarIn => v(0.62, 0.16, 0.15)
+        .Suit => {
+            if c.y < 0.15 { return RED }
+            if j % 5i32 == 3i32 || (i % 5i32 == 0i32 && n.x * n.x < 0.3) { return GREY }
+            WHITE
+        }
+        .Limb => if c.y > 0.52 && c.y < 0.72 { RED } else { WHITE }
+        .Boot => if c.y < 0.28 { STEEL } else { INK.mul(1.5) }
+        .Glove => INK.mul(1.6)
+        .Pack => if c.y > 0.76 { RED } else if j % 4i32 == 0i32 { GREY } else { STEEL }
+        .Collar => RED
+        .Panel => INK
+        .Cream => CREAM
+        .Pink => v(0.74, 0.20, 0.19)
+        .Mouth => v(0.30, 0.018, 0.016)
+        .Tail => if j % 4i32 < 2i32 { ORANGE } else { BROWN }
+        .TailTip => CREAM
+        .Plain => v(1.0, 1.0, 1.0)
+    }
+}
+
+/// A block with cut edges. `top` narrows its upper end, `lean` moves it.
+priv struct Block {
+    priv size: bloodshot.V3
+    priv skin: Skin
+    priv cut: f32 = 0.0
+    priv px: f32 = 0.046
+    priv top: bloodshot.V3 = bloodshot.V3 { x: 1.0, y: 0.0, z: 1.0 }
+    priv lean: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+priv struct Clay { priv mesh: bloodshot.Mesh3D, priv paint: Vec<bloodshot.Paint3D> }
+
+priv fn Block.at(b: Block, p: bloodshot.V3) -> bloodshot.V3 {
+    let t = p.y / b.size.y + 0.5
+    v(p.x * mix(1.0, b.top.x, t) + b.lean.x * t, p.y, p.z * mix(1.0, b.top.z, t) + b.lean.z * t)
+}
+
+/// One pixel. The outward side only decides which way round it goes.
+priv fn Clay.face(mut m: Clay, b: Block, pts: [bloodshot.V3], outward: bloodshot.V3) {
+    let sum = v(0.0, 0.0, 0.0)
+    for p in pts { sum = sum.add(p) }
+    let mid = sum.mul(1.0 / pts.len.to_f32())
+    let half = b.size.mul(0.5)
+    let i = std.f32.floor((mid.x + half.x) / b.px + 0.001).to_i32()
+    let j = std.f32.floor((mid.y + half.y) / b.px + 0.001).to_i32()
+    let k = std.f32.floor((mid.z + half.z) / b.px + 0.001).to_i32()
+    let c = v(mid.x / b.size.x + 0.5, mid.y / b.size.y + 0.5, mid.z / b.size.z + 0.5)
+    let a0 = b.at(pts[0])
+    let flat = b.at(pts[1]).sub(a0).cross(b.at(pts[2]).sub(a0))
+    let flips = flat.dot(outward) < 0.0
+    let n = if flips { flat.mul(-1.0).unit() } else { flat.unit() }
+    let noise = bloodshot.Noise { seed: 77u32 }
+    let light = 1.0 + 0.20 * noise.signed(i, j, k, 1i32)
+    let tint = ink(b.skin, c, outward, i, j, k).mul(light).clamp(v(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0))
+    let at = m.mesh.positions.len()
+    for p in pts {
+        m.mesh.vertex(b.at(p), n, 0.0, 0.0)
+        m.paint.push(bloodshot.Paint3D { tint, source: p })
+    }
+    for q in 2..pts.len {
+        if flips { m.mesh.triangle(at, at + q, at + q - 1) } else { m.mesh.triangle(at, at + q - 1, at + q) }
+    }
+}
+
+priv fn axis(a: u64, s: f32) -> bloodshot.V3 {
+    if a == 0 { v(s, 0.0, 0.0) } else if a == 1 { v(0.0, s, 0.0) } else { v(0.0, 0.0, s) }
+}
+priv fn part_of(p: bloodshot.V3, a: u64) -> f32 { if a == 0 { p.x } else if a == 1 { p.y } else { p.z } }
+
+priv fn Block.build(b: Block) -> Clay {
+    let m = Clay { mesh: bloodshot.Mesh3D {}, paint: [] }
+    let half = b.size.mul(0.5)
+    let signs: Vec<f32> = [-1.0, 1.0]
+    for a in 0..3 {
+        let u = (a + 1) % 3
+        let w = (a + 2) % 3
+        let hu = part_of(half, u) - b.cut
+        let hw = part_of(half, w) - b.cut
+        let nu = std.num.max<u64>(1, std.f32.round(2.0 * hu / b.px).to_u64())
+        let nw = std.num.max<u64>(1, std.f32.round(2.0 * hw / b.px).to_u64())
+        for s in signs {
+            let base = axis(a, s * part_of(half, a))
+            for i in 0..nu { for j in 0..nw {
+                let u0 = mix(-hu, hu, i.to_f32() / nu.to_f32()); let u1 = mix(-hu, hu, (i + 1).to_f32() / nu.to_f32())
+                let w0 = mix(-hw, hw, j.to_f32() / nw.to_f32()); let w1 = mix(-hw, hw, (j + 1).to_f32() / nw.to_f32())
+                m.face(b, [base.add(axis(u, u0)).add(axis(w, w0)), base.add(axis(u, u1)).add(axis(w, w0)),
+                           base.add(axis(u, u1)).add(axis(w, w1)), base.add(axis(u, u0)).add(axis(w, w1))], axis(a, s))
+            } }
+        }
+        if b.cut <= 0.0 { continue }
+        // The four cut edges that run along this axis.
+        let ha = part_of(half, a) - b.cut
+        let na = std.num.max<u64>(1, std.f32.round(2.0 * ha / b.px).to_u64())
+        for su in signs { for sw in signs {
+            let onu = axis(u, su * part_of(half, u)).add(axis(w, sw * hw))
+            let onw = axis(u, su * hu).add(axis(w, sw * part_of(half, w)))
+            for i in 0..na {
+                let a0 = axis(a, mix(-ha, ha, i.to_f32() / na.to_f32())); let a1 = axis(a, mix(-ha, ha, (i + 1).to_f32() / na.to_f32()))
+                m.face(b, [onu.add(a0), onu.add(a1), onw.add(a1), onw.add(a0)], axis(u, su).add(axis(w, sw)).mul(0.7071))
+            }
+        } }
+    }
+    if b.cut > 0.0 {
+        for sx in signs { for sy in signs { for sz in signs {
+            let c = b.cut
+            m.face(b, [v(sx * half.x, sy * (half.y - c), sz * (half.z - c)), v(sx * (half.x - c), sy * half.y, sz * (half.z - c)),
+                       v(sx * (half.x - c), sy * (half.y - c), sz * half.z)], v(sx, sy, sz).mul(0.577))
+        } } }
+    }
+    m
+}
+
+@derive(Copy)
+pub struct Part { priv mesh: bloodshot.MeshId, priv finish: u8, priv bone: u64, priv at: bloodshot.Transform3D }
+
+priv const PAINT: u8 = 0u8
+priv const GLOSS: u8 = 1u8
+priv const LAMP: u8 = 2u8
+priv const WARM: u8 = 3u8
+priv const DIM: u8 = 4u8
+priv const SPARK: u8 = 5u8
+
+// The bones, in the order in which `pose` gives them.
+priv const HIPS: u64 = 0
+priv const TORSO: u64 = 1
+priv const ARM: u64 = 2
+priv const LEG: u64 = 4
+priv const NECK: u64 = 6
+priv const HEAD: u64 = 7
+priv const EYE: u64 = 8
+priv const EAR: u64 = 10
+priv const TAIL: u64 = 12
+
+/// The middle of the head above its joint.
+priv const SKULL: f32 = 0.275
+
+priv struct Body { priv parts: Vec<Part> }
+
+priv fn Body.put(mut c: Body, mut g: bloodshot.Geometry3D, bone: u64, finish: u8, at: bloodshot.Transform3D, b: Block) fails { bloodshot.Error } {
+    let clay = b.build()
+    let mesh = g.painted_mesh(move clay.mesh, clay.paint.view_of())?
+    c.parts.push(Part { mesh, finish, bone, at })
+}
+
+priv fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x, y, z)) }
+
+priv fn cat(mut g: bloodshot.Geometry3D) -> Vec<Part> fails { bloodshot.Error } {
+    let c = Body { parts: [] }
+    c.put(mut g, TORSO, PAINT, at(0.0, 0.19, 0.0), Block { size: v(0.46, 0.40, 0.36), skin: .Suit, cut: 0.055, top: v(0.84, 0.0, 0.86) })?
+    c.put(mut g, TORSO, PAINT, at(0.0, 0.405, 0.0), Block { size: v(0.48, 0.06, 0.44), skin: .Collar, cut: 0.022 })?
+    c.put(mut g, TORSO, PAINT, at(0.0, 0.20, -0.245), Block { size: v(0.36, 0.32, 0.17), skin: .Pack, cut: 0.035 })?
+    c.put(mut g, TORSO, PAINT, at(0.0, 0.225, 0.172), Block { size: v(0.27, 0.18, 0.035), skin: .Panel, cut: 0.008 })?
+    let lamps: Vec<u8> = [LAMP, WARM, WARM, DIM, LAMP, WARM]
+    for k in 0..6 {
+        let x = -0.078 + 0.078 * (k % 3).to_f32()
+        c.put(mut g, TORSO, lamps[k], at(x, 0.263 - 0.074 * (k / 3).to_f32(), 0.194), Block { size: v(0.048, 0.048, 0.016), skin: .Plain })?
+    }
+    for s in 0..2 {
+        let e: f32 = if s == 0 { -1.0 } else { 1.0 }
+        c.put(mut g, ARM + s, PAINT, at(e * 0.035, -0.115, 0.0), Block { size: v(0.14, 0.25, 0.155), skin: .Limb, cut: 0.032, top: v(0.9, 0.0, 0.9) })?
+        c.put(mut g, ARM + s, PAINT, at(e * 0.038, -0.275, 0.004), Block { size: v(0.15, 0.13, 0.165), skin: .Glove, cut: 0.036 })?
+        c.put(mut g, LEG + s, PAINT, at(0.0, -0.06, 0.0), Block { size: v(0.165, 0.15, 0.19), skin: .Limb, cut: 0.02 })?
+        c.put(mut g, LEG + s, PAINT, at(0.0, -0.19, 0.03), Block { size: v(0.19, 0.15, 0.27), skin: .Boot, cut: 0.032, top: v(0.92, 0.0, 0.84), lean: v(0.0, 0.0, -0.02) })?
+        c.put(mut g, EAR + s, PAINT, at(0.0, 0.09, 0.0), Block { size: v(0.21, 0.24, 0.14), skin: .Ear, top: v(0.07, 0.0, 0.10), lean: v(e * 0.035, 0.0, 0.0) })?
+        c.put(mut g, EAR + s, PAINT, at(e * 0.007, 0.058, 0.060), Block { size: v(0.12, 0.155, 0.022), skin: .EarIn, top: v(0.07, 0.0, 0.40), lean: v(e * 0.025, 0.0, -0.037) })?
+        c.put(mut g, EYE + s, GLOSS, at(0.0, 0.0, 0.0), Block { size: v(0.128, 0.185, 0.03), skin: .Plain, cut: 0.006 })?
+        c.put(mut g, EYE + s, SPARK, at(-0.026, 0.050, 0.018), Block { size: v(0.040, 0.040, 0.010), skin: .Plain })?
+        // A brow that says: watch this.
+        c.put(mut g, HEAD, PAINT, at(e * 0.155, SKULL + 0.152, 0.272).turned(0.0, 0.0, e * 0.20), Block { size: v(0.17, 0.034, 0.03), skin: .Boot })?
+        for k in 0..2 {
+            let w = at(e * 0.245, SKULL - 0.10 - 0.045 * k.to_f32(), 0.305).turned(0.0, e * 0.25, e * (0.02 - 0.20 * k.to_f32()))
+            c.put(mut g, HEAD, SPARK + 1u8, w, Block { size: v(0.20, 0.008, 0.007), skin: .Plain, px: 0.3 })?
+        }
+    }
+    c.put(mut g, HEAD, PAINT, at(0.0, SKULL, 0.0), Block { size: v(0.64, 0.50, 0.54), skin: .Fur, cut: 0.10, px: 0.049, top: v(0.93, 0.0, 0.93) })?
+    c.put(mut g, HEAD, PAINT, at(0.0, SKULL - 0.125, 0.285), Block { size: v(0.28, 0.135, 0.10), skin: .Cream, cut: 0.03 })?
+    c.put(mut g, HEAD, PAINT, at(0.0, SKULL - 0.066, 0.338), Block { size: v(0.068, 0.046, 0.036), skin: .Pink, cut: 0.008 })?
+    c.put(mut g, HEAD, PAINT, at(0.0, SKULL - 0.145, 0.332), Block { size: v(0.085, 0.040, 0.012), skin: .Mouth })?
+    for k in 0..7 {
+        let r = 0.108 - 0.006 * k.to_f32()
+        c.put(mut g, TAIL + k, PAINT, at(0.0, 0.055, 0.0), Block { size: v(r, 0.128, r), skin: if k == 6 { .TailTip } else { .Tail }, cut: 0.02, px: 0.032 })?
+    }
+    move c.parts
+}
+
+/// Turned around its own axes: around y, then z, then x.
+pub fn bloodshot.Transform3D.turned(m: bloodshot.Transform3D, pitch: f32, yaw: f32, roll: f32) -> bloodshot.Transform3D {
+    let q = m.yaw(yaw)
+    let c = std.f32.cos(roll); let s = std.f32.sin(roll)
+    let r = bloodshot.Transform3D { x: q.x.mul(c).add(q.y.mul(s)), y: q.y.mul(c).sub(q.x.mul(s)), ..q }
+    r.pitch(pitch)
+}
+
+// The moon
+
+priv fn hills(x: f32, z: f32) -> f32 {
+    let n = bloodshot.Noise { seed: 5u32 }
+    let y = n.fbm2(x * 0.22, z * 0.22, 6u32) * 0.42 + n.fbm2(x * 1.9 + 40.0, z * 1.9, 5u32) * 0.055
+    let far = ui.clamp01((-z - 9.0) / 12.0)
+    let ridge = std.f32.max(0.0, 0.20 + 1.45 * n.fbm2(x * 0.15 + 7.0, z * 0.15 + 90.0, 9u32))
+    y + std.f32.pow(far, 1.4) * 1.75 * ridge
+}
+
+@derive(Copy)
+priv struct Pit { priv x: f32, priv z: f32, priv r: f32 }
+
+priv fn ground_height(pits: Vec<Pit>, x: f32, z: f32) -> f32 {
+    let y = hills(x, z)
+    for p in pits {
+        let dx = x - p.x; let dz = z - p.z
+        let q = dx * dx + dz * dz
+        if q > p.r * p.r * 3.2 { continue }
+        let d = std.f32.sqrt(q) / p.r
+        if d < 1.0 { y += (std.f32.pow(d, 2.4) - 1.0) * p.r * 0.21 }
+        let lip = (d - 1.02) / 0.2
+        y += std.f32.exp(-lip * lip) * p.r * 0.08
+    }
+    // Where the slab stands and falls it is even.
+    let e = (x / 6.0) * (x / 6.0) + (z / 1.7) * (z / 1.7)
+    y * (1.0 - 0.95 * std.f32.exp(-e * e))
+}
+
+priv fn pits(mut d: Dice) -> Vec<Pit> {
+    let sizes: Vec<f32> = [0.18, 0.25, 0.3, 0.4, 0.5, 0.8, 1.3, 2.2]
+    let all: Vec<Pit> = []
+    for _i in 0..260 {
+        let p = Pit { x: d.span(-17.0, 17.0), z: d.span(-24.0, 9.0), r: sizes[(d.unit() * 7.99).to_u64()] }
+        if std.f32.hypot(p.x / 2.1, p.z) > 2.0 + p.r { all.push(p) }
+    }
+    all
+}
+
+priv fn moon(holes: Vec<Pit>) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let nx = 1150u64; let nz = 1000u64
+    let tone = bloodshot.Noise { seed: 9u32 }
+    let hs = Vec.with_capacity<f32>(nx * nz)
+    // Rows lie closer together near the camera.
+    let zs = Vec.with_capacity<f32>(nz)
+    for j in 0..nz { zs.push(11.0 - 40.0 * std.f32.pow(j.to_f32() / (nz - 1).to_f32(), 1.35)) }
+    for j in 0..nz { for i in 0..nx { hs.push(ground_height(holes, mix(-20.0, 20.0, i.to_f32() / (nx - 1).to_f32()), zs[j])) } }
+    let dx = 40.0 / (nx - 1).to_f32()
+    for j in 0..nz { for i in 0..nx {
+        let x = mix(-20.0, 20.0, i.to_f32() / (nx - 1).to_f32()); let z = zs[j]
+        let l = if i > 0 { i - 1 } else { i }; let r = if i + 1 < nx { i + 1 } else { i }
+        let a = if j > 0 { j - 1 } else { j }; let b = if j + 1 < nz { j + 1 } else { j }
+        let gx = (hs[j * nx + r] - hs[j * nx + l]) / ((r - l).to_f32() * dx)
+        let gz = (hs[b * nx + i] - hs[a * nx + i]) / (zs[b] - zs[a])
+        let u = ui.clamp01(0.62 + 0.5 * tone.fbm2(x * 0.7, z * 0.7, 6u32) + 0.35 * tone.fbm2(x * 6.0, z * 6.0, 3u32))
+        m.vertex(v(x, hs[j * nx + i], z), v(-gx, 1.0, -gz).unit(), u, 0.0)
+    } }
+    for j in 0..nz - 1 { for i in 0..nx - 1 {
+        let a = j * nx + i
+        m.triangle(a, a + 1, a + nx)
+        m.triangle(a + 1, a + nx + 1, a + nx)
+    } }
+    m
+}
+
+priv fn rock(seed: u32, fine: u32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.icosphere(1.0, fine)
+    let n = bloodshot.Noise { seed }
+    for i in 0..m.positions.len() {
+        let p = m.positions[i]
+        let k = 1.0 + 0.55 * n.fbm3(p.x * 0.9, p.y * 0.9, p.z * 0.9, 3u32) + 0.16 * n.fbm3(p.x * 4.0, p.y * 4.0, p.z * 4.0, 4u32)
+        m.positions[i] = v(p.x * k, p.y * k * 0.8, p.z * k)
+        m.uvs[i].u = ui.clamp01(0.66 + 0.4 * n.fbm3(p.x * 3.0, p.y * 3.0, p.z * 3.0, 3u32))
+    }
+    m.creased_normals(24.0)
+}
+
+@derive(Copy)
+pub struct Stone { priv mesh: bloodshot.MeshId, priv at: bloodshot.Transform3D }
+
+priv fn stones(mut g: bloodshot.Geometry3D, mut d: Dice, holes: Vec<Pit>) -> Vec<Stone> {
+    let kinds: Vec<bloodshot.MeshId> = []
+    for k in 0..9 { kinds.push(g.add(rock(100u32 + k.to_u32(), 4u32))) }
+    let near: Vec<f32> = [0.02, 0.03, 0.04, 0.05, 0.07, 0.10, 0.16, 0.28]
+    let all: Vec<Stone> = []
+    for i in 0..560 {
+        let x = d.span(-14.0, 14.0); let z = d.span(-17.0, 7.5)
+        if std.f32.abs(x) < 5.6 && z > -1.5 && z < 1.9 { continue }
+        let r = if z > -8.0 { near[(d.unit() * 7.99).to_u64()] } else { d.span(0.12, 0.6) }
+        if z > 2.0 { r = std.f32.min(r, 0.085) }
+        let pose = at(x, ground_height(holes, x, z) + r * 0.25, z).turned(d.span(0.0, 6.0), d.span(0.0, 6.0), d.span(-0.4, 0.4))
+        all.push(Stone { mesh: kinds[i % 9], at: pose.scaled(r * d.span(0.8, 1.35), r * d.span(0.7, 1.0), r) })
+    }
+    all
+}
+
+/// Every star in one mesh, far behind the hills.
+priv fn stars(mut d: Dice) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let ball = bloodshot.Mesh3D.icosphere(1.0, 1u32)
+    let sizes: Vec<f32> = [0.030, 0.036, 0.042, 0.052, 0.075]
+    for _i in 0..330 {
+        let s = sizes[(d.unit() * d.unit() * 4.99).to_u64()]
+        m.push_mesh(ball, at(d.span(-34.0, 34.0), d.span(1.0, 32.0), -52.0).scaled(s, s, s))
+    }
+    m
+}
+
+/// The red glow around the sun, as a sky.
+priv fn glow(sun: bloodshot.V3) -> bloodshot.Color2D {
+    let w = 2048u32; let h = 1024u32
+    let c = bloodshot.Color2D.zeros(w, h)
+    for y in 0..h.to_u64() { for x in 0..w.to_u64() {
+        let phi = (0.5 - (x.to_f32() + 0.5) / w.to_f32()) * std.f32.TAU
+        let up = (0.5 - (y.to_f32() + 0.5) / h.to_f32()) * std.f32.PI
+        let dir = v(std.f32.sin(phi) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(phi) * std.f32.cos(up))
+        let q = std.f32.acos(std.num.clamp<f32>(dir.dot(sun), -1.0, 1.0)) * 180.0 / std.f32.PI
+        let near = std.f32.exp(-q / 1.5) * 0.75; let wide = std.f32.exp(-(q / 7.4) * (q / 7.4)) * 0.135; let all = std.f32.exp(-q / 14.0) * 0.030
+        let i = y * w.to_u64() + x
+        c.r[i] = near + wide + all + 0.0011
+        c.g[i] = near * 0.13 + wide * 0.040 + all * 0.05 + 0.0009
+        c.b[i] = near * 0.10 + wide * 0.028 + all * 0.06 + 0.0011
+        c.a[i] = 1.0
+    } }
+    c
+}
+
+// Dust: without air it flies in arcs and falls back.
+
+priv const PULL: f32 = 2.43
+
+@derive(Copy)
+pub struct Grain { priv from: f32, priv p: bloodshot.V3, priv speed: bloodshot.V3, priv size: f32 }
+
+/// Where it is, so long after it was thrown up.
+pub fn Grain.after(q: Grain, time: f32) -> bloodshot.V3 {
+    let y = std.f32.min(time, 2.0 * q.speed.y / PULL)
+    v(q.p.x + q.speed.x * y, q.p.y + q.speed.y * y - 0.5 * PULL * y * y, q.p.z + q.speed.z * y)
+}
+
+priv fn dust(mut d: Dice) -> Vec<Grain> {
+    let all: Vec<Grain> = []
+    let around: Vec<f32> = [HIT, LAND, HOP_DOWN]
+    let counts: Vec<u64> = [2300, 620, 620]
+    let force: Vec<f32> = [1.0, 0.50, 0.46]
+    for w in 0..3 {
+        for _i in 0..counts[w] {
+            let side: f32 = if d.unit() < 0.72 { 1.0 } else { -1.0 }
+            let f = force[w]
+            all.push(Grain { from: around[w] + d.span(0.0, 0.03), p: v(d.span(-2.65, 2.65), 0.02, side * 0.70)
+                speed: v(d.bell(0.5) * f, (0.25 + 2.2 * d.unit() * d.unit()) * f, side * d.span(0.3, 2.4) * f), size: 0.0035 + 0.0125 * d.unit() * d.unit() })
+        }
+    }
+    for _i in 0..360 {
+        all.push(Grain { from: HIT + d.span(0.0, 0.03), p: v(2.68, 0.02, d.span(-0.6, 0.6)), speed: v(d.span(0.4, 2.6), d.span(0.4, 2.3), d.bell(0.5)), size: 0.004 + 0.016 * d.unit() * d.unit() })
+    }
+    for _i in 0..44 {
+        all.push(Grain { from: KICK, p: v(EDGE - KEY_H - 0.12, 0.02, d.span(-0.15, 0.15)), speed: v(d.span(-0.3, 0.7), d.span(0.3, 1.3), d.bell(0.4)), size: d.span(0.005, 0.014) })
+    }
+    for _i in 0..70 {
+        all.push(Grain { from: JUMP, p: v(SPRING, 0.02, d.span(-0.2, 0.2)), speed: v(d.span(-1.6, 0.1), d.span(0.2, 1.3), d.bell(0.5)), size: d.span(0.005, 0.017) })
+    }
+    all
+}
+
+// The slab, which is a key
+
+priv fn slab() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_beveled_box(v(KEY_W, KEY_H, KEY_D), 0.10, 9, bloodshot.Transform3D {})
+    for i in 0..m.positions.len() {
+        let p = m.positions[i]
+        let t = ui.clamp01(p.y / KEY_H + 0.5)
+        m.positions[i] = v(p.x * mix(1.0, 0.988, t), p.y, p.z * mix(1.0, 0.84, t))
+        let n = m.normals[i]
+        m.normals[i] = v(n.x, n.y + std.f32.abs(n.z) * 0.121, n.z).unit()
+    }
+    m
+}
+
+priv fn legend() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let how = bloodshot.ExtrudeOptions { depth: 0.012 }
+    for g in letters() { m.push_mesh(bloodshot.Mesh3D.extrude_polygon(g.outer.view_of(), g.holes.view_of(), how), bloodshot.Transform3D {}) }
+    m
+}

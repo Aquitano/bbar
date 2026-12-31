@@ -1,0 +1,399 @@
+/// First press. A slab on the moon falls over, turns out to be the Space key, and a cat jumps on it.
+/// The film of bbar's first steps: waiting (0 to 3 s, a loop), the fall (3 to 8 s), resting (8 to 11 s, a loop) and one hop (11 to 12.2 s).
+namespace bloodshot.first_press
+
+// When things happen, in seconds after the user pressed the keys.
+priv const KICK: f32 = 0.30
+priv const HIT: f32 = KICK + 0.9925
+priv const LIGHT: f32 = HIT + 0.22
+priv const RUN: f32 = HIT + 0.55
+priv const JUMP: f32 = HIT + 0.98
+priv const LAND: f32 = JUMP + 0.98
+priv const REST: f32 = 5.0
+priv const HOP: f32 = 8.0
+priv const HOP_UP: f32 = HOP + 0.16
+priv const HOP_DOWN: f32 = HOP_UP + 0.46
+
+priv const KEY_W: f32 = 5.2
+priv const KEY_H: f32 = 0.86
+priv const KEY_D: f32 = 1.3
+/// The slab stands on this edge, so that the key ends in the middle.
+priv const EDGE: f32 = -KEY_W / 2.0
+priv const STAND: f32 = EDGE - KEY_H - 0.93
+priv const SPRING: f32 = EDGE - 0.95
+priv const CAT: f32 = 1.42
+
+priv fn soft(x: f32) -> f32 { let t = ui.clamp01(x); t * t * t * (t * (6.0 * t - 15.0) + 10.0) }
+priv fn ease_out(x: f32) -> f32 { let t = 1.0 - ui.clamp01(x); 1.0 - t * t * t }
+priv fn ring(t: f32, f: f32, d: f32) -> f32 { if t < 0.0 { 0.0 } else { std.f32.exp(-d * t) * std.f32.cos(std.f32.TAU * f * t) } }
+priv fn blip(t: f32, at: f32, w: f32) -> f32 { let q = (t - at) / w; std.f32.exp(-q * q) }
+priv fn rad(a: f32) -> f32 { a * std.f32.PI / 180.0 }
+priv fn sin(a: f32) -> f32 { std.f32.sin(a) }
+
+/// A value at a time. `how` is the way into it: 0 soft, 1 faster and faster, 2 at once and then slower.
+@derive(Copy)
+priv struct Key { priv t: f32, priv v: f32, priv how: u8 = 0u8 }
+priv fn k(t: f32, v: f32) -> Key { Key { t, v } }
+priv fn hard(t: f32, v: f32) -> Key { Key { t, v, how: 1u8 } }
+priv fn snap(t: f32, v: f32) -> Key { Key { t, v, how: 2u8 } }
+priv fn track(t: f32, keys: [Key]) -> f32 {
+    if t <= keys[0].t { return keys[0].v }
+    for i in 1..keys.len {
+        let b = keys[i]
+        if t > b.t { continue }
+        let a = keys[i - 1]
+        let x = (t - a.t) / (b.t - a.t)
+        let e = if b.how == 1u8 { x * x } else if b.how == 2u8 { ease_out(x) } else { soft(x) }
+        return mix(a.v, b.v, e)
+    }
+    keys[keys.len - 1].v
+}
+
+/// How far the slab has fallen, from 0 to a right angle. It tips as a real one does: slowly, then fast.
+priv fn fallen(t: f32) -> f32 {
+    let right = std.f32.PI / 2.0
+    if t <= KICK { return 0.0 }
+    if t >= HIT {
+        let d = t - HIT
+        let b: f32 = if d < 0.30 { 4.0 * (d / 0.30) * (1.0 - d / 0.30) * rad(3.6) } else if d < 0.44 { 4.0 * ((d - 0.30) / 0.14) * (1.0 - (d - 0.30) / 0.14) * rad(0.8) } else { 0.0 }
+        return right - b
+    }
+    let a = 0.0f32; let w = 0.62f32; let s = 0.0005f32
+    let n = ((t - KICK) / s).to_u64()
+    for _i in 0..n { w += 7.2 * sin(a) * s; a += w * s }
+    a += w * ((t - KICK) - n.to_f32() * s)
+    std.f32.min(a, right)
+}
+
+priv fn pressed(t: f32) -> f32 {
+    let p = 0.0f32
+    if t >= LAND {
+        let d = t - LAND
+        p = 0.20 * (if d < 0.07 { ease_out(d / 0.07) } else { ring(d - 0.07, 2.7, 6.5) * (1.0 - soft((d - 1.1) / 0.5)) })
+    }
+    if t >= HOP_DOWN {
+        let d = t - HOP_DOWN
+        p = 0.17 * (if d < 0.06 { ease_out(d / 0.06) } else { ring(d - 0.06, 3.2, 8.0) * (1.0 - soft((d - 0.33) / 0.22)) })
+    }
+    p
+}
+
+/// The light of a press.
+priv fn burst(t: f32) -> f32 {
+    if t >= HOP_DOWN { let d = t - HOP_DOWN; return 0.85 * std.f32.min(1.0, d / 0.035) * std.f32.exp(-d * 2.6) * (1.0 - soft((d - 0.28) / 0.29)) }
+    if t >= LAND && t < HOP { let d = t - LAND; return std.f32.min(1.0, d / 0.035) * std.f32.exp(-d * 2.3) * (1.0 - soft((t - 4.2) / 0.78)) }
+    0.0
+}
+
+/// Everything the cat does, in degrees and scene units.
+priv struct Act {
+    priv x: f32 = STAND, priv y: f32 = 0.0, priv yaw: f32 = 90.0, priv flip: f32 = 0.0, priv lean: f32 = 0.0, priv tall: f32 = 1.0
+    priv look: f32 = 0.0, priv nod: f32 = 0.0, priv tilt: f32 = 0.0
+    priv arm_l: f32 = 0.0, priv arm_r: f32 = 0.0, priv wide: f32 = 0.0
+    priv leg_l: f32 = 0.0, priv leg_r: f32 = 0.0
+    priv wag: f32 = 0.0, priv curl: f32 = 0.0, priv lid: f32 = 1.0, priv ear: f32 = 0.0
+}
+
+priv fn act(t: f32) -> Act {
+    let a = Act {}
+    let turn = std.f32.TAU * (t + 3.0) / 3.0
+    let beat = sin(turn * 2.0)
+    if t < 0.0 {
+        // It waits: looks up at the slab, then at us, and taps a foot.
+        let p = t + 3.0
+        a.tall = 1.0 + 0.012 * beat; a.wag = 16.0 * beat; a.arm_l = 8.0 + 3.0 * beat; a.arm_r = 8.0 - 3.0 * beat
+        a.nod = track(p, [k(0.0, -14.0), k(0.55, -14.0), k(0.95, 2.0), k(2.2, 2.0), k(2.65, -14.0)])
+        a.look = track(p, [k(0.55, 0.0), k(0.95, -58.0), k(2.2, -58.0), k(2.65, 0.0)])
+        a.tilt = track(p, [k(0.95, 0.0), k(1.25, 9.0), k(2.0, 9.0), k(2.4, 0.0)])
+        if p > 1.0 && p < 2.5 { let s = std.f32.max(0.0, sin(std.f32.TAU * (p - 1.0) * 2.0)); a.leg_r = -14.0 * s * s }
+        a.lid = 1.0 - 0.92 * (blip(p, 1.55, 0.045) + blip(p, 2.75, 0.045))
+    } else if t < RUN {
+        a.nod = track(t, [k(0.0, -14.0), k(0.16, -6.0), k(KICK, 6.0), k(0.9, -12.0), k(HIT - 0.1, 10.0), k(HIT + 0.04, 16.0), k(HIT + 0.3, 4.0)])
+        a.lean = track(t, [k(0.0, 0.0), k(0.17, 9.0), hard(KICK, -21.0), k(KICK + 0.12, -19.0), k(0.95, 0.0), k(RUN - 0.16, 0.0), k(RUN, 12.0)])
+        a.leg_r = track(t, [k(0.0, 0.0), k(0.17, -48.0), hard(KICK, 82.0), k(KICK + 0.13, 74.0), k(0.80, 0.0)])
+        a.leg_l = track(t, [k(0.0, 0.0), k(0.17, 10.0), k(KICK, -9.0), k(0.80, 0.0)])
+        a.x = track(t, [k(0.0, STAND), hard(KICK, STAND + 0.38), k(KICK + 0.12, STAND + 0.36), k(0.85, STAND - 0.02), k(HIT, STAND - 0.02), k(HIT + 0.25, STAND - 0.10)])
+        a.arm_l = track(t, [k(0.0, 8.0), k(0.17, -42.0), hard(KICK, 46.0), k(0.9, 5.0), k(HIT, 5.0), snap(HIT + 0.10, -46.0), k(HIT + 0.42, 6.0)])
+        a.arm_r = track(t, [k(0.0, 8.0), k(0.17, 38.0), hard(KICK, -52.0), k(0.9, 5.0), k(HIT, 5.0), snap(HIT + 0.10, -46.0), k(HIT + 0.42, 6.0)])
+        // The ground jolts it, and it looks at us: did you see that?
+        let d = t - HIT
+        if d > 0.0 && d < 0.30 { a.y = 0.52 * (d / 0.30) * (1.0 - d / 0.30) }
+        if d >= 0.30 { a.tall = 1.0 - 0.07 * ring(d - 0.30, 3.2, 9.0) * soft((RUN - t) / 0.1) }
+        a.ear = track(t, [k(HIT, 0.0), snap(HIT + 0.06, 34.0), k(HIT + 0.5, 0.0)])
+        a.wag = 16.0 * beat * (1.0 - ui.clamp01(t / 0.4)) + track(t, [k(HIT, 0.0), k(HIT + 0.1, 20.0), k(HIT + 0.5, 0.0)])
+        a.look = track(t, [k(HIT + 0.20, 0.0), k(HIT + 0.32, -46.0), k(RUN - 0.06, -46.0), k(RUN + 0.05, 0.0)])
+        a.lid = 1.0 - 0.92 * blip(t, HIT + 0.10, 0.05)
+    } else if t < JUMP {
+        let d = t - RUN; let n = d / (JUMP - RUN); let step = sin(d * std.f32.TAU * 3.6)
+        let from = STAND - 0.10
+        a.x = from + (SPRING - from) * std.f32.pow(n, 1.5)
+        a.leg_r = 52.0 * step; a.leg_l = -52.0 * step; a.arm_l = -48.0 * step; a.arm_r = 48.0 * step
+        a.y = 0.07 * std.f32.abs(step) * (1.0 - n * n * n * n)
+        a.lean = 12.0 + 8.0 * n; a.nod = mix(4.0, -8.0, soft(n * 3.0)); a.wag = 12.0 * step; a.curl = -10.0 * soft(n * 3.0)
+        a.tall = 1.0 - 0.15 * soft((n - 0.68) / 0.32)
+        a.look = track(t, [k(RUN - 0.06, -46.0), k(RUN + 0.05, 0.0)])
+    } else if t < LAND {
+        // Up, over and down.
+        let n = (t - JUMP) / (LAND - JUMP); let tuck = std.f32.pow(std.f32.max(0.0, sin(std.f32.PI * ui.clamp01((n - 0.06) / 0.84))), 0.8)
+        let first = 1.0 - soft(n / 0.2)
+        a.x = mix(SPRING, 0.0, n); a.y = (KEY_H + 0.06) * n + 4.0 * n * (1.0 - n) * 1.38
+        a.flip = 360.0 * soft((n - 0.08) / 0.80); a.lean = 20.0 * (1.0 - ease_out(n))
+        a.leg_l = 62.0 * tuck - 20.0 * first; a.leg_r = 70.0 * tuck + 26.0 * first
+        a.arm_l = -150.0 * (1.0 - tuck) * (1.0 - n) + 55.0 * tuck; a.arm_r = a.arm_l; a.wide = 62.0 * n * n
+        a.tall = 1.0 + 0.13 * (1.0 - soft(n / 0.25)) + 0.06 * soft((n - 0.8) / 0.2) - 0.15 * (1.0 - soft(n / 0.06))
+        a.nod = 14.0 * tuck; a.curl = 22.0 * tuck; a.ear = 14.0
+        a.yaw = 90.0 * (1.0 - soft((n - 0.45) / 0.55))
+    } else {
+        let d = t - LAND; let calm = soft(d / 1.1); let fade = std.f32.exp(-d * 3.4)
+        a.x = 0.0; a.yaw = 0.0; a.y = KEY_H + 0.06 - pressed(t) * 0.85
+        a.tall = 1.0 - 0.012 * beat * calm
+        if t < REST { a.tall = a.tall - 0.30 * (if d < 0.07 { ease_out(d / 0.07) } else { ring(d - 0.07, 2.1, 5.2) }) * (1.0 - soft((d - 0.9) / 0.5)) }
+        a.arm_l = -10.0 * fade; a.arm_r = a.arm_l; a.wide = 62.0 * fade + (7.0 + 2.5 * beat) * calm
+        a.wag = 20.0 * beat * calm; a.ear = 22.0 * std.f32.exp(-d * 4.0) * (1.0 - soft((d - 1.0) / 0.6))
+        a.nod = track(t, [k(LAND, 0.0), k(LAND + 0.1, 20.0), k(LAND + 0.45, -3.0), k(LAND + 0.8, 0.0)])
+        a.lid = 1.0 - 0.92 * blip(t, LAND + 0.62, 0.05)
+        let p = t - REST
+        if p >= 0.0 && p < 3.0 {
+            a.tilt = track(p, [k(0.4, 0.0), k(0.8, 8.0), k(1.7, 8.0), k(2.1, 0.0)]); a.look = track(p, [k(0.4, 0.0), k(0.8, 14.0), k(1.7, 14.0), k(2.1, 0.0)])
+            a.lid = 1.0 - 0.92 * (blip(p, 0.62, 0.045) + blip(p, 1.95, 0.045))
+        }
+        if t >= HOP {
+            let q = t - HOP; a.wag = 20.0 * sin(std.f32.TAU * q / 1.2); a.tall = 1.0
+            if t < HOP_UP {
+                let e = soft(q / 0.15); a.tall = 1.0 - 0.17 * e; a.arm_l = 24.0 * e; a.arm_r = a.arm_l
+            } else if t < HOP_DOWN {
+                let n = (t - HOP_UP) / (HOP_DOWN - HOP_UP); let s = sin(std.f32.PI * n)
+                a.y = KEY_H + 0.06 + 4.0 * n * (1.0 - n) * 0.56; a.tall = 1.0 + 0.10 * s - 0.17 * (1.0 - soft(n / 0.12))
+                a.arm_l = 24.0 * (1.0 - soft(n / 0.2)) - 20.0 * s; a.arm_r = a.arm_l; a.wide = 7.0 + 118.0 * s; a.leg_l = 20.0 * s; a.leg_r = 20.0 * s; a.ear = 12.0 * n; a.nod = -8.0 * s
+            } else {
+                let e = t - HOP_DOWN; let left = 1.0 - soft((e - 0.3) / 0.27); let f = std.f32.exp(-e * 6.0) * left
+                a.tall = 1.0 - 0.22 * (if e < 0.06 { ease_out(e / 0.06) } else { ring(e - 0.06, 2.5, 7.0) }) * left
+                a.wide = 7.0 + 45.0 * f; a.ear = 16.0 * f; a.nod = 12.0 * f
+            }
+        }
+    }
+    a
+}
+
+/// Where every bone is.
+priv fn pose(t: f32) -> Vec<bloodshot.Transform3D> {
+    let a = act(t)
+    let b: Vec<bloodshot.Transform3D> = []
+    // The flip goes around the middle of the body.
+    let foot = at(a.x, a.y, 0.0).turned(0.0, rad(a.yaw), 0.0).scaled(CAT, CAT, CAT)
+    let middle = foot.compose(at(0.0, 0.62, 0.0).turned(rad(a.flip), 0.0, 0.0))
+    let side = 1.0 / std.f32.sqrt(a.tall)
+    let hips = middle.compose(at(0.0, -0.62, 0.0)).scaled(side, a.tall, side)
+    b.push(hips)
+    let torso = hips.compose(at(0.0, 0.27, 0.0).turned(rad(a.lean), 0.0, 0.0))
+    b.push(torso)
+    b.push(torso.compose(at(-0.235, 0.335, 0.0).turned(rad(-a.arm_l), 0.0, rad(-a.wide))))
+    b.push(torso.compose(at(0.235, 0.335, 0.0).turned(rad(-a.arm_r), 0.0, rad(a.wide))))
+    b.push(hips.compose(at(-0.115, 0.265, 0.0).turned(rad(-a.leg_l), 0.0, 0.0)))
+    b.push(hips.compose(at(0.115, 0.265, 0.0).turned(rad(-a.leg_r), 0.0, 0.0)))
+    let neck = torso.compose(at(0.0, 0.42, 0.0).turned(rad(-a.lean * 0.5), 0.0, 0.0))
+    b.push(neck)
+    let head = neck.compose(bloodshot.Transform3D {}.turned(rad(a.nod), rad(a.look), rad(-a.tilt)))
+    b.push(head)
+    let lid = std.f32.max(0.08, a.lid)
+    b.push(head.compose(at(-0.155, SKULL + 0.035, 0.268).scaled(1.0, lid, 1.0)))
+    b.push(head.compose(at(0.155, SKULL + 0.035, 0.268).scaled(1.0, lid, 1.0)))
+    b.push(head.compose(at(-0.205, SKULL + 0.215, -0.02).turned(rad(-a.ear), 0.0, 0.0)))
+    b.push(head.compose(at(0.205, SKULL + 0.215, -0.02).turned(rad(-a.ear), 0.0, 0.0)))
+    let bend: Vec<f32> = [-74.0, 16.0, 20.0, 20.0, 16.0, -6.0, -26.0]
+    let last = torso.compose(at(0.0, 0.03, -0.17))
+    for i in 0..7 {
+        let q = i.to_f32()
+        last = last.compose((if i == 0 { bloodshot.Transform3D {} } else { at(0.0, 0.105, 0.0) }).turned(rad(bend[i] + a.curl * 0.4), 0.0, rad(-a.wag * (0.35 + 0.16 * q) * std.f32.cos(q * 0.45))))
+        b.push(last)
+    }
+    b
+}
+
+priv fn key_pose(t: f32) -> bloodshot.Transform3D {
+    let left = std.f32.PI / 2.0 - fallen(t)
+    let turned = bloodshot.Transform3D {}.turned(0.0, 0.0, left)
+    let c = turned.vector(v(-KEY_W / 2.0, -KEY_H / 2.0, 0.0))
+    let lift = 0.06 * soft((t - LIGHT) / 0.5)
+    bloodshot.Transform3D { origin: v(EDGE - c.x, -c.y + lift - pressed(t) * 0.85, 0.0), ..turned }
+}
+
+@derive(Copy)
+priv struct Look { priv exposure: f32, priv back: f32, priv front: f32, priv rim: f32, priv fill: f32, priv glow: f32 }
+
+/// Exactly behind the slab where the camera starts, and behind the head of the cat where it ends.
+priv const SUN: bloodshot.V3 = bloodshot.V3 { x: -3.56, y: 5.55, z: -55.7 }
+priv const START: bloodshot.V3 = bloodshot.V3 { x: -2.90, y: 0.95, z: 13.6 }
+
+/// It stands opposite the slab, follows the fall and shakes when the slab and the cat come down.
+priv fn camera(t: f32) -> bloodshot.Camera3D {
+    let m = track(t, [k(KICK + 0.15, 0.0), k(HIT + 0.75, 0.80), k(LAND + 0.35, 1.0)])
+    let near = 0.55 * track(t, [k(LAND - 0.5, 0.0), k(LAND + 0.15, 1.0), k(REST, 0.0)])
+    let eye = START.lerp(v(0.933, 1.45, 14.6), m)
+    let aim = v(-3.05, 1.30, 0.0).lerp(v(0.0, 0.42, 0.0), m)
+    eye = eye.add(aim.sub(eye).unit().mul(near))
+    let times: Vec<f32> = [HIT, LAND, HOP_DOWN]; let force: Vec<f32> = [0.075, 0.030, 0.018]
+    for i in 0..3 {
+        let d = t - times[i]
+        if d < 0.0 { continue }
+        let e = force[i] * std.f32.exp(-d * 6.5) * (1.0 - soft((d - 0.3) / 0.27)) * (1.0 - std.f32.exp(-d * 80.0))
+        eye = eye.add(v(0.5 * e * sin(61.0 * d), e * sin(47.0 * d), 0.0))
+        aim = aim.add(v(-0.4 * e * sin(53.0 * d), e * std.f32.cos(43.0 * d), 0.0))
+    }
+    bloodshot.Camera3D { eye, target: aim, fov_y_deg: 28.8, focus_distance: v(aim.x, 1.0, 0.4).distance(eye), lens_radius: 0.016, blades: 7u32 }
+}
+
+pub struct Set {
+    priv look: Look
+    priv ground: bloodshot.MeshId
+    priv stones: Vec<Stone>
+    priv stars: bloodshot.MeshId
+    priv slab: bloodshot.MeshId
+    priv legend: bloodshot.MeshId
+    priv strip: bloodshot.MeshId
+    priv ball: bloodshot.MeshId
+    priv bit: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+    priv sky: bloodshot.Map3D
+    priv cat: Vec<Part>
+    priv dust: Vec<Grain>
+}
+
+priv fn finish(which: u8) -> bloodshot.Material3D {
+    if which == PAINT { return bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.62, specular_weight: 0.7 } }
+    if which == GLOSS { return bloodshot.Material3D { albedo: v(0.006, 0.005, 0.007), roughness: 0.12, clearcoat: 0.8, coat_roughness: 0.06 } }
+    if which == LAMP { return bloodshot.Material3D { albedo: v(0.6, 0.02, 0.02), emission: v(3.0, 0.06, 0.05) } }
+    if which == WARM { return bloodshot.Material3D { albedo: v(0.62, 0.56, 0.46), emission: v(0.20, 0.17, 0.13) } }
+    if which == DIM { return bloodshot.Material3D { albedo: v(0.28, 0.02, 0.02), roughness: 0.4 } }
+    if which == SPARK { return bloodshot.Material3D { albedo: v(0.9, 0.88, 0.85), emission: v(1.3, 1.22, 1.15) } }
+    bloodshot.Material3D { albedo: v(0.75, 0.72, 0.68), roughness: 0.5 }
+}
+
+priv fn Set.expose(r: Set, mut s: bloodshot.Scene3D, t: f32) {
+    let look = r.look
+    let lens = camera(t)
+    // The glow stays around the sun while the camera moves.
+    let now = SUN.sub(lens.eye); let was = SUN.sub(START)
+    let turn = std.f32.atan2(now.x, -now.z) - std.f32.atan2(was.x, -was.z)
+    s.begin(lens, bloodshot.Trace3D {
+        spp: 96u32, bounces: 5u32, denoise_passes: 3u32, coverage_filter: 0.62, firefly_limit: 6.0, filter_glossy: 1.0
+        exposure: look.exposure, split_glass: true
+        hdri: bloodshot.Environment3D { image: r.sky, linear_filter: true, strength: look.glow * (0.78 + 0.22 * soft((t - KICK - 0.45) / 0.7)), rotation: -turn, probability: 0.12 }
+    })
+    let dirt = bloodshot.Material3D { albedo: v(0.30, 0.282, 0.272), roughness: 0.97, specular_weight: 0.15 }
+    s.terrain(r.ground, bloodshot.Transform3D {}, dirt)
+    for q in r.stones { s.terrain(q.mesh, q.at, dirt) }
+    s.instance(r.stars, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(1.5, 1.38, 1.3) })
+    s.instance(r.ball, bloodshot.Transform3D.at(SUN).scaled(1.32, 1.32, 1.32), bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(16.0, 8.4, 6.0) })
+
+    let key = key_pose(t)
+    s.instance(r.slab, key, bloodshot.Material3D { albedo: v(0.0090, 0.0084, 0.0090), roughness: 0.33, clearcoat: 0.3, coat_roughness: 0.14 })
+    let d = t - LIGHT
+    // It flickers on.
+    let on: f32 = if d < 0.0 { 0.0 } else if d < 0.05 || (d > 0.11 && d < 0.15) || d > 0.22 { 1.0 } else { 0.10 }
+    let hit = burst(t)
+    let breath = if t >= REST { 1.0 + 0.10 * sin(std.f32.TAU * (t - REST) / 3.0) * (1.0 - soft((t - HOP + 0.0001) * 1000.0)) } else { 1.0 }
+    if on > 0.0 {
+        let front: bloodshot.Transform3D = at(0.0, 0.0, KEY_D * 0.46 + 0.004)
+        let word = front.pitch(rad(-6.9)).scaled(0.36, 0.36, 1.0)
+        let red = v(4.2, 0.075, 0.050).mul(on * breath * (1.0 + 1.6 * hit))
+        s.instance(r.legend, key.compose(word), bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: red })
+        let up = soft(d / 0.5)
+        let under = on * (1.5 * up * breath + 20.0 * hit)
+        s.instance(r.strip, at(0.0, 0.03, 0.0), bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(1.0, 0.012, 0.010).mul(under) })
+        s.push_area_light(r.card, bloodshot.AreaLight { position: v(0.0, 0.34, 0.86), target: v(0.0, 0.0, 2.2), width: KEY_W * 0.94, height: 0.10, one_sided: true, cast_shadow: true, specular_scale: 0.0
+            flux: v(1.0, 0.022, 0.020).mul(on * (3.0 * up * breath + 95.0 * hit)) })
+    }
+
+    let bones = pose(t)
+    for p in r.cat { s.instance(p.mesh, bones[p.bone].compose(p.at), finish(p.finish)) }
+    let dome = at(0.0, SKULL + 0.075, 0.01).scaled(0.55, 0.55, 0.55)
+    // Glass keeps its shape when the cat does not.
+    let joint = bones[NECK]
+    let firm = bloodshot.Transform3D { x: joint.x.unit().mul(CAT), y: joint.y.unit().mul(CAT), z: joint.z.unit().mul(CAT), origin: joint.origin }
+    s.instance(r.ball, firm.compose(dome), bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), roughness: 0.03, ior: 1.5, thin_thickness: 0.012, transparent_shadows: true, specular_weight: 1.0 })
+
+    for q in r.dust {
+        let life = 2.0 * q.speed.y / PULL
+        let a = t - q.from
+        if a < 0.0 || a > life + 0.5 { continue }
+        let size = q.size * (1.0 - ui.clamp01((a - life) / 0.5))
+        if size < 0.0006 { continue }
+        s.instance(r.bit, bloodshot.Transform3D.at(q.after(a)).scaled(size, size, size), bloodshot.Material3D { albedo: v(0.50, 0.46, 0.44), roughness: 0.95 })
+    }
+
+    // The sun from behind, a white edge from the left, a red one from the right, and a lamp for the face.
+    let me = act(t)
+    let stand = v(me.x, me.y + 1.1, 0.0)
+    s.push_area_light(r.card, bloodshot.AreaLight { position: v(-1.9, 3.1, -8.5), target: v(-1.0, 0.3, 0.0), width: 1.0, height: 1.0, one_sided: true, flux: v(1.0, 0.20, 0.13).mul(look.back) })
+    s.push_area_light(r.card, bloodshot.AreaLight { position: v(-9.0, 4.4, -4.6), target: v(-1.4, 0.7, 0.0), width: 1.0, height: 4.0, one_sided: true, flux: v(1.0, 0.90, 0.82).mul(look.rim) })
+    s.push_area_light(r.card, bloodshot.AreaLight { position: v(9.0, 2.8, -4.4), target: v(0.0, 0.6, 0.0), width: 1.0, height: 4.0, one_sided: true, flux: v(1.0, 0.10, 0.07).mul(look.rim * 0.6) })
+    s.push_area_light(r.card, bloodshot.AreaLight { position: v(-5.0, 7.5, 9.0), target: v(-1.0, 0.0, 0.0), width: 6.0, height: 3.0, one_sided: true, specular_scale: 0.25, flux: v(1.0, 0.80, 0.76).mul(look.fill) })
+    s.push_area_light(r.card, bloodshot.AreaLight { position: v(-7.5, 5.6, 6.4), target: v(-1.0, 1.0, 0.6), width: 0.8, height: 5.0, one_sided: true, flux: v(1.0, 0.86, 0.82).mul(look.rim * 0.16) })
+    let lamp = bloodshot.Spot3D { center: stand.add(v(-3.6, 1.9, 7.6)), aim: stand, width: 1.3, height: 1.3, inner_deg: 4.5, outer_deg: 9.5 }
+    s.project(r.card, lamp.irradiance_at_aim(v(1.0, 0.93, 0.87).mul(look.front)))
+}
+
+impl bloodshot.Painter for Set {
+    fn draw(r: Set, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("moon", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns) - 3.0
+            r.expose(mut stage.scene3d, t)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.08, bloom_threshold: 1.2, bloom_intensity: 0.10, bloom_radius_px: 26.0, halation_intensity: 0.06, star_intensity: 0.0
+                anamorphic_stretch: 1.2, vignette: 0.22, grain: 0.010, grain_seed: (sample.t_ns / 16666666u64 % 997u64).to_u32()
+            })
+        }
+    }
+}
+
+priv fn controls(mut p: bloodshot.FilmParams) -> Look fails { bloodshot.Error } {
+    let exposure = p.float(bloodshot.FloatParam { name: "exposure", domain: .Look, initial: 1.0, min: 0.0, max: 8.0, help: "Exposure" })?
+    let back = p.float(bloodshot.FloatParam { name: "back", domain: .Look, initial: 2200.0, min: 0.0, max: 9000.0, help: "Light of the sun" })?
+    let front = p.float(bloodshot.FloatParam { name: "front", domain: .Look, initial: 2.6, min: 0.0, max: 60.0, help: "Lamp for the face" })?
+    let rim = p.float(bloodshot.FloatParam { name: "rim", domain: .Look, initial: 210.0, min: 0.0, max: 5000.0, help: "Light on the edges" })?
+    let fill = p.float(bloodshot.FloatParam { name: "fill", domain: .Look, initial: 60.0, min: 0.0, max: 2000.0, help: "Light in the shadows" })?
+    let sky = p.float(bloodshot.FloatParam { name: "sky", domain: .Look, initial: 1.0, min: 0.0, max: 8.0, help: "Glow around the sun" })?
+    Look { exposure: exposure.to_f32(), back: back.to_f32(), front: front.to_f32(), rim: rim.to_f32(), fill: fill.to_f32(), glow: sky.to_f32() }
+}
+
+priv fn film(look: Look) -> bloodshot.Scene<Set> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let d = Dice { s: 4711u64 }
+    let holes = pits(mut d)
+    let toward = SUN.sub(START).unit()
+    let strip = bloodshot.Mesh3D {}
+    strip.push_box(v(-KEY_W * 0.475, -0.025, -KEY_D * 0.43), v(KEY_W * 0.475, 0.025, KEY_D * 0.43), 1.0)
+    let all_stones = stones(mut g, mut d, holes)
+    let set = Set {
+        look, stones: move all_stones
+        ground: g.add(moon(holes)), stars: g.add(stars(mut d)), slab: g.add(slab()), legend: g.add(legend()), strip: g.add(move strip)
+        ball: g.add(bloodshot.Mesh3D.icosphere(1.0, 6u32)), bit: g.add(rock(300u32, 1u32)), card: g.add(bloodshot.Mesh3D.panel())
+        sky: glow(toward).upload_env_hdr(mut g)?
+        cat: cat(mut g)?, dust: dust(mut d)
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Wait")
+    seq.seek(bloodshot.ms(3000))
+    let _ = seq.beat("Fall")
+    seq.seek(bloodshot.ms(8000))
+    let _ = seq.beat("Rest")
+    seq.seek(bloodshot.ms(11000))
+    let _ = seq.beat("Hop")
+    seq.seek(bloodshot.ms(12200))
+    bloodshot.Scene<Set> {
+        title: "First press", duration_ns: bloodshot.ms(12200), rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec { width_px: bloodshot.EvenPx(1680u32), height_px: bloodshot.EvenPx(1200u32), deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Look, bloodshot.Error> { try { .Ok(controls(mut p)?) } catch { e => .Err(e) } }
+priv fn build_film(s: Look) -> Result<bloodshot.Scene<Set>, bloodshot.Error> { try { .Ok(film(s)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(), bind_controls, build_film)
+    }
+}
