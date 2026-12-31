@@ -234,12 +234,14 @@ test "currency rates are only fetched when somebody asks for one" {
     assert !play(mut s, [("typed", "$$20 in chf")]).contains("get\t") && s.rows[0].detail == "14.4 CHF"
 }
 
-test "what is too old leaves the file, too, and not only the list" {
+test "loading history removes expired images even when the launcher stays hidden" {
     let s = session()
-    assert play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\n"), ("windows", "")]).is_empty()
+    assert play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\n")]).is_empty()
     let s = session()
-    let effects = play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\nimage\tPaint\t${NOW - 8 * 86400}\tab12 8 × 6\n"), ("windows", "")])
+    let effects = play(mut s, [("clips", "text\tEditor\t${NOW - 60}\tnew\nimage\tPaint\t${NOW - 8 * 86400}\tab12 8 × 6\n")])
     assert effects.starts_with("drop\tab12\nkeep\t") && effects.contains("\\tnew\\n") && !effects.contains("8 × 6")
+    assert s.bar.clips.list.len() == 1
+    assert play(mut s, [("windows", "")]).is_empty()
 }
 
 test "a history that comes late goes behind what was copied since, and is kept" {
