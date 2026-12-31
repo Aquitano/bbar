@@ -51,6 +51,8 @@ pub struct Launcher {
     held: bool = false
     hits: Vec<Area> = []
     controls: u64 = 1
+    selection_version: u64 = 0
+    announced: Option<(bool, str, str)> = .None
     preview: Option<Preview> = .None
     keyboard: Typist = Typist.new()
 }
@@ -219,6 +221,7 @@ pub fn Launcher.hide(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys
     l.action_query = ""
     l.generation += 1
     l.hits.clear()
+    l.announced = .None
     l.controls += 1
     let _ = l.keyboard.key("")
     let _ = l.send("hidden")
@@ -318,6 +321,8 @@ pub fn Launcher.click(mut l: Launcher, x: i32, y: i32, pointer: bool = true) nee
 /// An assistive app can retain a control after a new search has replaced
 /// its row. Never let a delayed press open the replacement.
 pub fn Launcher.control_id(l: Launcher, i: u64) -> u64 { l.controls * 32 + i }
+
+pub fn Launcher.selection_changed(l: Launcher, since: u64) -> bool { l.selection_version > since }
 
 pub fn Launcher.press_control(mut l: Launcher, id: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let i = id % 32

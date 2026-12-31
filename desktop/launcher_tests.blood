@@ -143,9 +143,11 @@ test "a late match does not bring back a heading scrolled above the chosen file"
         l.wheel(120, 60, true)
         let selected = l.frame(true).selected
         assert l.hit(120, 80) == .Row(0) && l.hit(120, 85) == .Row(1)
+        let version = l.controls
         l.reply(Effect { name: "apps", a: "pad\tNotepad\tnotepad.exe\n" })
         assert l.frame(true).selected == selected && l.hit(120, 80) == .Row(l.session.at)
         assert l.hit(120, 85) == .Row(l.session.at + 1)
+        assert !l.selection_changed(version)
     }
 }
 
@@ -258,10 +260,12 @@ test "neither a held click nor a delayed accessibility press opens a replacement
         let _ = l.frame(true)
         assert l.session.rows[0].id == "/One/project.txt"
         let first = l.control_id(0)
+        let version = l.controls
         l.press(120, 125)
         let _ = l.send("files", "/Two/project.txt\n")
         let _ = l.frame(true)
         assert l.session.rows[0].id == "/Two/project.txt"
+        assert l.selection_changed(version)
         l.pending.clear()
         l.release(120, 125)
         l.press_control(first)
@@ -341,6 +345,32 @@ test "only clicking Actions animates the card and its controls stay put" {
         let _ = l.frame_at(true, 0)
         l.hide()
         assert l.motion.next == 0
+    }
+}
+
+test "a moving list updates its accessible bounds without announcing the same selection again" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        l.motion.enabled = true
+        assert l.frame(true).selected == "Editor 0" && l.selection_changed(0)
+        let version = l.controls
+        l.wheel(50, 1)
+        let t = l.motion.scroll.start
+        for elapsed in [30u64, 60u64, l.motion.scroll.duration] {
+            let y = l.list_bounds().y
+            assert l.frame_at(true, t + elapsed).selected == "Editor 0" && l.list_bounds().y < y
+            assert l.controls > version && !l.selection_changed(version)
+            version = l.controls
+        }
+        l.wheel(50, 80, true)
+        let _ = l.frame(true)
+        l.wheel(50, -80, true)
+        assert l.frame(true).selected == "Editor 0" && !l.selection_changed(version)
+        assert l.key("down", false)
+        assert l.frame(true).selected == "Editor 1" && l.selection_changed(version)
+        version = l.controls
+        let _ = l.send("apps", "editor0\tEditor 0\tEditor.exe\neditor1\tEditor One\tEditor.exe\n")
+        assert l.frame(true).selected == "Editor One" && l.selection_changed(version)
     }
 }
 

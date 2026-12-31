@@ -74,6 +74,7 @@ priv fn move_control(hwnd: u64, r: Rect, dpi: i32) needs { Win } {
 pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
     if c.list == 0 { return }
     if c.version != l.controls || dpi != c.dpi {
+        let announce = l.selection_changed(c.version)
         c.clear()
         c.version = l.controls
         c.dpi = dpi
@@ -104,7 +105,7 @@ pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
             move_control(c.list, l.list_bounds(), dpi)
             let _ = Win.send(c.list, 0x186, selected, 0)
             let _ = Win.subclass(c.list, Win.control().raw(), 1, first)
-            if selected != std.u64.MAX { Win.announce(0x8006, c.list, -4, selected.to_i32() + 1) }
+            if announce && selected != std.u64.MAX { Win.announce(0x8006, c.list, -4, selected.to_i32() + 1) }
         }
     }
     let _ = Win.invalidate(c.list, 0, 0)

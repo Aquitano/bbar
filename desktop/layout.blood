@@ -475,6 +475,17 @@ pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
             if l.hover.is_none() { l.held = false }
         }
         l.controls += 1
+        // A selected item can change index or leave the viewport and return.
+        if !(f.hits.any { a => a.option() }) { l.announced = .None }
+        for a in f.hits {
+            if !a.selected { continue }
+            let same = l.announced is .Some(item) && item.0 == actions && item.1 == a.id && item.2 == a.label
+            if !same {
+                l.selection_version = l.controls
+                l.announced = .Some((actions, a.id.clone(), a.label.clone()))
+            }
+            break
+        }
         l.hits = std.mem.take(mut f.hits)
     }
     l.dirty = false
