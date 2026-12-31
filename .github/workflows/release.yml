@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 defaults:
   run:
@@ -110,15 +109,6 @@ jobs:
           path: ${{ runner.temp }}/panels/*.png
           if-no-files-found: warn
       - run: mise run dist:mac
-      - name: Compare with the last successful run on main
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52856096285
-          name: bbar-macos
-          path: ${{ runner.temp }}/main
       - name: Check deployment target and benchmark the shipped executable
         run: |
           xcrun vtool -show-build target/bbar
@@ -127,7 +117,7 @@ jobs:
             local exe=$1
             shift
             echo "Testing $exe $*"
-            BBAR_PROFILE=1 BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
+            BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
             pid=$!
             sleep 5
             ps -o pid,rss,comm -p "$pid"
@@ -135,12 +125,6 @@ jobs:
             kill "$pid"
             wait "$pid" || true
           }
-          if test -f "$RUNNER_TEMP/main/bbar-macos.zip"; then
-            ditto -x -k "$RUNNER_TEMP/main/bbar-macos.zip" "$RUNNER_TEMP/main"
-            export BBAR_MAIN="$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
-            measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar" --background
-            measure "$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
-          fi
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar" --background
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar"
           export BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar"

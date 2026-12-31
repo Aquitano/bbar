@@ -30,7 +30,6 @@ pub fn mac_main(paths: Paths, background: bool) -> u8 needs { Mac } {
 }
 
 pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 from { run }) -> u8 needs { Mac } {
-    let started = std.perf.now_ns()
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
     let fd = Kit.open_dir(Cocoa.utf8(ns(paths.folder)), 0)
@@ -44,7 +43,6 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     Kit.delegate(app, delegate.id())
     defer { Kit.delegate(app, 0); Cocoa.drop(delegate) }
     Kit.finish(app)
-    let app_ready = std.perf.now_ns()
     let from_login = associated(delegate.id()) == 1
     let panel = make_panel(delegate)
     let canvas = std.hot.box_new<MacCanvas>(MacCanvas {})
@@ -58,7 +56,6 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
         let c = std.hot.box_into_inner<MacCanvas>(canvas)
         c.close()
     }
-    let panel_ready = std.perf.now_ns()
     let handler = install_keys()
     defer { if handler != 0 { let _ = Kit.remove_handler(handler) } }
     let locale = Cocoa.locale(Cocoa.locale_type())
@@ -72,19 +69,13 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
         clipboard: MacBoard { changed: Kit.changes(board()) }, listener }
     let jobs = Jobs.open(paths, app.id())
     ui.l.start()
-    let workers_ready = std.perf.now_ns()
     if (!background && !from_login) || handle == 0 { ui.open() }
     if handle == 0 { let _ = ui.l.send("hotkey-taken", key) }
-    let opened = std.perf.now_ns()
     // Let the first frame reach the screen before querying login items
     // or waiting on the menu bar.
     ui.display(jobs)
-    let visible = std.perf.now_ns()
     let item = status_item(delegate)
     defer { Kit.remove_item(Kit.bar(Kit.bar_type()), item); Cocoa.drop(item) }
-    if std.sys.Env.var("BBAR_PROFILE") == .Some("1") {
-        std.sys.Stdio.eprintln("Startup µs app ${(app_ready-started)/1000}, panel ${(panel_ready-app_ready)/1000}, configuration and workers ${(workers_ready-panel_ready)/1000}, open ${(opened-workers_ready)/1000}, display ${(visible-opened)/1000}, menu ${(std.perf.now_ns()-visible)/1000}")
-    }
     Cocoa.drain(startup)
     let result = run(mut ui, jobs)
     ui.hide()
