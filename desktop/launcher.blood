@@ -26,6 +26,7 @@ pub struct Launcher {
     loading: bool = false
     history_warning: str = ""
     cleared: u64 = 0
+    clipboard_write: u64 = 0
     image: str = ""
     picture: Vec<u8> = []
     before: u64 = 0
@@ -84,6 +85,7 @@ pub fn Launcher.request(mut l: Launcher, move job: Effect) {
     match job.name {
         "forget" => {
             l.cleared += 1
+            l.clipboard_write += 1
             l.loaded = true
             l.loading = false
             l.history_warning = ""
@@ -98,7 +100,12 @@ pub fn Launcher.request(mut l: Launcher, move job: Effect) {
             job.generation = l.cleared
         }
         "capture" | "preview" => job.generation = l.cleared
-        "put" | "script" => job.target = l.before
+        "put" | "copy" => {
+            l.clipboard_write += 1
+            job.generation = l.clipboard_write
+            job.target = l.before
+        }
+        "script" => job.target = l.before
         _ => ()
     }
     l.pending.push(move job)
@@ -264,6 +271,12 @@ pub fn Launcher.delay(l: Launcher, maximum: u64) -> u64 {
 }
 
 pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    // Loading an image can outlast a newer copy or a clear.
+    if result.name == "put" {
+        if result.generation != l.clipboard_write { return }
+        if !result.bytes.is_empty() { l.pending.push(move result); return }
+        result = failed("The clipboard image could not be read")
+    }
     if result.name == "history-unsaved" || result.name == "history-saved" {
         if result.generation != l.cleared { return }
         l.history_warning = if result.name == "history-unsaved" { "History not saved. bbar will retry." } else { "" }

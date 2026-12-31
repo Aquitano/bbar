@@ -143,7 +143,7 @@ pub fn Vault.run(mut v: Vault, move job: Effect) -> Effect needs { Secrets, std.
                     }
                 }
             }
-            if job.name == "put" { return failed("The clipboard image could not be read") }
+            if job.name == "put" { return move job }
         }
         _ => ()
     }

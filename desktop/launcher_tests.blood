@@ -527,3 +527,32 @@ test "three lines keep accented letters and emoji together, then show that there
         if width == 10 { assert text == op.text } else { assert text.ends_with("…") }
     }
 }
+
+test "a slow clipboard image never replaces a newer copy or survives Clear" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        for newer in [Effect { name: "copy", a: "87" }, Effect { name: "put", b: "text", d: "new" },
+            Effect { name: "put", b: "image" }, Effect { name: "forget" }] {
+            l.request(Effect { name: "put", a: "paste", b: "image" })
+            let image = l.pending.pop()?
+            l.request(newer.clone())
+            l.pending.clear()
+            l.reply(image.clone())
+            image.bytes = [1u8]
+            l.reply(move image)
+            assert l.pending.is_empty()
+        }
+        l.before = 42
+        l.request(Effect { name: "put", a: "paste", b: "image" })
+        let latest = l.pending.pop()?
+        latest.bytes = [2u8]
+        l.before = 7
+        l.reply(move latest)
+        let paste = l.pending.pop()?
+        assert paste.target == 42 && paste.bytes == [2u8]
+        l.request(Effect { name: "put", b: "image" })
+        let unreadable = l.pending.pop()?
+        l.reply(move unreadable)
+        assert l.session.notice.contains("could not be read")
+    }
+}

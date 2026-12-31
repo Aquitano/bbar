@@ -222,8 +222,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
             let .Ok(reply) = jobs.replies.try_recv() else { break }
             if reply.name == "icon" {
                 if ui.canvas.received(move reply) { ui.l.dirty = true }
-            } else if reply.name == "put" { ui.l.pending.push(move reply) }
-            else { ui.l.reply(move reply) }
+            } else { ui.l.reply(move reply) }
         }
         while !ui.l.pending.is_empty() {
             let list = std.mem.take(mut ui.l.pending)
