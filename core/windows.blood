@@ -59,7 +59,7 @@ priv fn window_actions(row: Row) -> Vec<Action> {
     if kind != "window" { return [] }
     if row.right == "letter" {
         let list: Vec<Action> = [
-            Action { id: "switch", title: "Switch to App", icon: "windows", keys: "enter" },
+            Action { id: "switch", title: if row.id.is_empty() { "Open App" } else { "Switch to App" }, icon: "windows", keys: "enter" },
             Action { id: "ask:letter", title: if row.tag.is_empty() { "Give It a Letter…" } else { "Change Letter…" }, icon: "keyboard", keys: "ctrl+l" },
         ]
         if !row.tag.is_empty() { list.push(Action { id: "letter", title: "Remove App from Letters", icon: "close", keys: "ctrl+shift+x" }) }
@@ -77,5 +77,6 @@ priv fn act_on_window(mut b: Bar, row: Row, action: str) -> str {
         return "window\tclose\t${row.id}\nrefresh\n"
     }
     if action == "letter" { b.remove_app(row.title); return "refresh\n" }
+    if row.right == "letter" && row.id.is_empty() { return b.opening(Pin { title: row.title.clone(), letter: "", file: row.left.clone() }) }
     "hide\nwindow\tswitch\t${row.id}\n"
 }

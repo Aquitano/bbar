@@ -27,6 +27,8 @@ pub struct Session {
     priv is_peek: bool = false
     /// The setting that waits for keys in the settings window: `hotkey`, a hotkey, or `letter:` and an app.
     pub records: str = ""
+    /// A removed pin to put back on Undo. An automatic letter needs no pin.
+    pub removed: Option<Pin> = .None
     /// Where the user is in the first steps, from 1, and whether they pressed the hotkey there.
     priv step: u64 = 0
     priv has_tried: bool = false

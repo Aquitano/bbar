@@ -54,6 +54,8 @@ pub struct Item {
     pub detail: str
     /// Other words that find it.
     pub words: str
+    /// The program behind a shortcut, for matching windows.
+    pub target: str = ""
     pub icon: str
     /// What cannot be undone needs Enter twice, and never moves up in the list.
     pub is_final: bool = false

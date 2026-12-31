@@ -194,6 +194,12 @@ fn is_path(key: &str) -> bool {
 /// Files of one type share an icon, but programs have their own.
 fn source(row: &Row) -> Option<(String, String)> {
     let same = |name: String| (name.clone(), name);
+    if let Some(id) = row.left.strip_prefix("app:") {
+        #[cfg(windows)]
+        return Some(same(format!(r"shell:AppsFolder\{id}")));
+        #[cfg(target_os = "macos")]
+        return Some(same(id.to_owned()));
+    }
     match row.kind.as_str() {
         "app" | "store" => Some(same(format!(r"shell:AppsFolder\{}", row.id))),
         "window" | "program" | "port" => Some(&row.left).filter(|file| !file.is_empty()).cloned().map(same),

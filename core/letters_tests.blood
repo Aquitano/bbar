@@ -64,20 +64,76 @@ test "a window that stays above all others is not taken for the one in front" {
 test "a pinned Store app opens after an update" {
     let s = with_letters()
     let _ = play(mut s, [("apps", "Microsoft.WindowsTerminal_8wek!App\tTerminal\t"), ("letter-pin", "z\t1\n1\ta\tWindows Terminal Host\tC:\\WindowsApps\\Microsoft.WindowsTerminal_1.25_x64__8wek\\wt.exe\n")])
-    assert play(mut s, [("letter", "z\t\n$OPEN")]).contains("run\topen\tshell:AppsFolder\\Microsoft.WindowsTerminal_8wek!App\t")
+    assert play(mut s, [("letter", "z\t\n$OPEN")]).contains("window\tswitch\t4")
+    assert play(mut s, [("letter", "z\t\n")]).contains("run\topen\tshell:AppsFolder\\Microsoft.WindowsTerminal_8wek!App\t")
 }
 
-test "installed apps match their open aliases and can be added after removal" {
+test "a shortcut opens a closed app and switches to its window when it is already open" {
     let s = with_letters()
-    let _ = play(mut s, [("apps", "Code\tVisual Studio Code\t\nterminal\tTerminal\t\n")])
-    let _ = play(mut s, [("letters", "1\ta\tCode\tC:\\Code.exe\n2\tb\tWindows Terminal Host\tC:\\wt.exe\n")])
-    assert s.bar.letter_of("Visual Studio Code") == "v"
-    let _ = play(mut s, [("set", "add-app\tVisual Studio Code\tCode")])
-    assert s.bar.settings.pins.len() == 1 && s.bar.settings.pins[0].file == "app:Code"
-    let _ = play(mut s, [("set", "remove-letter\tVisual Studio Code\t")])
-    assert s.bar.letter_of("Code") == "" && s.bar.settings.pins[0].letter.is_empty()
-    let _ = play(mut s, [("set", "add-app\tVisual Studio Code\tCode")])
-    assert s.bar.letter_of("Code") == "v"
+    for (name, id, target, running, file) in [
+        ("File Explorer", "Microsoft.Windows.Explorer", "::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}", "Windows Explorer", "C:\\Windows\\explorer.exe"),
+        ("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "", "Windows Terminal Host", "C:\\WindowsApps\\Microsoft.WindowsTerminal_1.25_x64__8wekyb3d8bbwe\\WindowsTerminal.exe"),
+        ("Paint", "Microsoft.Paint_8wek!App", "", "Pinsel", "C:\\Program Files\\WindowsApps\\Microsoft.Paint_5.1_x64__8wek\\Paint.exe"),
+        ("Visual Studio Code", "Microsoft.VisualStudioCode", "C:\\Programs\\Code\\Code.exe", "Code", "C:\\Programs\\Code\\Code.exe"),
+        ("Brave", "Brave", "C:\\Brave\\brave.exe", "Brave Browser", "C:\\Brave\\brave.exe"),
+        ("Discord", "Discord", "C:\\Local\\Discord\\Update.exe", "Voice Chat", "C:\\Local\\Discord\\app-1.0.5\\Discord.exe"),
+        ("Hex", "hex", "C:\\Roaming\\hex\\versions\\3.9.1\\hex.exe", "Dictation", "C:\\Roaming\\hex\\versions\\3.10.0\\hex.exe"),
+        ("Docker Desktop", "Docker.DockerForWindows.Settings", "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe", "Docker Desktop", "C:\\Program Files\\Docker\\Docker\\frontend\\Docker Desktop.exe"),
+        ("Vorschau", "/Applications/Preview.app", "/Applications/Preview.app", "Preview", "/Applications/Preview.app/Contents/MacOS/Preview")
+    ] {
+        s.bar.settings.pins.clear()
+        let _ = play(mut s, [("windows", ""), ("apps", "$id\t$name\t$target\n"), ("set", "add-app\t$name\tapp:$id")])
+        let p = s.bar.settings.pins[0].clone()
+        assert p.file == "app:$id" && !p.letter.is_empty()
+        assert play(mut s, [("letter", "${p.letter}\t\n")]).contains("run\topen\tshell:AppsFolder\\$id\t")
+        let open = "1\tDocument\t$running\t$file\n"
+        assert play(mut s, [("letter", "${p.letter}\t\n$open")]).contains("window\tswitch\t1")
+        assert s.bar.letter_apps().len() == 1
+        let _ = play(mut s, [("set", "remove-letter\t$name\t"), ("letters", open.clone())])
+        assert s.rows.is_empty() && shown_value(s, "letter:$name").is_empty()
+        let _ = play(mut s, [("set", "add-app\t\t")])
+        assert s.settings_model().contains("$name\tRemoved\t")
+        let _ = play(mut s, [("set", "add-app\t$name\tapp:$id")])
+        assert s.bar.settings.pins.len() == 1 && s.bar.settings.pins[0].file == "app:$id"
+    }
+}
+
+test "the picker skips open apps and adding takes a genuinely free letter" {
+    let s = with_letters()
+    let _ = play(mut s, [("apps", "code\tVisual Studio Code\tC:\\Code.exe\nchat\tChat\tC:\\Chat.exe\n"), ("windows", "1\ta\tCode\tC:\\Code.exe\n")])
+    assert shown_value(s, "letter:Code") == "C" && !s.settings_model().contains("app:chat")
+    let _ = play(mut s, [("set", "add-app\t\t")])
+    assert !s.settings_model().contains("app:code") && s.settings_model().contains("app:chat")
+    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat")])
+    assert shown_value(s, "letter:Chat") == "H" && shown_value(s, "letter:Code") == "C"
+    let _ = play(mut s, [("set", "record\tletter:Chat\t"), ("set", "key\t\tw"), ("set", "remove-letter\tChat\t"), ("set", "undo-remove\tChat\t")])
+    assert shown_value(s, "letter:Chat") == "W" && s.bar.settings.pins[0].file == "app:chat"
+    let _ = play(mut s, [("set", "record\tletter:Chat\t"), ("set", "key\t\tbackspace")])
+    assert shown_value(s, "letter:Chat") == "H" && play(mut s, [("letter", "h\t\n")]).contains("shell:AppsFolder\\chat")
+}
+
+test "when the alphabet is full, adding waits without removing anything" {
+    let s = with_letters()
+    let alphabet = "abcdefghijklmnopqrstuvwxyz"
+    for i in 0..alphabet.len() {
+        let c = alphabet[i..i+1].clone()
+        s.bar.settings.pins.push(Pin { letter: c.clone(), title: "Test $c", file: "app:$c" })
+    }
+    let _ = play(mut s, [("set", "add-app\tChat\tapp:chat")])
+    assert s.records == "add-app" && s.is_error && s.bar.settings.pins.len() == 26
+}
+
+test "a recorded key takes effect before a restart and survives it" {
+    let s = with_letters()
+    let _ = play(mut s, [("set", "record\tletters-key\t")])
+    for key in ["a", "space", "enter", "custom:ctrl+alt", "custom:shiftleft", "custom:shiftright", "custom:altleft", "custom:superleft"] {
+        let _ = play(mut s, [("set", "key\t\t$key")])
+        assert s.records == "letters-key" && s.is_error
+    }
+    assert play(mut s, [("set", "key\t\tcustom:ctrl+alt+shift+super")]).contains("letters\ton\tcustom:ctrl+alt+shift+super")
+    let again = Settings.new()
+    again.read(s.bar.settings.text())
+    assert again.letters_key == "custom:ctrl+alt+shift+super"
 }
 
 test "a list that was opened by itself stays when the key is let go" {

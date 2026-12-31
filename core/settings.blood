@@ -142,7 +142,7 @@ pub struct Setting {
 
 priv fn on_off(is_on: bool) -> str { if is_on { "On" } else { "Off" } }
 
-priv fn Bar.settings_list(b: Bar) -> Vec<Setting> {
+priv fn Bar.settings_list(b: Bar, picker: bool) -> Vec<Setting> {
     let s = b.settings.clone()
     let (matching, about) = match s.matching {
         .Exact => ("exact", "Finds names that contain what you type")
@@ -162,7 +162,7 @@ priv fn Bar.settings_list(b: Bar) -> Vec<Setting> {
         out.push(Setting { page: "search", section: "Hidden from Results", kind: "hidden", id: h.id.clone(), icon: "close", title: h.title.clone(), detail: move place, value: h.kind.clone() })
     }
     if b.usage.hidden.is_empty() { out.push(Setting { page: "search", section: "Hidden from Results", kind: "note", id: "hidden", icon: "", title: "Nothing is hidden", detail: "${label("ctrl+k")} on a result can hide it" }) }
-    b.letter_settings(mut out)
+    b.letter_settings(mut out, picker)
     for p in plugins() { if !p.title.is_empty() && p.name != "letters" { out.push(Setting { page: "features", section: "", kind: "switch", id: "plugin:${p.name}", icon: p.icon.clone(), title: p.title.clone(), detail: capital(p.about), value: on_off(s.is_on(p.name)) }) } }
     for is_key in [true, false] {
         for n in b.usage.names { if n.is_key == is_key { out.push(Setting { page: "shortcuts", section: if is_key { "Hotkeys" } else { "Short Names" }, kind: "name", id: n.word.clone(), icon: if is_key { "keyboard" } else { "text" }, title: n.title.clone(), value: n.word.clone(), choices: if is_key { "keys" } else { "alias" }, file: if n.kind == "app" || n.kind == "store" { "shell:AppsFolder\\${n.id}" } else { "" } }) } }
@@ -183,7 +183,7 @@ priv fn capital(text: str) -> str {
 /// the notice, whether that is an error, and the hotkey.
 pub fn Session.settings_model(s: Session) -> str {
     let out = "${s.step}\t${if s.has_tried { "1" } else { "0" }}\t${s.records}\t${s.notice}\t${if s.is_error { "1" } else { "0" }}\t${s.bar.usage.hotkey}\n"
-    for l in s.bar.settings_list() { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
+    for l in s.bar.settings_list(s.records == "add-app") { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
     out
 }
 
@@ -197,7 +197,10 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
     if parts[0] != "tried" { s.say("", false) }
     s.records = ""
     match parts[0] {
-        "change" => for line in s.bar.change_setting(id, value).lines() { if line != "refresh" { out.push("$line\n") } }
+        "change" => {
+            if id == "letters-key" && value == "altgr" { s.say("This keyboard uses Right Alt for typing", true) }
+            else { for line in s.bar.change_setting(id, value).lines() { if line != "refresh" { out.push("$line\n") } } }
+        }
         // Pressing it once more takes that back.
         "record" => if waits != id { s.records = move id }
         "key" => if !waits.is_empty() && !s.take_keys(mut out, waits, value) { s.records = move waits }
@@ -215,10 +218,21 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
             let row = s.bar.usage.row_of_name(id, false)
             if row is .Some(r) { out.push("show\n"); s.enter("", now); s.ask(mut out, "alias", r, now) }
         }
-        "own-letter" => { s.bar.settings.pins.retain { p => p.title != id }; s.bar.save_settings() }
-        "remove-letter" => { s.bar.remove_app(id) }
+        "remove-letter" => {
+            s.removed = .None
+            for pin in s.bar.settings.pins { if pin.title == id { s.removed = .Some(pin.clone()) } }
+            s.bar.remove_app(id)
+            s.say("Removed $id", false)
+        }
+        "undo-remove" => {
+            s.bar.settings.pins.retain { p => p.title != id }
+            if s.removed is .Some(p) && p.title == id { s.bar.settings.pins.push(p.clone()) }
+            s.removed = .None
+            s.bar.save_settings()
+        }
         "add-app" => {
-            if id == "" { s.records = "add-app" } else { s.bar.add_app(value, id); s.records = "" }
+            if id.is_empty() { s.records = "add-app" }
+            else if !s.bar.add_app(value, id) { s.records = "add-app"; s.say("All letters are in use. Remove an app first.", true) }
         }
         "step" => {
             s.step = std.num.parse_u64(value) ?? 0
@@ -235,22 +249,44 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
 priv fn Session.take_keys(mut s: Session, mut out: str, id: str, keys: str) -> bool {
     if keys == "escape" { return true }
     if id == "letters-key" {
-        if keys == "backspace" || keys == "delete" { s.bar.settings.letters_key = ""; s.bar.save_settings(); return true }
-        if !keys.starts_with("custom:") { return false }
+        if keys == s.bar.usage.hotkey { s.say("Those keys open bbar", true); return false }
+        if !keys.starts_with("custom:") { s.say("Choose a key you don’t type with", true); return false }
         let value = keys[7..keys.len()].clone()
-        if value == "shiftleft" || value == "shiftright" { s.say("Shift alone would change typing", true); return false }
-        if value == "controlleft" || value == "controlright" { s.say("Ctrl alone would break common shortcuts such as Ctrl+C", true); return false }
-        if value == "altgraph" || value == "space" || value == "enter" { s.say("That key is used for typing or common shortcuts", true); return false }
-        if value == "ctrl+alt" { s.say("AltGr writes characters on many keyboard layouts", true); return false }
-        s.bar.settings.letters_key = keys.clone()
-        s.bar.save_settings()
+        let reason = match value {
+            "shiftleft" | "shiftright" => "Shift changes what you type",
+            "controlleft" => "Left Ctrl is used for shortcuts like Ctrl+C",
+            "altleft" => platform_text("Option is used for typing", "Left Alt is used for menus and Alt+Tab"),
+            "superleft" | "superright" => platform_text("Command is used for shortcuts", "Win opens Start and system shortcuts"),
+            "altright" | "altgraph" | "ctrl+alt" => "AltGr is used for typing",
+            "unsupported" => "This keyboard can’t report that key reliably",
+            _ => ""
+        }
+        if !reason.is_empty() { s.say(reason, true); return false }
+        let key = match value { "controlright" => "rctrl", "rightcmd" => "rcmd", "rightopt" => "ropt", "capslock" => "caps", _ => keys.clone() }
+        let hotkey = s.bar.usage.hotkey.clone()
+        let base = hotkey.split("+")
+        let last = base[base.len() - 1].clone()
+        let ctrl = hotkey.contains(platform_text("control+", "ctrl+"))
+        let logo = hotkey.contains(platform_text("ctrl+", "super+"))
+        let same = value.contains("ctrl") == ctrl && value.contains("alt") == hotkey.contains("alt+") && value.contains("super") == logo
+        if last == value || last.len() == 1 && value.contains("+") && same && (!value.contains("shift") || hotkey.contains("shift+")) {
+            s.say("Those keys open bbar", true)
+            return false
+        }
+        let _ = s.bar.change_setting("letters-key", key)
         return true
     }
     if id.starts_with("letter:") {
         let title = id[7..id.len()].clone()
         let is_none = keys == "backspace" || keys == "delete"
         if !is_none && (keys.len() != 1 || typed_letter(keys).is_empty()) { return false }
-        s.bar.set_letter(title, if is_none { "" } else { keys })
+        for app in s.bar.letter_apps() {
+            if app.title != title { continue }
+            // An added app must keep working when closed after resetting its letter.
+            if is_none && app.file.starts_with("app:") { let _ = s.bar.add_app(app.file, title) }
+            else { s.bar.pin(if is_none { "" } else { keys }, app.file, title) }
+            break
+        }
         return true
     }
     if s.refuses(keys, id != "hotkey") { return false }

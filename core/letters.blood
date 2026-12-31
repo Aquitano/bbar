@@ -3,9 +3,7 @@
 /// Every open app has a letter by itself. The user can pin another one to an app, or give it none.
 namespace bbar
 
-pub const WITHOUT: str = "Without a Letter"
-
-/// What the user chose for an app. Without a letter it has none.
+/// A blank letter in the settings hides this app until the user adds it again.
 pub struct Pin { pub letter: str, pub file: str, pub title: str }
 
 /// Nobody looks for Microsoft Edge or Google Chrome under the name of its maker.
@@ -14,18 +12,17 @@ priv const MAKERS: [str; 5] = ["microsoft", "google", "mozilla", "adobe", "windo
 /// What can be held, as `Setting.choices` has it. The first one is the usual one.
 priv fn letters_keys(custom: str) -> str {
     let choices = platform_text("rcmd=Right ⌘|ropt=Right ⌥", "rctrl=Right Ctrl|ralt=Right Alt|caps=Caps Lock")
-    if custom.is_empty() { choices } else if custom == "custom" { "${choices}|custom=Custom…" } else { "${choices}|${custom}=${custom_key_name(custom)}" }
+    if custom.starts_with("custom:") { "${choices}|${custom}=${custom_key_name(custom)}" } else { "${choices}|custom=Custom…" }
 }
 
 /// The id of the key and its name.
 priv fn Bar.held_key(b: Bar) -> (str, str) {
     let first = ("", "")
-    for choice in letters_keys(if b.settings.letters_key.starts_with("custom:") { b.settings.letters_key.clone() } else { "" }).split("|") {
+    for choice in letters_keys(b.settings.letters_key).split("|") {
         let parts = choice.split("=")
         if parts[0] == b.settings.letters_key { return (parts[0].clone(), parts[1].clone()) }
         if first.0.is_empty() { first = (parts[0].clone(), parts[1].clone()) }
     }
-    if b.settings.letters_key.starts_with("custom:") { return (b.settings.letters_key.clone(), custom_key_name(b.settings.letters_key.clone())) }
     first
 }
 
@@ -35,25 +32,16 @@ priv fn custom_key_name(key: str) -> str {
     if !key.starts_with("custom:") { return key.clone() }
     let value = key[7..key.len()].clone()
     match value {
-        "controlleft" => "Left Ctrl",
-        "controlright" => "Right Ctrl",
-        "shiftleft" => "Left Shift",
-        "shiftright" => "Right Shift",
-        "altleft" => "Left Alt",
-        "altright" => "Right Alt",
-        "superleft" => "Left Win",
-        "superright" => "Right Win",
         "contextmenu" => "Menu",
         "capslock" => "Caps Lock",
         "insert" => "Insert",
         "pause" => "Pause",
-        "fn" => "Fn",
-        _ => if value.starts_with("f") { std.text.upper(value) } else { std.text.join([match part { "ctrl" => "Ctrl", "alt" => "Alt", "shift" => "Shift", "super" => platform_text("⌘", "Win"), _ => part.clone() } for part in value.split("+")], "+") }
+        _ => if value.starts_with("f") { std.text.upper(value) } else { std.text.join([match part { "ctrl" => "Ctrl", "alt" => platform_text("⌥", "Alt"), "shift" => "Shift", "super" => platform_text("⌘", "Win"), _ => part.clone() } for part in value.split("+")], "+") }
     }
 }
 
 pub fn app_letters() -> Plugin {
-    Plugin { name: "letters", title: "App Letters", about: "one key and a letter switch to an open app", icon: "letters", hint: "Search open apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
+    Plugin { name: "letters", title: "App Letters", about: "one key and a letter switch to an open app", icon: "letters", hint: "Search apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
 }
 
 priv fn letter_commands() -> Vec<Item> { [command("show:letters", "App Letters", "Windows", "letters", "app switch letter shortcut rcmd open apps")] }
@@ -103,181 +91,251 @@ priv fn first_letter(name: str, taken: str) -> str {
     ""
 }
 
-/// An app is known by its name, because the folder of many changes with every update.
-priv fn Bar.letter_of(b: Bar, name: str) -> str {
-    let taken = ""
-    for p in b.settings.pins {
-        if same_app(p.title, name) { return p.letter.clone() }
-        taken.push(p.letter)
-    }
-    let short = app_key(name)
-    for maker in MAKERS {
-        if short.starts_with(maker) && !first_letter(short[maker.len()..short.len()], "").is_empty() { short = short[maker.len()..short.len()].clone() }
-    }
-    first_letter(short, taken)
-}
-
-/// Names from a shortcut and a running window often differ by a maker or suffix.
-priv fn app_key(name: str) -> str {
+/// Keep the running app's own initial. Code still gets C even though the
+/// installer calls it Visual Studio Code.
+priv fn letter_name(name: str) -> str {
     let short = std.text.lower(name)
-    for maker in MAKERS { if short.starts_with("$maker ") { return app_key(short[maker.len() + 1..short.len()]) } }
-    for suffix in [" browser", " host"] { if short.ends_with(suffix) { return short[0..short.len() - suffix.len()].clone() } }
-    if short == "code" { return "visual studio code" }
+    for maker in MAKERS {
+        if short.starts_with("$maker ") { return short[maker.len() + 1..short.len()].clone() }
+    }
     short
 }
 
-priv fn same_app(one: str, two: str) -> bool { app_key(one) == app_key(two) }
-
-priv fn Bar.is_removed(b: Bar, title: str) -> bool {
-    for p in b.settings.pins { if p.letter.is_empty() && same_app(p.title, title) { return true } }
-    false
-}
-
-/// Goes to the last used window with this letter. From one of them it goes on to the next, and round again.
-priv fn Bar.press(mut b: Bar, letter: str, has_front: bool) {
-    let hits: Vec<str> = []
-    let is_front = false
-    // The front one is the last.
-    for w in b.windows {
-        let is_hit = b.letter_of(w.detail) == letter
-        if is_hit { hits.push(w.id.clone()) }
-        is_front = has_front && is_hit
+priv fn app_key(name: str) -> str {
+    let short = std.text.lower(name)
+    match short {
+        "windows explorer" | "file explorer" => "explorer",
+        "windows terminal host" | "windows terminal" => "terminal",
+        "visual studio code" => "code",
+        "brave browser" => "brave",
+        "google chrome" => "chrome",
+        "microsoft edge" => "edge",
+        "mozilla firefox" => "firefox",
+        _ => short
     }
-    if hits.is_empty() {
-        for p in b.settings.pins { if p.letter == letter { b.effects.push(b.opening(p)); return } }
-        // Whoever still holds the key looks for the right letter.
-        b.effects.push("letters\tpeek\n")
-        return
-    }
-    // Also when it is the only one and in front, because it can be minimized.
-    b.effects.push("hide\nwindow\tswitch\t${if is_front && hits.len() > 1 { hits[hits.len() - 2].clone() } else { hits[0].clone() }}\n")
 }
 
-/// Store apps cannot be opened by their file, and the Start menu knows where an app is after an update.
-priv fn Bar.opening(b: Bar, p: Pin) -> str {
-    if p.file.starts_with("app:") { return run("open", "shell:AppsFolder\\${p.file[4..p.file.len()]}", p.title) }
-    let family = store_family(p.file)
-    for app in b.apps { if same_app(app.name, p.title) || !family.is_empty() && app.id.starts_with(family) { return run("open", "shell:AppsFolder\\${app.id}", p.title) } }
-    run("open", p.file, p.title)
-}
-
-/// What the id of a Store app starts with: `Maker.App_hash!` for a program in `WindowsApps\Maker.App_1.0_x64__hash`.
+/// A Store executable lives in WindowsApps\Maker.App_1.0_x64__hash.
 priv fn store_family(file: str) -> str {
     let parts = file.split("\\")
     for i in 1..parts.len() {
-        if parts[i - 1] != "WindowsApps" { continue }
+        if parts[i - 1] != "windowsapps" { continue }
         let words = parts[i].split("_")
         if words.len() > 2 { return "${words[0]}_${words[words.len() - 1]}!" }
     }
     ""
 }
 
-/// Gives a letter to an app, which no other app has then. Without a letter the app gets its own again.
+/// A shortcut can point to Update.exe while the window runs app-1.2\Discord.exe.
+priv fn same_program(target: str, file: str) -> bool {
+    if target.is_empty() || file.is_empty() { return false }
+    if target == file { return true }
+    let (exe, parent) = split_path(target)
+    let (running, folder) = split_path(file)
+    if parent.is_empty() || folder.is_empty() { return false }
+    if exe == "update.exe" || exe == "launcher.exe" {
+        return file.starts_with("$parent\\") && (split_path(parent).0 == running.replace(".exe", "") || folder.starts_with("$parent\\app-"))
+    }
+    if exe != running { return false }
+    if folder == "$parent\\frontend" || folder.starts_with("$parent\\app-") { return true }
+    let (version, root) = split_path(folder)
+    let (old, base) = split_path(parent)
+    !root.is_empty() && root == base && (version.starts_with("app-") && old.starts_with("app-") || version.contains(".") && old.contains("."))
+}
+
+/// Compare a Start menu entry or an old pin with a window. An id is opaque,
+/// never a substring to look for in an executable path.
+priv fn matches_file(id: str, target: str, file: str) -> bool {
+    if file.starts_with("app:") { return file == "app:$id" }
+    let path = std.text.lower(app_file(file))
+    let family = store_family(path)
+    if !family.is_empty() && (std.text.lower(id).starts_with(family) || store_family(std.text.lower(target)) == family) { return true }
+    same_program(std.text.lower(target), path)
+}
+
+priv fn Bar.installed(b: Bar, p: Pin) -> Option<Item> {
+    let by_name: Option<Item> = .None
+    let name = app_key(p.title)
+    for app in b.apps {
+        if matches_file(app.id, app.target, p.file) { return .Some(app.clone()) }
+        if app_key(app.name) == name { by_name = .Some(app.clone()) }
+    }
+    by_name
+}
+
+/// Resolve once per pin, before comparing it with all windows.
+priv fn Bar.resolved(b: Bar) -> Vec<Pin> {
+    let pins = b.settings.pins.clone()
+    for i in 0..pins.len() {
+        let file = pins[i].file.clone()
+        if !file.starts_with("app:") { continue }
+        // Mac ids already are bundle paths, even before the app scan finishes.
+        if file.starts_with("app:/") { pins[i].file = file[4..file.len()].clone(); continue }
+        if b.installed(pins[i]) is .Some(app) && !app.target.is_empty() { pins[i].file = app.target.clone() }
+    }
+    pins
+}
+
+priv fn pin_of(pins: Vec<Pin>, title: str, file: str) -> Option<u64> {
+    let name = app_key(title)
+    let fallback: Option<u64> = .None
+    for i in 0..pins.len() {
+        let p = pins[i].clone()
+        if p.file.starts_with("app:") {
+            if matches_file(p.file[4..p.file.len()], "", file) { return .Some(i) }
+        } else if matches_file("", p.file, file) { return .Some(i) }
+        if name == app_key(p.title) { fallback = .Some(i) }
+    }
+    fallback
+}
+
+priv fn Bar.window_pin(b: Bar, pins: Vec<Pin>, w: Item) -> Pin {
+    if pin_of(pins, w.detail, w.icon) is .Some(i) { return b.settings.pins[i].clone() }
+    let taken = std.text.join([p.letter.clone() for p in pins], "")
+    Pin { title: w.detail.clone(), file: app_file(w.icon), letter: first_letter(letter_name(w.detail), taken) }
+}
+
+/// Goes to the last used window with this letter. Press again to cycle.
+priv fn Bar.press(mut b: Bar, letter: str, has_front: bool) {
+    let hits: Vec<str> = []
+    let is_front = false
+    let pins = b.resolved()
+    for w in b.windows {
+        let is_hit = b.window_pin(pins, w).letter == letter
+        if is_hit { hits.push(w.id.clone()) }
+        is_front = has_front && is_hit
+    }
+    if hits.is_empty() {
+        for p in b.settings.pins { if p.letter == letter { b.effects.push(b.opening(p)); return } }
+        b.effects.push("letters\tpeek\n")
+        return
+    }
+    b.effects.push("hide\nwindow\tswitch\t${if is_front && hits.len() > 1 { hits[hits.len() - 2].clone() } else { hits[0].clone() }}\n")
+}
+
+pub fn Bar.opening(b: Bar, p: Pin) -> str {
+    if b.installed(p) is .Some(app) { return run("open", "shell:AppsFolder\\${app.id}", p.title) }
+    if p.file.starts_with("app:") { return run("open", "shell:AppsFolder\\${p.file[4..p.file.len()]}", p.title) }
+    run("open", p.file, p.title)
+}
+
 pub fn Bar.pin(mut b: Bar, letter: str, file: str, title: str) {
-    b.settings.pins.retain { p => !same_app(p.title, title) && (p.letter != letter || letter.is_empty()) }
+    b.settings.pins.retain { p => p.title != title && (p.letter != letter || letter.is_empty()) }
     if !letter.is_empty() { b.settings.pins.push(Pin { letter: letter.clone(), file: app_file(file), title: title.clone() }) }
     b.save_settings()
 }
 
-/// Pins the letter to the app in front. The same letter once more takes the pin away.
 priv fn Bar.pin_front(mut b: Bar, letter: str) {
     if b.windows.is_empty() { return }
     let w = b.windows[b.windows.len() - 1].clone()
+    let p = b.window_pin(b.resolved(), w)
     let had = false
-    for p in b.settings.pins { if same_app(p.title, w.detail) && p.letter == letter { had = true } }
-    b.pin(if had { "" } else { letter }, w.icon, w.detail)
-    b.effects.push("notify\t${w.detail}\t${b.letters_key()} and ${std.text.upper(b.letter_of(w.detail))} open it now\n")
+    for pin in b.settings.pins { if pin.title == p.title && pin.letter == letter { had = true } }
+    b.pin(if had { "" } else { letter }, p.file, p.title)
+    let now = b.window_pin(b.resolved(), w)
+    b.effects.push("notify\t${now.title}\t${b.letters_key()} and ${std.text.upper(now.letter)} open it now\n")
 }
 
-/// The letter in what was typed for an app.
 pub fn typed_letter(typed: str) -> str { first_letter(typed, "") }
+
+/// One entry per app, including pinned apps without a window.
+pub fn Bar.letter_apps(b: Bar) -> Vec<Pin> {
+    let apps = b.settings.pins.clone()
+    let pins = b.resolved()
+    for w in b.windows {
+        if pin_of(pins, w.detail, w.icon).is_some() || pin_of(apps, w.detail, w.icon).is_some() { continue }
+        apps.push(b.window_pin(pins, w))
+    }
+    apps
+}
 
 priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     if a.view != "letters" { return [] }
-    let with: Vec<Row> = []
-    let without: Vec<Row> = []
-    let seen: Vec<str> = []
-    for w in b.windows {
-        if b.is_removed(w.detail) { continue }
-        let already = false
-        for name in seen { if same_app(name, w.detail) { already = true } }
-        if already { continue }
-        seen.push(w.detail.clone())
-        if !std.text.lower("${w.detail} ${w.name}").contains(a.typed) { continue }
-        let letter = b.letter_of(w.detail)
-        let row = Row { section: if letter.is_empty() { WITHOUT } else { "Hold ${b.letters_key()} and Press a Letter" }, kind: "window", icon: "windows", id: w.id.clone(), title: w.detail.clone(), detail: w.name.clone(), left: w.icon.clone(), right: "letter", tag: std.text.upper(letter) }
-        if letter.is_empty() { without.push(move row) } else { with.push(move row) }
+    let rows: Vec<Row> = []
+    let pins = b.resolved()
+    for app in b.letter_apps() {
+        if app.letter.is_empty() { continue }
+        let id = ""
+        let detail = "Open App"
+        for w in b.windows {
+            if b.window_pin(pins, w).title != app.title { continue }
+            id = w.id.clone()
+            detail = w.name.clone()
+            break
+        }
+        if !std.text.lower("${app.title} $detail").contains(a.typed) { continue }
+        rows.push(Row { section: "Hold ${b.letters_key()} and Press a Letter", kind: "window", icon: "windows", id, title: app.title.clone(), detail, left: app.file.clone(), right: "letter", tag: std.text.upper(app.letter) })
     }
-    with.sort_by_key { r => "${r.tag} ${std.text.lower(r.title)}" }
-    with.append_move(move without)
-    with
+    rows.sort_by_key { r => "${r.tag} ${std.text.lower(r.title)}" }
+    rows
 }
 
-/// The page of the app letters in the settings.
-pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>) {
+pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>, picker: bool) {
     let key = b.held_key()
-    out.push(Setting { page: "letters", section: "", kind: "switch", id: "plugin:letters", icon: "letters", title: "App Letters", detail: "Hold ${key.1} and press the first letter of an open app", value: if b.settings.is_on("letters") { "On" } else { "Off" } })
-    out.push(Setting { page: "letters", section: "", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold it alone to see all letters" }, value: key.0.clone(), choices: letters_keys(if key.0.starts_with("custom:") { key.0.clone() } else { "custom" }) })
-    let apps: Vec<(str, str)> = []
-    for w in b.windows { apps.push((w.detail.clone(), w.icon.clone())) }
-    for p in b.settings.pins { apps.push((p.title.clone(), p.file.clone())) }
-    apps.sort_by_key { app => std.text.lower(app.0) }
-    let names: Vec<str> = []
+    out.push(Setting { page: "letters", section: "", kind: "switch", id: "plugin:letters", icon: "letters", title: "App Letters", detail: "Hold ${key.1} and press an app’s letter to open it or switch to it", value: if b.settings.is_on("letters") { "On" } else { "Off" } })
+    out.push(Setting { page: "letters", section: "", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold to see all letters" }, value: key.0.clone(), choices: letters_keys(key.0) })
+    let apps = b.letter_apps()
+    apps.sort_by_key { app => std.text.lower(app.title) }
+    if picker { b.pick_apps(mut out, apps); return }
+    let empty = true
     for app in apps {
-        let already = false
-        for name in names { if same_app(name, app.0) { already = true } }
-        if !already { names.push(app.0.clone()) }
-    }
-    let shown: Vec<str> = []
-    for app in apps {
-        let already = false
-        for name in shown { if same_app(name, app.0) { already = true } }
-        if already { continue }
-        shown.push(app.0.clone())
-        let letter = b.letter_of(app.0)
-        let same = [name.clone() for name in names if name != app.0 && !letter.is_empty() && b.letter_of(name) == letter]
+        if app.letter.is_empty() { continue }
+        empty = false
+        let same = [other.title.clone() for other in apps if other.title != app.title && other.letter == app.letter]
         let detail = if same.is_empty() { "" } else if same.len() == 1 { "Shared with ${same[0]}" } else { "Shared with ${same.len()} other apps" }
-        let is_pinned = false
-        for p in b.settings.pins { if same_app(p.title, app.0) && !p.letter.is_empty() { is_pinned = true } }
-        if b.is_removed(app.0) { continue }
-        out.push(Setting { page: "letters", section: "Your Apps", kind: "letter", id: "letter:${app.0}", icon: "windows", title: app.0.clone(), detail, value: std.text.upper(letter), choices: if is_pinned { "pinned" } else { "" }, file: app.1.clone() })
+        let pinned = false
+        for p in b.settings.pins { if p.title == app.title { pinned = true } }
+        out.push(Setting { page: "letters", section: "Your Apps", kind: "letter", id: "letter:${app.title}", icon: "windows", title: app.title.clone(), detail, value: std.text.upper(app.letter), choices: if pinned { "pinned" } else { "" }, file: app.file.clone() })
     }
-    out.push(Setting { page: "letters", section: "Add an App", kind: "note", id: "add-app", icon: "", title: "Add App…", detail: "Choose an installed app, even when it is closed" })
+    if empty { out.push(Setting { page: "letters", section: "Your Apps", kind: "note", id: "your-apps-empty", icon: "", title: "No apps yet", detail: "Add one to give it a letter" }) }
+}
+
+priv fn Bar.pick_apps(b: Bar, mut out: Vec<Setting>, apps: Vec<Pin>) {
+    let offered: Vec<(str, str)> = []
     for app in b.apps {
-        let already = false
-        for existing in apps { if !b.is_removed(existing.0) && same_app(existing.0, app.name) { already = true } }
-        if already { continue }
-        out.push(Setting { page: "letters", section: "Installed Apps", kind: "app", id: "app:${app.id}", icon: "windows", title: app.name.clone(), value: app.id.clone(), file: "shell:AppsFolder\\${app.id}" })
+        let file = "app:${app.id}"
+        let name = app_key(app.name)
+        let target = std.text.lower(app.target)
+        let duplicate = for seen in offered {
+            if seen.0 == name || !target.is_empty() && seen.1 == target { break true }
+        } else { false }
+        if duplicate { continue }
+        let removed = false
+        let skip = false
+        for p in apps {
+            if !matches_file(app.id, app.target, p.file) && name != app_key(p.title) { continue }
+            if p.letter.is_empty() { removed = true } else { skip = true }
+        }
+        if skip { continue }
+        offered.push((name, target))
+        out.push(Setting { page: "letters", section: "Installed Apps", kind: "app", id: file.clone(), icon: "windows", title: app.name.clone(), detail: if removed { "Removed" } else { "" }, file })
+    }
+    // Portable programs may have no shortcut.
+    for p in apps {
+        if !p.letter.is_empty() || b.installed(p).is_some() { continue }
+        out.push(Setting { page: "letters", section: "Installed Apps", kind: "app", id: p.file.clone(), icon: "windows", title: p.title.clone(), detail: "Removed", file: p.file.clone() })
     }
 }
 
-/// Gives a letter to an app that is open or has had one, or none.
-pub fn Bar.set_letter(mut b: Bar, title: str, letter: str) {
-    let file = ""
-    for p in b.settings.pins { if same_app(p.title, title) { file = p.file.clone() } }
-    for w in b.windows { if same_app(w.detail, title) { file = app_file(w.icon) } }
-    b.settings.pins.retain { p => !same_app(p.title, title) && (p.letter != letter || letter.is_empty()) }
-    b.settings.pins.push(Pin { letter: letter.clone(), file, title: title.clone() })
-    b.save_settings()
-}
-
-/// Removes an app until it is explicitly added again.
 pub fn Bar.remove_app(mut b: Bar, title: str) {
-    let file = ""
-    for p in b.settings.pins { if same_app(p.title, title) { file = p.file.clone() } }
-    for w in b.windows { if same_app(w.detail, title) { file = app_file(w.icon) } }
-    b.settings.pins.retain { p => !same_app(p.title, title) }
-    b.settings.pins.push(Pin { letter: "", file, title: title.clone() })
-    b.save_settings()
-}
-
-/// Adds an installed app and gives it a letter immediately.
-pub fn Bar.add_app(mut b: Bar, id: str, title: str) {
-    for app in b.apps {
-        if app.id != id { continue }
-        b.settings.pins.retain { p => !same_app(p.title, title) }
-        b.settings.pins.push(Pin { letter: b.letter_of(title), file: "app:${app.id}", title: title.clone() })
+    for app in b.letter_apps() {
+        if app.title != title { continue }
+        b.settings.pins.retain { p => p.title != title }
+        b.settings.pins.push(Pin { letter: "", file: app.file.clone(), title: title.clone() })
         b.save_settings()
         return
     }
+}
+
+pub fn Bar.add_app(mut b: Bar, file: str, title: str) -> bool {
+    let taken = std.text.join([app.letter.clone() for app in b.letter_apps() if app.title != title], "")
+    let letter = first_letter("${letter_name(title)}abcdefghijklmnopqrstuvwxyz", taken)
+    if letter.is_empty() { return false }
+    let target = ""
+    if file.starts_with("app:") {
+        for app in b.apps { if "app:${app.id}" == file { target = app.target.clone() } }
+    }
+    b.settings.pins.retain { p => !(p.letter.is_empty() && (app_key(p.title) == app_key(title) || file == p.file || file.starts_with("app:") && matches_file(file[4..file.len()], target, p.file))) }
+    b.pin(letter, file, title)
+    true
 }
