@@ -112,7 +112,12 @@ priv fn script_text(bytes: [u8]) -> str needs { WinJobs } {
     match std.os.target() {
         .Windows => {
             let buf = Vec.filled(bytes.len(), 0u16)
-            let n = WinJobs.decode(1, 0, bytes, bytes.len().to_i32(), mut buf, bytes.len().to_i32())
+            // Blood declares a UTF-8 activeCodePage in its manifest. Ask
+            // Windows for the system locale's OEM page explicitly, since
+            // CP_OEMCP can resolve to the launcher's UTF-8 page instead.
+            let page = 1u32
+            let _ = WinJobs.code_page(0x800, 0x2000000B, mut page, 2)
+            let n = WinJobs.decode(page, 0, bytes, bytes.len().to_i32(), mut buf, bytes.len().to_i32())
             if n > 0 { return std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()]) }
         }
         _ => ()
