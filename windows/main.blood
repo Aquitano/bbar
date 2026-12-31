@@ -8,6 +8,7 @@ pub struct WinUI {
     paths: Paths
     shortcuts: Vec<str> = []
     canvas: Canvas = Canvas {}
+    controls: Controls = Controls {}
     dark: bool = false
     visible: bool = false
     hint: str = ""
@@ -131,6 +132,7 @@ pub fn WinUI.hide(mut ui: WinUI) needs { Windows } {
     if !ui.l.shown { return }
     ui.visible = false
     ui.l.hide()
+    ui.controls.clear()
     let _ = Win.show(ui.hwnd, 0)
     let _ = Win.set_text(ui.edit, wide(""))
     let _ = Win.set(ui.hwnd, SURFACE, 0)
@@ -172,6 +174,7 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         let _ = Win.set_text(ui.edit, wide(frame.query))
         let _ = Win.send(ui.edit, 0xB1, std.u64.MAX, std.u64.MAX)
     }
+    ui.controls.update(ui.l, dpi)
     let _ = Win.invalidate(ui.hwnd, 0, 0)
     if !ui.visible {
         ui.visible = true
@@ -249,6 +252,18 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     let y = points(signed_word(msg.lp >> 16), ui.canvas.dpi)
     match msg.id {
         WAKE => ()
+        ACCESS => if ui.controls.list == 0 {
+            ui.controls.open(ui.hwnd)
+            ui.l.dirty = true
+        }
+        PRESS => ui.l.press_control(msg.wp)
+        SELECT => if ui.l.shown && msg.wp / 32 == ui.l.controls && msg.wp % 32 < ui.l.hits.len() {
+            let target = ui.l.hits[msg.wp % 32].target
+            match target {
+                .Row(i) | .Action(i) => { let _ = ui.l.send("select", "$i") }
+                _ => ()
+            }
+        }
         QUIT => ui.l.quit = true
         REOPEN => ui.open()
         HIDE => if WinJobs.foreground() != ui.hwnd || msg.wp != 0 { ui.hide() }

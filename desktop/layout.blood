@@ -20,8 +20,24 @@ priv fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
 @derive(Copy, std.Eq)
 pub enum Target { None, Back, Panel, Row(u64), Action(u64) }
 
-@derive(Copy)
-pub struct Area { bounds: Rect, target: Target }
+/// These are also the screen reader's controls. An unlabeled area only
+/// intercepts clicks outside the actions card.
+@derive(std.Eq)
+pub struct Area { bounds: Rect, target: Target, label: str = "", selected: bool = false }
+
+pub fn Area.option(area: Area) -> bool {
+    area.bounds.y < FOOT && area.target is .Row(_) | .Action(_)
+}
+
+pub fn Launcher.list_bounds(l: Launcher) -> Rect {
+    let list = rect(0, 0, 0, 0)
+    for area in l.hits {
+        if !area.option() { continue }
+        if list.w == 0 { list = area.bounds }
+        list.h = area.bounds.y + area.bounds.h - list.y
+    }
+    list
+}
 
 pub fn Launcher.hit(l: Launcher, x: i32, y: i32) -> Target {
     for h in l.hits { if h.bounds.contains(x, y) { return h.target } }
@@ -146,8 +162,8 @@ pub fn Frame.glyph(mut f: Frame, box: Rect, name: str, color: u32) {
     f.ops.push(Ink { kind: .Glyph, box, text: name.clone(), color })
 }
 
-priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, selected: bool = false, radius: i32 = 8) {
-    f.hits.push(Area { bounds, target })
+priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8) {
+    f.hits.push(Area { bounds, target, label: label.replace("\x01", ""), selected })
     if selected { f.fill(bounds, f.theme.selected, radius) }
     else if target == f.hover { f.fill(bounds, f.theme.hover, radius) }
 }
@@ -191,13 +207,13 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bo
     let t = f.theme
     let bounds = rect(8, y, width - 16, LINE * units(r))
     if r.kind == "answer" {
-        f.hits.push(Area { bounds, target: .Row(i) })
+        f.hits.push(Area { bounds, target: .Row(i), label: r.title.replace("\x01", ""), selected })
         f.fill(bounds, if selected { t.cap } else { t.hover }, 8)
         f.answer(r, y)
         if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
         return
     }
-    f.button(bounds, .Row(i), selected)
+    f.button(bounds, .Row(i), r.title, selected)
     f.picture(r, y)
     let weak = if selected { t.secondary } else { t.weak }
     let right = width - 16
@@ -262,14 +278,14 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, locked: bool) {
     let right: i32 = WIDTH - 8
     if !main.is_empty() {
         if s.prompt.is_none() {
-            f.button(rect(619, FOOT + 6, 123, 28), .Panel)
+            f.button(rect(619, FOOT + 6, 123, 28), .Panel, "Actions")
             let x = f.keys(734, FOOT + 10, "ctrl+k")
             f.text(rect(619, FOOT, x - 624, 40), "Actions", t.weak, 12, .Right, true)
             f.fill(rect(617, FOOT + 13, 1, 14), t.line)
             right = 613
         }
         let w = std.num.clamp(letters(main).to_i32() * 7 + 48, 86, 260)
-        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at))
+        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at), main)
         f.cap(right - 30, FOOT + 10, 22, "Enter", t.weak)
         f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
         right -= w
@@ -295,7 +311,7 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
         let a = p.actions[i]
         let row = y + 42 + (i.to_i32() - top) * 36
-        f.button(rect(left + 6, row, w - 12, 36), .Action(i), p.at == i, 6)
+        f.button(rect(left + 6, row, w - 12, 36), .Action(i), a.title, p.at == i, 6)
         f.glyph(rect(left + 14, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
         let x = f.keys(728, row + 8, a.keys)
         f.text(rect(left + 42, row, x - left - 48, 36), a.title, t.text, 14, .Left, true)
@@ -338,7 +354,7 @@ pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
         query: if actions { l.action_query.clone() } else { l.session.query.clone() } }
     f.fill(rect(0, 0, WIDTH, HEIGHT), t.background)
     if l.session.prompt.is_some() || !l.session.view_name.is_empty() {
-        f.button(rect(12, 16, 32, 32), .Back)
+        f.button(rect(12, 16, 32, 32), .Back, "Back")
         f.glyph(rect(18, 22, 20, 20), "back", t.text)
     } else { f.glyph(rect(17, 21, 22, 22), "find", t.weak) }
     if actions { f.text(f.field, if l.session.query.is_empty() { l.session.hint() } else { l.session.query.clone() }, t.text, 18) }
@@ -371,7 +387,10 @@ pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
     }
     f.footer(l.session, main, l.history_locked)
     if l.session.panel is .Some(p) { f.actions(p, l.action_top) }
-    l.hits = std.mem.take(mut f.hits)
+    if l.hits != f.hits {
+        l.controls += 1
+        l.hits = std.mem.take(mut f.hits)
+    }
     l.dirty = false
     f
 }

@@ -43,6 +43,11 @@ pub struct Message {
 
 @target(os: "windows")
 pub extern service Win {
+    @c_symbol("bbar_control") fn control() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
+    fn parent(hwnd: u64) -> u64 = "GetParent"
+    fn map(from_hwnd: u64, to_hwnd: u64, mut point: Point, count: u32) -> i32 = "MapWindowPoints"
+    fn add_label(hwnd: u64, id: u32, wp: u64, @ptr label: [u16]) -> i64 = "SendMessageW"
+    fn announce(event: u32, hwnd: u64, object: i32, child: i32) = "NotifyWinEvent"
     @c_symbol("bbar_typist") fn typist() -> std.ffi.CFn<fn(i32, u64, u64) -> u64>
     fn hook(kind: i32, callback: u64, module: u64, thread: u32) -> u64 = "SetWindowsHookExW"
     fn unhook(hook: u64) -> i32 = "UnhookWindowsHookEx"
@@ -147,6 +152,7 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
             let _ = WinJobs.post(hwnd, TRAY, 0, 0)
             return 0
         }
+        if msg == 0x3D { let _ = WinJobs.post(hwnd, ACCESS, 0, 0) }
         let event: u32 = match msg {
             0x000F => {
                 let state = [0u8; 80]
@@ -185,7 +191,8 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
 @target(os: "windows")
 @c_fn("bbar_editor")
 pub fn editor_proc(edit: u64, msg: u32, wp: u64, lp: u64, _id: u64, handle: u64) -> u64 {
-    provide { Win, Draw } {
+    provide { Win, WinJobs, Draw } {
+        if msg == 0x3D { let _ = WinJobs.post(Win.parent(edit), ACCESS, 0, 0) }
         if msg == 0x82 { let _ = std.hot.try_box_drop<(str, u32)>(handle) }
         let result = Win.original(edit, msg, wp, lp)
         if msg != 15 || Win.text_len(edit) != 0 { return result }

@@ -14,6 +14,17 @@ pub fn ns_rect(r: Rect) -> MRect { MRect { x: r.x.to_f64(), y: r.y.to_f64(), w: 
 /// background service in jobs.blood is restricted to thread-safe APIs.
 @target(os: "macos")
 pub extern service Kit {
+    @objc_class("NSAccessibilityElement") fn ax_element() -> Obj
+    @objc("setAccessibilityRole:") fn ax_role(o: Obj, role: Obj)
+    @objc("setAccessibilityLabel:") fn ax_label(o: Obj, label: Obj)
+    @objc("setAccessibilityFrame:") fn ax_frame(o: Obj, move r: MRect)
+    @objc("setAccessibilityParent:") fn ax_parent(o: Obj, parent: Obj)
+    @objc("setAccessibilityChildren:") fn ax_children(o: Obj, children: Obj)
+    @objc("setAccessibilitySelected:") fn ax_select(o: Obj, selected: bool)
+    @objc("setAccessibilitySelectedChildren:") fn ax_selection(o: Obj, selected: Obj)
+    @objc("setAccessibilityElement:") fn ax_enabled(o: Obj, on: bool)
+    fn ax_changed(o: Obj, event: Obj) = "NSAccessibilityPostNotification"
+    @c_symbol("bbar_press") fn press() -> std.ffi.CFn<fn(u64, u64) -> bool>
     @objc_class("NSUserNotificationCenter") fn notification_type() -> Obj
     @objc("defaultUserNotificationCenter") fn notifications(o: Obj) -> u64
     @objc_class("NSUserNotification") fn note() -> Obj

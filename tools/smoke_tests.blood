@@ -20,6 +20,7 @@ test "the native editor accepts a calculation and the action panel returns focus
             _ => 1u8
         }
         let captured = std.sys.Fs.exists(std.path.join(folder, "actions.png")) ?? false
+        if result != 0 { std.sys.Stdio.eprintln("Desktop check failed at step $result") }
         assert result == 0
         assert captured
     }
@@ -41,6 +42,12 @@ priv fn calculated(l: Launcher) -> bool {
 
 @target(os: "macos")
 priv extern service Snapshot {
+    @objc("accessibilityChildren") fn children(o: Obj) -> u64
+    @objc("accessibilityLabel") fn label(o: Obj) -> u64
+    @objc("isAccessibilitySelected") fn selected(o: Obj) -> bool
+    @objc_class("NSAppearance") fn appearance_type() -> Obj
+    @objc("appearanceNamed:") fn appearance(o: Obj, name: Obj) -> Obj
+    @objc("setAppearance:") fn set_appearance(o: Obj, appearance: Obj)
     @objc("bitmapImageRepForCachingDisplayInRect:") fn bitmap(o: Obj, move r: MRect) -> u64
     @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache(o: Obj, move r: MRect, image: Obj)
     @objc("windowNumber") fn number(o: Obj) -> i64
@@ -65,6 +72,18 @@ priv fn type_mac(mut ui: MacUI, jobs: Jobs, text: str, code: u16, flags: u64 = 0
     ui.iteration(jobs)
 }
 
+/// Exercise the catalogues on the actual runner, with the same mix of
+/// sample paths as the screenshot in the README.
+priv fn notes(mut l: Launcher, apps: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = l.send("apps", apps)
+    if l.session.bar.apps.is_empty() { return false }
+    let _ = l.send("typed", "note")
+    l.search_at = 0
+    let files = "/Users/Sam/Documents/Studio/notes.html\n/Users/Sam/Documents/Notes/\n/Users/Sam/Documents/Meeting notes.md\n/Users/Sam/Documents/Trip to Lisbon/packing notes.txt\n/Users/Sam/Documents/Studio/release notes.txt\n/Users/Sam/Music/Blue notes.mp3\n"
+    let _ = l.send("files", if is_mac() { files.clone() } else { files.replace("/Users/Sam/Music", "D:/Music").replace("/Users", "C:/Users").replace("/", "\\") })
+    l.session.rows.len() >= 6
+}
+
 priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Snapshot } {
     post_event(0, 0)
     ui.iteration(jobs)
@@ -79,6 +98,18 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     type_mac(mut ui, jobs, "\x1b", 53)
     if !capture_mac(ui, folder, "actions") { return 14 }
     if ui.l.session.panel.is_some() { return 15 }
+    let children = Snapshot.children(ui.view)
+    if children == 0 || Cocoa.count(obj(children)) < 2 { return 17 }
+    let list = Cocoa.at(obj(children), 1)
+    if ns_text(Snapshot.label(list)) != "Actions" { return 18 }
+    let rows = Snapshot.children(list)
+    if rows == 0 || Cocoa.count(obj(rows)) == 0 || !Snapshot.selected(Cocoa.at(obj(rows), 0)) { return 19 }
+    Snapshot.set_appearance(ui.panel, Snapshot.appearance(Snapshot.appearance_type(), ns("NSAppearanceNameDarkAqua")))
+    let apps = mac_apps(ui.paths.home)
+    if !notes(mut ui.l, apps) { return 31 }
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if !capture_mac(ui, folder, "results") { return 32 }
     post_event(MAC_KEY, 0)
     for _i in 0..24u64 { if !ui.l.shown { break }; ui.iteration(jobs) }
     if Kit.visible(ui.panel) { return 16 }
@@ -108,6 +139,8 @@ priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
 priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
     pump_windows(mut ui, jobs)
     if WinJobs.visible(ui.hwnd) == 0 { return 20 }
+    // WM_GETOBJECT prompts the window to expose its native accessibility controls.
+    let _ = Win.send(ui.hwnd, 0x3D, 0, 0xFFFFFFFC)
     for c in std.utf16.utf8_to_utf16("12*7+3") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }
     pump_windows(mut ui, jobs)
     if !calculated(ui.l) { return 21 }
@@ -116,9 +149,19 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     pump_windows(mut ui, jobs)
     if ui.l.session.panel.is_none() { return 23 }
     if !capture_windows(ui, folder, "actions") { return 24 }
+    let list = ui.controls.list
+    if list == 0 || Win.send(list, 0x18B, 0, 0) < 2 || Win.send(list, 0x188, 0, 0) != 0 { return 27 }
+    let _ = Win.send(list, 0x186, 1, 0)
+    pump_windows(mut ui, jobs)
+    if !(ui.l.session.panel is .Some(p) && p.at == 1) { return 28 }
     let _ = WinJobs.post(ui.edit, 0x100, 27, 1)
     pump_windows(mut ui, jobs)
     if ui.l.session.panel.is_some() { return 25 }
+    ui.dark = true
+    let apps = win_apps()
+    if !notes(mut ui.l, apps) { return 33 }
+    pump_windows(mut ui, jobs)
+    if !capture_windows(ui, folder, "results") { return 34 }
     let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
     pump_windows(mut ui, jobs)
     if WinJobs.visible(ui.hwnd) != 0 { return 26 }

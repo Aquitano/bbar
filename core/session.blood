@@ -108,6 +108,16 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             }
         }
         "held" => s.hold(mut out, text, now)
+        "select" => {
+            let at = std.num.parse_u64(text) ?? std.u64.MAX
+            if s.panel is .Some(p) {
+                if at < p.actions.len() { s.panel = .Some(Panel { actions: p.actions.clone(), at }) }
+            } else if at < s.rows.len() {
+                s.at = at
+                s.has_moved = true
+                out.push("scroll\n")
+            }
+        }
         "press" => {
             let at = std.num.parse_u64(text) ?? 0
             if at < s.rows.len() { s.at = at; s.act_first(mut out, now) }

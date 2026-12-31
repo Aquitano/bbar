@@ -6,6 +6,10 @@ pub struct MacUI {
     view: Obj
     field: Obj
     canvas: u64
+    control_type: Obj
+    controls: u64 = 0
+    ax_x: f64 = 0.0
+    ax_y: f64 = 0.0
     paths: Paths
     l: Launcher
     keys: Vec<MacKey>
@@ -63,7 +67,7 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     let key = l.session.bar.usage.hotkey.clone()
     let handle = if handler == 0 { 0u64 } else { mac_register(key, 0) }
     let listener = Listener { id: std.hot.box_new<MacTap>(MacTap {}) }
-    let ui = MacUI { app, panel, view, field, canvas, l, paths: paths.clone(), keys: [MacKey { keys: key.clone(), handle }],
+    let ui = MacUI { app, panel, view, field, canvas, control_type: accessible_controls(view), l, paths: paths.clone(), keys: [MacKey { keys: key.clone(), handle }],
         clipboard: MacBoard { changed: Kit.changes(board()) }, listener }
     let jobs = Jobs.open(paths, app.id())
     ui.l.start()
@@ -120,6 +124,7 @@ priv fn MacUI.hide(mut ui: MacUI) needs { Mac } {
     ui.visible = false
     ui.l.hide()
     Kit.hide(ui.panel, 0)
+    Kit.ax_children(ui.view, Cocoa.one(Cocoa.array(), ui.field))
     Kit.set_text(ui.field, ns(""))
     let c = std.hot.box_take<MacCanvas>(ui.canvas)
     c.close()
@@ -148,6 +153,7 @@ priv fn MacUI.edited(mut ui: MacUI) needs { Mac } {
 priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     ui.l.wrap_preview { text, size, bold => mac_width(text, size, bold) }
     let frame = ui.l.frame(ui.dark)
+    ui.accessibility(frame.actions)
     if !ui.visible || ui.actions != frame.actions || ui.hint != frame.hint {
         let r = frame.field
         Kit.resize(ui.field, ns_rect(rect(r.x, r.y + 2, r.w, r.h)))
@@ -210,6 +216,7 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
 priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
     match Kit.subtype(event) {
         MAC_OPEN => ui.open()
+        MAC_PRESS => ui.l.press_control(Kit.data(event).to_u64())
         MAC_BLUR => if !Kit.is_key(ui.panel) { ui.hide() }
         MAC_QUIT => ui.l.quit = true
         MAC_KEY => {
