@@ -172,7 +172,8 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     }
     if ui.current_text() != frame.query {
         let _ = Win.set_text(ui.edit, wide(frame.query))
-        let _ = Win.send(ui.edit, 0xB1, std.u64.MAX, std.u64.MAX)
+        let end = Win.text_len(ui.edit).to_u64()
+        let _ = Win.send(ui.edit, 0xB1, end, end)
     }
     ui.controls.update(ui.l, dpi)
     let _ = Win.invalidate(ui.hwnd, 0, 0)

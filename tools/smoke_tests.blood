@@ -104,11 +104,21 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     if ns_text(Snapshot.label(list)) != "Actions" { return 18 }
     let rows = Snapshot.children(list)
     if rows == 0 || Cocoa.count(obj(rows)) == 0 || !Snapshot.selected(Cocoa.at(obj(rows), 0)) { return 19 }
+    type_mac(mut ui, jobs, "4", 21)
+    if ui.l.session.query != "12*7+34" { return 38 }
     Snapshot.set_appearance(ui.panel, Snapshot.appearance(Snapshot.appearance_type(), ns("NSAppearanceNameDarkAqua")))
     let apps = mac_apps(ui.paths.home)
     if !notes(mut ui.l, apps) { return 31 }
-    post_event(0, 0)
-    ui.iteration(jobs)
+    // Let the catalogue worker deliver the system icons before capturing.
+    let deadline = now_ms() + 5000
+    loop {
+        ui.iteration(jobs)
+        if std.hot.with_box<MacCanvas, bool>(ui.canvas, { c =>
+            for icon in c.icons { if icon.side == 0 && icon.name == "folder" && icon.image != 0 { return true } }
+            false
+        }) { break }
+        if now_ms() >= deadline { return 39 }
+    }
     if !capture_mac(ui, folder, "results") { return 32 }
     post_event(MAC_KEY, 0)
     for _i in 0..24u64 { if !ui.l.shown { break }; ui.iteration(jobs) }
@@ -157,11 +167,36 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     let _ = WinJobs.post(ui.edit, 0x100, 27, 1)
     pump_windows(mut ui, jobs)
     if ui.l.session.panel.is_some() { return 25 }
+    let _ = WinJobs.post(ui.edit, 0x102, 52, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.query != "12*7+34" { return 40 }
     ui.dark = true
     let apps = win_apps()
     if !notes(mut ui.l, apps) { return 33 }
-    pump_windows(mut ui, jobs)
+    let deadline = now_ms() + 5000
+    loop {
+        pump_windows(mut ui, jobs)
+        let ready = false
+        for item in ui.canvas.icons { if item.path == "folder" && item.handle != 0 { ready = true } }
+        if ready { break }
+        if now_ms() >= deadline { return 41 }
+        std.time.sleep(std.time.millis(10))
+    }
     if !capture_windows(ui, folder, "results") { return 34 }
+    // Windows has a single system clipboard. Only use it on a disposable runner.
+    if std.sys.Env.var("BBAR_TEST_CLIPBOARD") == .Some("1") && std.sys.Env.var("GITHUB_ACTIONS") == .Some("true") {
+        let before = ui.l.session.bar.clips.list.len()
+        ui.put(Effect { name: "put", a: "copy", b: "private", d: "never in history" })
+        if ui.sequence != Clipboard.sequence() { return 35 }
+        ui.read_clipboard()
+        if ui.l.session.bar.clips.list.len() != before { return 36 }
+        let sample = "κείμενο\nß"
+        ui.put(Effect { name: "put", a: "copy", b: "text", d: sample.clone() })
+        if ui.sequence != Clipboard.sequence() { return 37 }
+        ui.read_clipboard()
+        let clips = ui.l.session.bar.clips.list
+        if clips.is_empty() || clips[0].text != sample { return 42 }
+    }
     let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
     pump_windows(mut ui, jobs)
     if WinJobs.visible(ui.hwnd) != 0 { return 26 }

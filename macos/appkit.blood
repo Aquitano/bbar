@@ -6,6 +6,9 @@ pub layer Mac = { Desktop, Kit }
 pub struct MSize { w: f64 = 0.0, h: f64 = 0.0 }
 
 @repr(C) @derive(Copy)
+pub struct MRange { location: u64, length: u64 = 0 }
+
+@repr(C) @derive(Copy)
 pub struct MRect { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
 
 pub fn ns_rect(r: Rect) -> MRect { MRect { x: r.x.to_f64(), y: r.y.to_f64(), w: r.w.to_f64(), h: r.h.to_f64() } }
@@ -184,6 +187,7 @@ pub extern service Kit {
     @objc("stringValue") fn text(o: Obj) -> Obj
     @objc("setStringValue:") fn set_text(o: Obj, text: Obj)
     @objc("currentEditor") fn editor(o: Obj) -> u64
+    @objc("setSelectedRange:") fn select_range(o: Obj, move selection: MRange)
     @objc("string") fn editor_text(o: Obj) -> Obj
     @objc("hasMarkedText") fn composing(o: Obj) -> bool
     @objc("setAutomaticQuoteSubstitutionEnabled:") fn smart_quotes(o: Obj, enabled: bool)

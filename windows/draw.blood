@@ -103,7 +103,9 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
 
 pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool) -> u64 needs { Draw } {
     for f in c.fonts { if f.size == size && f.bold == bold { return f.handle } }
-    let handle = Draw.font(-px(size, c.dpi), 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))
+    // At 100% scaling GDI rounds the x-height down on small Segoe UI faces.
+    let height = px(size, c.dpi) + if c.dpi == 96 && size >= 12 && size <= 18 { 1 } else { 0 }
+    let handle = Draw.font(-height, 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI"))
     c.fonts.push(Face { size, bold, handle })
     handle
 }

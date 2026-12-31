@@ -163,7 +163,12 @@ priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
         ui.actions = frame.actions
     }
     Kit.text_color(ui.field, mac_color(frame.theme.text))
-    if !ui.composing() && ui.current_text() != frame.query { Kit.set_text(ui.field, ns(frame.query)) }
+    if !ui.composing() && ui.current_text() != frame.query {
+        let query = ns(frame.query)
+        Kit.set_text(ui.field, query)
+        let editor = Kit.editor(ui.field)
+        if editor != 0 { Kit.select_range(obj(editor), MRange { location: Cocoa.length(query) }) }
+    }
     let c = std.hot.box_take<MacCanvas>(ui.canvas)
     c.prepare(move frame, Kit.scale(ui.panel), ui.l, jobs)
     std.hot.box_put(ui.canvas, move c)

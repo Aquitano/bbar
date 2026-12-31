@@ -102,7 +102,12 @@ pub fn Frame.picture(mut f: Frame, r: Row, y: i32) {
     let source = match r.kind {
         "app" | "store" => if is_mac() { r.id.clone() } else { "shell:AppsFolder\\${r.id}" }
         "program" | "window" | "port" => r.left.clone()
-        "file" | "folder" if glyph.is_empty() => r.id.clone()
+        // Ask the OS once per file type, without opening each search result.
+        "folder" => "folder"
+        "file" if glyph.is_empty() => match ext {
+            "exe" | "lnk" | "ico" | "url" | "msi" | "appref-ms" | "app" => r.id.clone()
+            _ => ".$ext"
+        }
         _ => ""
     }
     let initial = ""

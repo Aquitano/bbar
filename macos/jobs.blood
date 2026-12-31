@@ -18,6 +18,7 @@ pub shareable extern service Cocoa {
     fn thumbnail(source: u64, index: u64, options: Obj) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
     @objc("initWithCGImage:") fn from_cg(o: Obj, image: u64) -> u64
     @objc("iconForFile:") fn icon(o: Obj, path: Obj) -> Obj
+    @objc("iconForFileType:") fn type_icon(o: Obj, kind: Obj) -> Obj
     fn windows(options: u32, relative: u32) -> u64 = "CGWindowListCopyWindowInfo"
     fn warp(move pt: MPoint) -> i32 = "CGWarpMouseCursorPosition"
     fn trusted() -> u8 = "AXIsProcessTrusted"
@@ -111,7 +112,12 @@ pub fn mac_job(paths: Paths, job: Effect) -> Effect needs { Services } {
         "apps" => Effect { name: "apps", a: mac_apps(paths.home) }
         "find" => Effect { name: "files", a: mac_files(job.a), generation: job.generation }
         "run" => mac_action(paths, job)
-        "icon" => Effect { name: "icon", a: job.a.clone(), target: Cocoa.hold(Cocoa.icon(workspace(), ns(app_around(job.a)))).id() }
+        "icon" => {
+            let image = if job.a == "folder" { Cocoa.type_icon(workspace(), ns("public.folder")) }
+                else if job.a.starts_with(".") { Cocoa.type_icon(workspace(), ns(job.a[1..job.a.len()])) }
+                else { Cocoa.icon(workspace(), ns(app_around(job.a))) }
+            Effect { name: "icon", a: job.a.clone(), target: Cocoa.hold(image).id() }
+        }
         "workspace" => mac_workspace(paths, job)
         "windows" => Effect { name: "windows", a: mac_windows() }
         "window" => mac_window(job)

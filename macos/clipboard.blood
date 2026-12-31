@@ -169,3 +169,27 @@ pub fn mac_thumbnail(bytes: Vec<u8>, side: i32) -> Vec<u8> needs { Cocoa, Memory
     if png == 0 { return [] }
     copy_bytes(Cocoa.bytes(obj(png)), Cocoa.length(obj(png)))
 }
+
+@target(os: "macos")
+priv extern service TestBoard {
+    @objc("pasteboardWithUniqueName") fn temporary(o: Obj) -> Obj
+    @objc("releaseGlobally") fn remove(o: Obj)
+}
+
+@target(os: "macos")
+@tag("gui")
+test "generated passwords are concealed on the pasteboard and the next copy is ordinary text" {
+    provide { std.Unsafe, Kit, Cocoa, TestBoard, Memory } {
+        let pool = Cocoa.pool()
+        defer Cocoa.drain(pool)
+        let pb = TestBoard.temporary(Kit.pasteboard_type())
+        defer TestBoard.remove(pb)
+        assert write_item(pb, Effect { name: "put", a: "copy", b: "private", d: "never in history" })
+        assert private_board(pb)
+        assert ns_text(Kit.read_string(pb, ns("public.utf8-plain-text"))) == "never in history"
+        let sample = "κείμενο\nß"
+        assert write_item(pb, Effect { name: "copy", a: sample.clone() })
+        assert Kit.read_string(pb, ns("org.nspasteboard.ConcealedType")) == 0
+        assert ns_text(Kit.read_string(pb, ns("public.utf8-plain-text"))) == sample
+    }
+}
