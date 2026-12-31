@@ -41,7 +41,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .child(line())
         .child(footer(s, &t))
+        .children(s.celebration.is_some().then(|| confetti(&t)))
         .children(s.model.is_panel_open.then(|| panel(s, &t)))
+}
+
+/// A small, contained celebration. It disappears after the first launch.
+fn confetti(t: &Theme) -> El {
+    let pieces = [(72.0, 86.0, t.accent), (146.0, 124.0, t.on), (230.0, 74.0, t.error), (318.0, 142.0, t.accent), (410.0, 92.0, t.on), (508.0, 132.0, t.error), (620.0, 78.0, t.accent), (690.0, 118.0, t.on)];
+    el().key("onboarding-confetti").w_full().h_full().absolute(0.0, 0.0).inert().children(pieces.into_iter().enumerate().map(|(index, (x, y, colour))| {
+        el().key(format!("confetti-{index}")).size(7.0, 12.0).absolute(x, y).radius(2.0).fill(colour).rotate((index as f32 * 0.35) - 0.7)
+    }))
 }
 
 fn search(s: &State, t: &Theme) -> El {

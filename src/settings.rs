@@ -4,16 +4,16 @@
 
 use std::time::Instant;
 
-use rune::tok::motion;
-use rune::{Align, Color, Cx, El, KeyEvent, Mods, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Transition, Tx, col, el, icon, row, spacer, text, text_input};
+use rune::{Color, Cx, El, KeyEvent, Mods, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Tx, col, el, icon, row, spacer, text, text_input};
 
+#[path = "first_steps.rs"]
 mod first_steps;
 
 use crate::core::{Row, Setting, Settings};
-use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
+use crate::icons::{self, SEARCH};
 use crate::state::{self, State};
 use crate::theme::*;
-use crate::view::{cap, key_name, keys, parts, picture, switch};
+use crate::view::{key_name, parts, picture, switch};
 
 pub const WINDOW: &str = "settings";
 const SIZE: (f32, f32) = (860.0, 600.0);
@@ -39,11 +39,13 @@ pub struct Window {
     held: Mods,
     /// When the large button turned the app letters on. The second click of two is not meant for the next step.
     turned_on: Option<Instant>,
+    /// The app letter pressed during the in-window practice.
+    pub(crate) letter_test: Option<String>,
 }
 
 impl Window {
     pub fn new(settings: Settings, page: &str) -> Window {
-        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None }
+        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, letter_test: None }
     }
 
     fn line(&self, id: &str) -> Option<&Setting> {
@@ -112,7 +114,7 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             open_page(s, PAGES[next].0, tx);
         }
         // Unless the keyboard has gone to something else, which a press of the mouse on it does not mean.
-        "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => go_on(s, tx),
+        "enter" if window.settings.step > 0 && !(tx.focused().is_some() && tx.focus_visible()) => first_steps::go_on(s, tx),
         _ => return false,
     }
     true
@@ -171,6 +173,10 @@ fn pages(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
             content = content.child(row().key(format!("name-{id}")).h(34.0).center_y().child(text(name).font(HEADING).color(t.text))).children(cards(s, window, &lines, scale, t));
         }
     }
+    #[cfg(debug_assertions)]
+    if !is_search && window.page == "development" {
+        content = development_page(s, t);
+    }
     if is_search && !window.settings.lines.iter().any(|line| is_found(line, &typed)) {
         content = content.child(text(format!("Nothing fits “{}”", window.query.text.trim())).font(DETAIL).color(t.weak));
     }
@@ -186,6 +192,44 @@ fn pages(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
                 col().key(format!("page-{page}")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).scroll_fade(ScrollFade::strength(PAD * 3.0).full_at(PAD * 3.0)).items_center().px(PAD * 4.0).pb(PAD * 4.0).child(content),
             ),
         )
+}
+
+#[cfg(debug_assertions)]
+fn development_page(_: &State, t: &Theme) -> El {
+    let action = |key: &'static str, title: &'static str, detail: &'static str, f: fn(&mut State, &mut Tx)| {
+        row()
+            .key(key)
+            .w_full()
+            .min_h(58.0)
+            .px(PAD * 2.0)
+            .gap(GAP)
+            .center_y()
+            .role("button")
+            .label(title)
+            .focusable(true)
+            .radius(12.0)
+            .hover_fill(t.hover)
+            .press_fill(t.pressed)
+            .focus_ring(2.0, 1.0, t.accent)
+            .on_press(f)
+            .child(col().grow(1.0).min_w(0.0).child(text(title).font(TITLE).color(t.text)).child(text(detail).font(KIND).color(t.weak)))
+            .child(icon(crate::icons::RETURN, 14.0).color(t.weak))
+    };
+    col()
+        .w_full()
+        .gap(PAD * 2.0)
+        .child(row().h(34.0).center_y().child(text("Development").font(HEADING).color(t.text)))
+        .child(text("Only this debug build has these controls. The installed bbar never shows them.").font(DETAIL).color(t.weak).wrap())
+        .child(card([
+            action("dev-restart", "Restart First Steps", "Show the onboarding from the beginning", State::restart_first_steps),
+            action("dev-new", "Start over as a new user", "Clear this development user's data and start fresh", State::reset_development),
+            action("dev-step", "Jump to a step", "Use the step buttons below while testing", State::restart_first_steps),
+        ].into_iter(), t))
+        .child(row().gap(PAD).children((1..=STEPS).map(|step| {
+            control("dev-step", format!("Jump to step {step}"), t)
+                .child(text(format!("Step {step}")).font(SMALL).color(t.text))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.jump_to_step(step, tx))
+        })))
 }
 
 /// Whether every word is somewhere in the line or the name of its page.
@@ -240,10 +284,12 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
         list = list.child(entry(id, glyph, name, !is_search && id == window.page).on_press(move |s: &mut State, tx: &mut Tx| open_page(s, id, tx)));
     }
     let notice = text(window.settings.notice.clone()).font(SMALL).color(if window.settings.is_error { t.error } else { t.weak }).wrap().px(PAD).pb(PAD);
-    list.child(spacer()).child(notice).child(entry("steps", "flag", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| {
-        open_page(s, "general", tx);
-        s.set("step", "", "1", tx);
-    }))
+    list = list.child(spacer()).child(notice);
+    #[cfg(debug_assertions)]
+    {
+        list = list.child(entry("development", "flag", "Development", window.page == "development").on_press(|s: &mut State, tx: &mut Tx| open_page(s, "development", tx)));
+    }
+    list
 }
 
 /// A card for each heading.

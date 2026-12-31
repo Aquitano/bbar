@@ -100,6 +100,8 @@ pub struct State {
     pub tray: Option<Tray>,
     /// The settings window, while it is open.
     pub settings: Option<Window>,
+    /// A short, in-window celebration after onboarding opens the launcher.
+    pub celebration: Option<Instant>,
     #[cfg(target_os = "macos")]
     workspace: Option<workspace::Watcher>,
     /// Held while a thread waits for the next timer. Without it the thread ends.
@@ -154,6 +156,7 @@ impl State {
             has_numbers: false,
             tray: None,
             settings: None,
+            celebration: None,
             #[cfg(target_os = "macos")]
             workspace: None,
             waits: None,
@@ -208,6 +211,9 @@ impl State {
     /// Takes in what other threads have finished. Returns whether something looks different now.
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut is_new = self.shell.as_mut().is_some_and(Shell::poll);
+        if self.celebration.take_if(|until| Instant::now() >= *until).is_some() {
+            is_new = true;
+        }
         if self.numbers_due.take_if(|due| *due <= tx.clock()).is_some() {
             self.has_numbers = true;
             is_new = true;
@@ -251,6 +257,14 @@ impl State {
         self.model = model;
         if let Some(window) = &mut self.settings {
             window.settings = self.core.settings();
+        }
+        if matches!(event, "letter" | "letter-pin")
+            && let Some(window) = &mut self.settings
+            && window.settings.step == 3
+        {
+            window.letter_test = Some(text.split_once('\t').map_or_else(|| text.to_owned(), |(letter, _)| letter.to_owned()));
+            tx.instant();
+            return false;
         }
         self.read_picture();
         // A launcher that glides is a launcher that waits. In the settings it helps to see what moved.
@@ -321,6 +335,7 @@ impl State {
                 "quit" => tx.quit(),
                 "autostart" => self.toggle_autostart(tx),
                 #[cfg(windows)]
+                "blood-tree" if crate::DEVELOPMENT => {},
                 "blood-tree" if field(1) == "quiet" => _ = std::thread::spawn(files::start_unseen),
                 "blood-tree" => {
                     if let Err(error) = files::start() {
@@ -382,6 +397,8 @@ impl State {
     /// Leaves the settings for the search bar, with something typed in it.
     pub fn leave_settings(&mut self, typed: &str, tx: &mut Tx) {
         self.set("step", "", "0", tx);
+        self.celebration = Some(Instant::now() + Duration::from_secs_f32(1.8));
+        tx.wake_at(tx.clock() + 1.8);
         tx.close_window();
         self.show(tx);
         if !typed.is_empty() {
@@ -389,6 +406,32 @@ impl State {
             self.query.focused = true;
             self.on("typed", typed, tx);
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn restart_first_steps(&mut self, tx: &mut Tx) {
+        self.open_settings("general", tx);
+        self.set("step", "", "1", tx);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn jump_to_step(&mut self, step: usize, tx: &mut Tx) {
+        self.open_settings("general", tx);
+        self.set("step", "", &step.to_string(), tx);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn reset_development(&mut self, tx: &mut Tx) {
+        self.finish_saving();
+        let _ = std::fs::remove_dir_all(&self.folder);
+        let _ = std::fs::create_dir_all(self.folder.join("commands"));
+        self.vault = Vault::open(&self.folder);
+        self.core = open(&self.folder, &mut self.vault);
+        self.model = self.core.model().unwrap_or_default();
+        self.core.on("set", "step\t\t1");
+        self.model = self.core.model().unwrap_or_default();
+        self.settings = Some(Window::new(self.core.settings(), "general"));
+        tx.instant();
     }
 
     /// The hotkey of bbar. The settings can wait for it, too.
@@ -719,6 +762,10 @@ impl State {
     }
 
     fn toggle_autostart(&mut self, tx: &mut Tx) {
+        if crate::DEVELOPMENT {
+            self.on("failed", "Autostart belongs to the installed bbar", tx);
+            return;
+        }
         let is_on = starts_itself() == "1";
         let done = if is_on { rune::login_item::disable_with(&crate::login()) } else { rune::login_item::enable_with(&crate::login()) };
         self.on("autostart", starts_itself(), tx);
@@ -810,6 +857,9 @@ impl State {
 }
 
 fn starts_itself() -> &'static str {
+    if crate::DEVELOPMENT {
+        return "0";
+    }
     if rune::login_item::status_with(&crate::login()).is_enabled() { "1" } else { "0" }
 }
 
