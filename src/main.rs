@@ -150,8 +150,8 @@ fn main() {
     if !new && !cfg!(debug_assertions) {
         // SAFETY: no other thread is running yet.
         unsafe { std::env::set_var(DRAWS_ON, "only") };
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        // Auto stays on the CPU on Intel Macs, even when Metal is available.
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        // Leave Rune's CPU fallback in place on Intel Macs.
         // SAFETY: no other thread is running yet.
         unsafe { std::env::set_var(DRAWS_ON, "gpu") };
     }

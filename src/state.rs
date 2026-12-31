@@ -260,6 +260,11 @@ impl State {
         if let Some(window) = &mut self.settings {
             window.refresh(self.core.settings());
             if let Some(first) = &mut window.first && (window.settings.step != 3 || window.is_in_front) {
+                if event == "hotkey-set" || self.hotkey.is_some() {
+                    first.conflict = None;
+                } else if event == "hotkey-taken" && text == window.settings.hotkey {
+                    first.conflict = Some(window.settings.notice.clone());
+                }
                 first.action(&window.settings, event, text, &effects, self.app.as_ref());
             }
             letters::recording(window.settings.records == "letters-key");
@@ -454,7 +459,15 @@ impl State {
                 let keys = window.settings.hotkey.clone();
                 self.set("key", "", &keys, tx);
             }
-            Some(window) if window.is_in_front && (window.settings.step == 1 || window.first.as_ref().is_some_and(|f| f.falling())) => settings::first::press(self, tx),
+            Some(window) if window.settings.step == 1 => {
+                // Rune reports None for a hidden window. Open both restores and activates it.
+                if let Some(handle) = &window.handle && (!window.is_in_front || handle.is_minimized() != Some(false)) {
+                    #[cfg(windows)]
+                    others::earn_front();
+                    handle.open();
+                }
+                settings::first::press(self, tx);
+            }
             Some(window) if window.settings.step == 4 && window.is_in_front => {
                 if let Some(handle) = &window.handle { handle.close(); }
                 self.set("step", "", "0", tx);
@@ -818,8 +831,8 @@ impl State {
     }
 
     pub fn show(&mut self, tx: &mut Tx) {
-        if !is_shown() && let Some(w) = &mut self.settings && w.settings.step == 2 && let Some(first) = &mut w.first {
-            first.opened();
+        if !is_shown() && let Some(w) = &mut self.settings && let Some(first) = &mut w.first {
+            first.opened(w.settings.step);
         }
         let Some(app) = self.app.clone() else { return };
         if !is_shown() {

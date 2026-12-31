@@ -965,6 +965,36 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_hotkey_can_be_fixed_from_the_caps_even_after_cancelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = window(dir.path());
+        rt.update(|s, tx| {
+            s.set("step", "", "1", tx);
+            s.on("hotkey-taken", &s.model.hotkey.clone(), tx);
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let reason = rt.state.settings.as_ref().unwrap().settings.notice.clone();
+        click(&mut rt, "hotkey-caps");
+        let w = rt.state.settings.as_ref().unwrap();
+        assert_eq!(w.settings.records, "hotkey");
+        assert!(!w.first.as_ref().unwrap().falling());
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::NONE });
+        rt.frame(0.1);
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_ref() == Some(&reason)));
+        click(&mut rt, "hotkey-caps");
+        assert_eq!(rt.state.settings.as_ref().unwrap().settings.records, "hotkey");
+        rt.update(|s, tx| {
+            s.stop_recording(tx);
+            s.on("hotkey-set", "alt+f14", tx);
+        });
+        rt.frame(0.1);
+        assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_ref() == Some(&reason)));
+        rt.state.finish_saving();
+    }
+
+    #[test]
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     fn the_first_shortcut_starts_the_fall_and_the_second_skips_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = window(dir.path());

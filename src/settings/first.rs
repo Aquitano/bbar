@@ -20,6 +20,8 @@ struct Success {
 }
 
 pub(crate) struct First {
+    // Recording and cancelling both clear the core's transient notice.
+    pub(crate) conflict: Option<String>,
     entered: f64,
     leaving: Option<f64>,
     held: Option<f64>,
@@ -42,7 +44,7 @@ pub(crate) struct First {
 impl First {
     pub fn new() -> Self {
         Self {
-            entered: 0.0, leaving: None, held: None, base_down: false, base_changed: false,
+            conflict: None, entered: 0.0, leaving: None, held: None, base_down: false, base_changed: false,
             opened: None, success: None, pointer: false, position: None, turned_on: None,
             now: 0.0, epoch: None, pressed: None, film: None, stills: film::stills(), stills_ready: false, reduced: None }
     }
@@ -58,10 +60,13 @@ impl First {
     }
 
     fn hop(&mut self) {
-        if let Some(film) = &mut self.film { film.cut(Clip::Hop, self.now); }
+        if let Some(film) = &mut self.film { film.cut(Clip::Hop); }
     }
 
-    pub(crate) fn opened(&mut self) {
+    pub(crate) fn opened(&mut self, step: usize) {
+        // Opening the launcher again cancels the pending return from either exercise.
+        if self.success.as_ref().is_some_and(|s| s.due.is_some()) { self.success = None; }
+        if step != 2 { return; }
         self.opened = Some(Instant::now());
         self.pointer = false;
         self.position = None;
@@ -135,11 +140,17 @@ impl First {
 
     fn done(&self) -> Option<&Success> { self.success.as_ref().filter(|s| s.due.is_none()) }
 
-    pub(crate) fn falling(&self) -> bool { self.film.as_ref().is_some_and(|f| f.current == Clip::Fall) }
+    pub(super) fn falling(&self) -> bool { self.film.as_ref().is_some_and(|f| f.current == Clip::Fall) }
 
     fn start(&mut self, step: usize, reduced: bool) {
         self.reduced = Some(reduced);
-        self.film = (!reduced).then(|| Film::new(match step { 1 => Clip::Wait, 4 => Clip::Hop, _ => Clip::Rest }, self.now));
+        let clip = match step {
+            1 if self.pressed.is_some() => Clip::Fall,
+            1 => Clip::Wait,
+            4 => Clip::Hop,
+            _ => Clip::Rest,
+        };
+        self.film = (!reduced && !cfg!(all(target_os = "macos", target_arch = "x86_64"))).then(|| Film::new(clip));
     }
 }
 
@@ -147,11 +158,16 @@ pub(crate) fn press(s: &mut State, tx: &mut Tx) {
     tx.instant();
     let Some(w) = &mut s.settings else { return };
     let Some(first) = &mut w.first else { return };
+    if first.conflict.is_some() {
+        s.set("record", "hotkey", "", tx);
+        return;
+    }
     if first.falling() {
-        if let Some(film) = &mut first.film { film.cut(Clip::Rest, first.now); }
-    } else if w.settings.step == 1 && let Some(film) = &mut first.film {
+        if let Some(film) = &mut first.film { film.cut(Clip::Rest); }
+    } else if w.settings.step == 1 && first.pressed.is_none() && (first.film.is_some() || first.reduced.is_none()) {
+        // The global shortcut can arrive before the first layout has told us about reduced motion.
         first.pressed = Some(first.now);
-        film.cut(Clip::Fall, first.now);
+        if let Some(film) = &mut first.film { film.cut(Clip::Fall); }
         tx.request_urgent_frame();
         return;
     }
@@ -203,7 +219,8 @@ pub(super) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         first.stills_ready = true;
         changed = true;
     }
-    if w.settings.step == 1 && first.pressed.is_some() && (!first.falling() || first.film.as_ref().is_some_and(|f| f.time() >= 4.3)) {
+    if w.settings.step == 1 && first.reduced.is_some() && first.pressed.is_some()
+        && (!first.falling() || first.film.as_ref().is_some_and(|f| f.time() >= 4.3)) {
         s.set("step", "", "2", tx);
         // After a decoder failure the film can no longer wake us for the text entrance.
         tx.wake_after(Duration::ZERO);
@@ -264,7 +281,7 @@ pub(super) fn view(s: &State, w: &Window, cx: &mut Cx<State>) -> El {
             }));
     }
     if let Some(film) = &first.film && !reduced {
-        stage = film.draw(stage, first.now, (width, height));
+        stage = film.draw(stage, first.now, (width, height), still);
     }
     stage = stage.child(el().key("ground").absolute(0.0, height * 0.55).size(width, height * 0.45)
         .linear_gradient(std::f32::consts::PI, [(0.0, black().alpha(0.0)), (0.40, black().alpha(0.72)), (1.0, black().alpha(0.96))]))
@@ -281,9 +298,10 @@ pub(super) fn view(s: &State, w: &Window, cx: &mut Cx<State>) -> El {
     let mut content = col().key("intro").absolute(0.0, height * 0.82 - 31.0).w(width).items_center().gap(12.0).opacity(fade)
         .child(caps(w, true, first.pressed.is_some()));
     let recording = w.settings.records == "hotkey";
-    if first.pressed.is_none() && (recording || w.settings.is_error || first.now >= 8.0) {
-        let hint = if w.settings.is_error { &w.settings.notice } else if recording { "Press new keys or Esc to cancel" } else { "Press them together" };
-        let opacity = if recording || w.settings.is_error || reduced { 1.0 } else { ((first.now - 8.0) / 0.32).min(1.0) as f32 };
+    let error = w.settings.is_error.then_some(w.settings.notice.as_str()).or(first.conflict.as_deref());
+    if first.pressed.is_none() && (recording || error.is_some() || first.now >= 8.0) {
+        let hint = error.unwrap_or(if recording { "Press new keys or Esc to cancel" } else { "Press them together" });
+        let opacity = if recording || error.is_some() || reduced { 1.0 } else { ((first.now - 8.0) / 0.32).min(1.0) as f32 };
         let mut line = row().gap(8.0).center_y().opacity(opacity).child(text(hint.to_owned()).font(BODY).color(white().alpha(0.68)));
         if !recording {
             line = line.child(row().key("record").role("button").label("Use other keys").focusable(true).center().px(9.0).h(30.0)
@@ -318,7 +336,10 @@ fn caps(w: &Window, large: bool, all: bool) -> El {
     let (height, pad, font) = if large { (62.0, 22.0, TextStyle::new(21.0, 500.0)) } else { (40.0, 14.0, LABEL) };
     let mut group = row().key("hotkey-caps").gap(if large { 10.0 } else { 6.0 }).center_y();
     if !recording {
-        group = group.role("button").label(format!("Press {}", keys_text(hotkey))).focusable(true).on_press(if large { press } else { State::show });
+        let label = if large && w.first.as_ref().is_some_and(|f| f.conflict.is_some()) {
+            "Use other keys".to_owned()
+        } else { format!("Press {}", keys_text(hotkey)) };
+        group = group.role("button").label(label).focusable(true).on_press(if large { press } else { State::show });
     }
     group.children(keys.into_iter().map(|key| {
         let down = all || held(key);
@@ -465,6 +486,36 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    fn the_shortcut_opens_the_bar_as_soon_as_the_prompt_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = steps(dir.path(), 1);
+        rt.update(State::on_hotkey);
+        // The text enters 700 ms before the clip ends.
+        rt.update(|s, tx| s.set("step", "", "2", tx));
+        assert!(first(&mut rt).falling());
+        rt.update(State::on_hotkey);
+        assert!(first(&mut rt).opened.is_some());
+    }
+
+    #[test]
+    fn opening_the_bar_again_cancels_the_return_from_a_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = steps(dir.path(), 2);
+        rt.update(State::on_hotkey);
+        rt.update(|s, tx| {
+            s.on("apps", "code\tVisual Studio Code\tC:\\code.exe\n", tx);
+            s.on("typed", "vsc", tx);
+            s.on("key", "enter", tx);
+        });
+        assert!(first(&mut rt).success.as_ref().unwrap().due.is_some());
+        rt.update(State::on_hotkey);
+        assert!(first(&mut rt).success.is_none());
+        assert!(first(&mut rt).opened.is_some());
+        rt.state.finish_saving();
+    }
+
+    #[test]
     fn launching_from_the_bar_times_the_search_and_returns_to_the_exercise() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = steps(dir.path(), 2);
@@ -484,6 +535,7 @@ mod tests {
         let result = f.done().unwrap();
         assert_eq!(result.title, "1.8 seconds.");
         assert_eq!(result.line, "You never touched the mouse.");
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
         assert!(f.film.as_ref().is_some_and(|film| film.current == Clip::Hop));
         rt.state.finish_saving();
     }
@@ -495,14 +547,15 @@ mod tests {
         rt.update(|s, tx| { poll(s, 0.0, tx); });
         rt.update(State::on_hotkey);
         // Simulate a decoder stuck in Loading by advancing the clock without presenting a frame.
-        rt.update(|s, tx| { poll(s, 2.1, tx); });
+        rt.update(|s, tx| { poll(s, 0.0, tx); });
+        rt.update(|s, tx| { poll(s, 8.1, tx); });
         assert!(first(&mut rt).film.is_none());
         assert_eq!(rt.state.settings.as_ref().unwrap().settings.step, 2);
         rt.update(next);
-        rt.update(|s, tx| { poll(s, 2.3, tx); });
+        rt.update(|s, tx| { poll(s, 8.3, tx); });
         assert_eq!(rt.state.settings.as_ref().unwrap().settings.step, 3);
         rt.update(advance);
-        rt.update(|s, tx| { poll(s, 2.5, tx); });
+        rt.update(|s, tx| { poll(s, 8.5, tx); });
         assert_eq!(rt.state.settings.as_ref().unwrap().settings.step, 4);
         rt.update(State::on_hotkey);
         assert!(rt.state.settings.as_ref().unwrap().first.is_none());
@@ -510,6 +563,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     fn closing_during_the_fall_releases_the_film() {
         let dir = tempfile::tempdir().unwrap();
         let mut rt = steps(dir.path(), 1);

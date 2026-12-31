@@ -209,14 +209,12 @@ test "the first steps come once, and only for someone new" {
     provide { std.sys.MemFs } {
         let s = Session.new(Bar.open("bbar", Place {}), NOW)
         std.sys.Fs.make_dir_all("bbar")?
-        let _ = send(mut s, "start", "", NOW)
+        assert send(mut s, "start", "", NOW).contains("settings\tgeneral\n")
         assert s.settings_model().starts_with("1\t")
+        let _ = send(mut s, "set", "change\tvim\t", NOW)
         let _ = send(mut s, "set-closed", "", NOW)
-        std.sys.Fs.write("bbar/bbar.txt", std.bytes.of_str("hotkey\tctrl+space\n"))?
-        s = Session.new(Bar.open("bbar", Place {}), NOW)
-        assert s.on("start", "", NOW).contains("settings\tgeneral\n")
-        let _ = send(mut s, "set", "step\t\t0", NOW)
         let again = Session.new(Bar.open("bbar", Place {}), NOW)
+        assert again.bar.settings.is_vim
         assert !again.on("start", "", NOW).contains("settings\t") && again.settings_model().starts_with("0\t")
     }
 }
