@@ -109,6 +109,47 @@ pub fn Launcher.wrap_preview(mut l: Launcher, measure: |str, i32, bool| -> i32 f
     }
 }
 
+/// Balance both halves of an answer around the arrow. Keep words together
+/// when the remaining text still fits, and leave the last line above the label.
+priv fn Ink.wrapped_answer(op: Ink, text: str, size: i32,
+    measure: |str, i32, bool| -> i32 from { measure }) -> Vec<Run> {
+    let r = op.box
+    let lines: Vec<str> = []
+    let rest = text.clone()
+    while lines.len() < 2 {
+        let width = measure(rest, size, op.bold)
+        if width <= r.w { break }
+        let count = if lines.is_empty() && width > r.w * 2 { 3i32 } else { 2 }
+        let room = std.num.min(r.w, width / count + size / 2)
+        let end = fitting_end(rest, 0, rest.len(), room, size, op.bold, measure)
+        if width <= count * r.w {
+            let word = end
+            while word > 0 && rest.byte(word - 1) != ' ' { word = std.text.prev_grapheme(rest, word) }
+            if word > 0 { end = word }
+            // Two columns' worth of text may still need three lines if a
+            // grapheme straddles the break. Check the actual last line.
+            let last = if count == 3 { fitting_end(rest, end, rest.len(), r.w, size, op.bold, measure) } else { end }
+            if measure(rest[last..rest.len()].clone(), size, op.bold) > r.w {
+                end = fitting_end(rest, 0, rest.len(), r.w, size, op.bold, measure)
+            }
+        }
+        if end == 0 { break }
+        lines.push(rest[0..end].clone())
+        rest = rest[end..rest.len()].clone()
+    }
+    let (tail, _, _, _) = fit(rest, r.w, size, op.bold, false, measure)
+    lines.push(tail)
+    let runs: Vec<Run> = []
+    let y = r.y + (r.h - lines.len().to_i32() * 22) / 2
+    for line in lines {
+        let w = measure(line, size, op.bold)
+        let box = rect(r.x + (r.w - w) / 2, y, w, 22)
+        runs.push(Run { text: line.clone(), box, size, bold: op.bold, color: op.color })
+        y += 22
+    }
+    runs
+}
+
 pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> Vec<Run> {
     let list: Vec<Run> = []
     let r = op.box
@@ -116,7 +157,10 @@ pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> V
     let raw = text.replace("\x01", "")
     let size = op.size
     if r.h == 96 && op.align == .Center {
-        while size > 15 && measure(raw, size, op.bold) > r.w { size -= 2 }
+        while measure(raw, size, op.bold) > r.w {
+            if size <= 16 { return op.wrapped_answer(raw, size, measure) }
+            size -= 2
+        }
     }
     let limit = if op.path { std.num.min(r.w, 420) } else { r.w }
     let x = loop (room: i32 = limit) {
