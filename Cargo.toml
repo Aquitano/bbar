@@ -57,3 +57,10 @@ tempfile = "3"
 
 [profile.release]
 strip = true
+
+# What `mise run dev` starts: quick to build again, and it still draws smoothly.
+[profile.preview]
+inherits = "dev"
+
+[profile.preview.package."*"]
+opt-level = 2
