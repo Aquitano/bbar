@@ -13,11 +13,13 @@ pub struct Settings {
     pub learns: bool
     /// The names of the plugins that are off.
     pub off: Vec<str>
+    /// The letters that the user chose for apps.
+    pub pins: Vec<Pin> = []
     /// Windows keeps this one, and the window tells it.
     pub starts_itself: bool
 }
 
-pub fn Settings.new() -> Settings { Settings { file: "settings.txt", matching: .Fuzzy, is_vim: false, learns: true, off: [], starts_itself: false } }
+pub fn Settings.new() -> Settings { Settings { file: "settings.txt", matching: .Fuzzy, is_vim: false, learns: true, off: ["letters"], starts_itself: false } }
 
 pub fn Settings.open(folder: str) -> Settings needs { std.sys.Fs } {
     let s = Settings.new()
@@ -30,11 +32,14 @@ pub fn Settings.open(folder: str) -> Settings needs { std.sys.Fs } {
 pub fn Settings.read(mut s: Settings, text: str) {
     for line in text.lines() {
         let parts = line.split("\t")
+        if parts.len() == 4 && parts[0] == "letter" { s.pins.push(Pin { letter: parts[1].clone(), file: parts[2].clone(), title: parts[3].clone() }) }
         if parts.len() != 2 { continue }
         match parts[0] {
             "matching" => s.matching = match parts[1] { "exact" => .Exact, "typos" => .Typos, _ => .Fuzzy }
             "vim" => s.is_vim = parts[1] == "on"
             "learn" => s.learns = parts[1] != "off"
+            // It takes a key from other programs, so it is off until someone wants it.
+            "letters" => if parts[1] == "on" { s.off.retain { off => off != "letters" } }
             // Nobody could turn on again what has no switch.
             "off" => { for p in plugins() { if p.name == parts[1] && !p.title.is_empty() { s.off.push(p.name.clone()) } } }
             _ => ()
@@ -45,7 +50,9 @@ pub fn Settings.read(mut s: Settings, text: str) {
 pub fn Settings.text(s: Settings) -> str {
     let out = "matching\t${match s.matching { .Exact => "exact", .Fuzzy => "fuzzy", .Typos => "typos" }}\n"
     out.push("vim\t${if s.is_vim { "on" } else { "off" }}\nlearn\t${if s.learns { "on" } else { "off" }}\n")
-    for name in s.off { out.push("off\t$name\n") }
+    if s.is_on("letters") { out.push("letters\ton\n") }
+    for name in s.off { if name != "letters" { out.push("off\t$name\n") } }
+    for p in s.pins { out.push("letter\t${p.letter}\t${p.file}\t${p.title}\n") }
     out
 }
 
@@ -119,6 +126,8 @@ priv fn setting_actions(row: Row) -> Vec<Action> {
     if row.id == "hotkey" { return [Action { id: "ask:hotkey", title: "Change Hotkey…", icon: "keyboard", keys: "enter" }] }
     [Action { id: "switch", title: match row.right { "On" => "Turn Off", "Off" => "Turn On", _ => "Change" }, icon: "restart", keys: "enter" }]
 }
+
+pub fn Bar.save_settings(mut b: Bar) { b.unsaved.push((b.settings.file.clone(), b.settings.text())) }
 
 priv fn act_on_setting(mut b: Bar, row: Row, action: str) -> str {
     if action == "remove" {

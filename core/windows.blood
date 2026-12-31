@@ -33,6 +33,8 @@ priv fn window_rows(mut b: Bar, a: Ask) -> Vec<Row> {
     let words = std.text.split_whitespace(a.typed)
     let hits: Vec<Hit> = []
     for i in 0..b.windows.len() {
+        // An app without a window here only has a letter.
+        if b.windows[i].id.starts_with("-") { continue }
         let score = 0.0
         if !words.is_empty() {
             let name = b.windows[i].name.clone()
@@ -55,6 +57,14 @@ priv fn window_rows(mut b: Bar, a: Ask) -> Vec<Row> {
 priv fn window_actions(row: Row) -> Vec<Action> {
     let kind = row.kind.clone()
     if kind != "window" { return [] }
+    if row.section == letters_section() || row.section == WITHOUT {
+        let list: Vec<Action> = [
+            Action { id: "switch", title: "Switch to App", icon: "windows", keys: "enter" },
+            Action { id: "ask:letter", title: if row.tag.is_empty() { "Give It a Letter…" } else { "Change Letter…" }, icon: "keyboard", keys: "ctrl+l" },
+        ]
+        if !row.tag.is_empty() { list.push(Action { id: "letter", title: "Give It No Letter", icon: "close", keys: "ctrl+shift+x" }) }
+        return list
+    }
     [
         Action { id: "switch", title: "Switch to Window", icon: "windows", keys: "enter" },
         Action { id: "close", title: "Close Window", icon: "close", keys: "ctrl+w" },
@@ -66,5 +76,6 @@ priv fn act_on_window(mut b: Bar, row: Row, action: str) -> str {
         b.windows.retain { w => w.id != row.id }
         return "window\tclose\t${row.id}\nrefresh\n"
     }
+    if action == "letter" { b.take_letter(row); return "refresh\n" }
     "hide\nwindow\tswitch\t${row.id}\n"
 }

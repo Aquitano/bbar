@@ -1,0 +1,74 @@
+namespace bbar
+
+priv const OPEN: str = "1\tMail\tThunderbird\tC:\\tb.exe\n2\tbbar\tT3 Code\tC:\\t3.exe\n3\tNews\tBrave\tC:\\brave.exe\n4\tnotes\tTerminal\tC:\\wt.exe\n"
+
+priv fn with_letters() -> Session {
+    let s = session()
+    let settings = Settings.new()
+    settings.off = []
+    s.bar.use_settings(settings)
+    s
+}
+
+test "a letter goes to the last used app, and once more to each other one with that letter" {
+    let s = with_letters()
+    assert play(mut s, [("letter", "b\t1\n$OPEN")]).contains("window\tswitch\t3\n")
+    // Thunderbird is in front, so the one that was used longest ago comes next.
+    assert play(mut s, [("letter", "t\t1\n$OPEN")]).contains("window\tswitch\t4\n")
+    assert !play(mut s, [("letter", "x\t1\n$OPEN")]).contains("window")
+}
+
+test "holding the key shows the letters, and letting go hides them" {
+    let s = with_letters()
+    assert play(mut s, [("letters", OPEN)]).contains("show\n")
+    assert [r.tag.clone() for r in s.rows] == ["B", "T", "T", "T"]
+    assert play(mut s, [("letters-release", "")]).contains("hide\n")
+}
+
+test "a pinned letter stays after a restart and opens an app that is closed" {
+    let s = with_letters()
+    let _ = play(mut s, [("letter-pin", "m\t1\n$OPEN")])
+    let again = Settings.new()
+    again.read(s.bar.settings.text())
+    assert again.is_on("letters") && again.pins.len() == 1
+    assert play(mut s, [("letter", "m\t3\n3\tNews\tBrave\tC:\\brave.exe\n")]).contains("run\topen\tC:\\tb.exe\tThunderbird\n")
+    let _ = play(mut s, [("letter-pin", "m\t1\n$OPEN")])
+    assert s.bar.settings.pins.is_empty()
+}
+
+test "app letters are off until someone turns them on" { assert !Settings.new().is_on("letters") }
+
+test "an app is found without the name of its maker, and a pinned letter is for one app only" {
+    let s = with_letters()
+    let open = "1\ta\tGoogle Chrome\tc\n2\tb\tWindows Explorer\te\n3\tc\tMicrosoft Teams\tt\n4\td\tTerminal\tw\n"
+    let _ = play(mut s, [("letters", open.clone())])
+    assert [r.tag.clone() for r in s.rows] == ["C", "E", "T", "T"]
+    let _ = play(mut s, [("letters-release", ""), ("letter-pin", "t\t4\n4\td\tTerminal\tw\n"), ("letters", open)])
+    assert ["${r.title} ${r.tag}" for r in s.rows] == ["Google Chrome C", "Microsoft Teams E", "Windows Explorer E", "Terminal T"]
+}
+
+test "a letter that no app has brings the list" { assert play(mut with_letters(), [("letter", "x\t1\n$OPEN")]) == "letters\tpeek\n" }
+
+test "the only app with a letter comes back when it is minimized" { assert play(mut with_letters(), [("letter", "b\t3\n3\tNews\tBrave\tC:\\brave.exe\n")]).contains("window\tswitch\t3\n") }
+
+test "a window that stays above all others is not taken for the one in front" {
+    let s = with_letters()
+    // T3 Code is in front, below Thunderbird. Terminal was used longer ago than Thunderbird.
+    assert play(mut s, [("letter", "t\t2\n$OPEN")]).contains("window\tswitch\t4\n")
+    // On the desktop none is in front, so the top one is the last used.
+    assert play(mut s, [("letter", "t\t9\n$OPEN")]).contains("window\tswitch\t1\n")
+    let _ = play(mut s, [("letter-pin", "z\t9\n$OPEN"), ("letter-pin", "q\t2\n$OPEN")])
+    assert ["${p.letter} ${p.title}" for p in s.bar.settings.pins] == ["q T3 Code"]
+}
+
+test "a pinned Store app opens after an update" {
+    let s = with_letters()
+    let _ = play(mut s, [("apps", "Microsoft.WindowsTerminal_8wek!App\tTerminal\t"), ("letter-pin", "z\t1\n1\ta\tWindows Terminal Host\tC:\\WindowsApps\\Microsoft.WindowsTerminal_1.25_x64__8wek\\wt.exe\n")])
+    assert play(mut s, [("letter", "z\t\n$OPEN")]).contains("run\topen\tshell:AppsFolder\\Microsoft.WindowsTerminal_8wek!App\t")
+}
+
+test "a list that was opened by itself stays when the key is let go" {
+    let s = with_letters()
+    let _ = play(mut s, [("typed", "app letters"), ("key", "enter")])
+    assert s.view_name == "letters" && !play(mut s, [("letters-release", "")]).contains("hide")
+}

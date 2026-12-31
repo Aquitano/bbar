@@ -24,6 +24,7 @@ Press `Alt+Shift+Space` to open bbar, type what you need, and press `Enter` to o
 - Answers to `12*7+3`, `20% off 150`, `15% tip on 80`, `50 usd in chf`, `business days until 24 dec` and `15:00 berlin in tokyo`
 - Answers for programmers: `uuid`, `password 20`, `base64 hello` and back, and what a cron line such as `0 9 * * 1-5` or a pasted JWT means. Passwords stay out of the clipboard history
 - Commands such as Lock Screen, and a hotkey or short name for anything in the list
+- App Letters: open `App Letters` once to turn them on, then hold Right Ctrl (Right Command on a Mac) and press the first letter of an open app to switch to it. Hold the key alone to see every letter. With Shift, a letter is pinned to the app in front, and it opens that app when it is closed
 - On macOS, native app shortcuts and saved workspaces appear under `App Shortcuts and Workspaces`; Right Command plus an assigned letter switches directly, Caps Lock plus a workspace letter restores it, Caps Lock plus `=` saves the visible apps to the next free workspace letter, and Caps Lock plus `-` closes the active workspace
 - Workspaces are currently macOS-only because they use macOS application and window APIs. On Windows the Workspaces plugin stays hidden, while the rest of bbar continues to use the Windows-native launcher and file actions.
 

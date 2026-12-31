@@ -19,7 +19,7 @@ use crate::desktop as actions;
 use crate::icons::Shell;
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
-use crate::{desktop, files, others, processes, scripts, theme};
+use crate::{desktop, files, letters, others, processes, scripts, theme};
 #[cfg(target_os = "macos")]
 use crate::workspace;
 
@@ -183,6 +183,16 @@ impl State {
         {
             self.workspace = workspace::start();
         }
+        if let Some(app) = self.app.clone() {
+            letters::start(move |event, text| {
+                app.update(move |s: &mut State, tx| {
+                    // The list only comes while the key is still held and nothing else is open.
+                    if event != "letters" || letters::is_held() && !is_shown() {
+                        s.on(event, &text, tx);
+                    }
+                });
+            });
+        }
         self.on("start", "", tx);
     }
 
@@ -269,7 +279,7 @@ impl State {
                     others::close(field(2));
                     #[cfg(target_os = "macos")]
                     if let Err(error) = others::close(field(2)) {
-                        self.windows.request((), |()| others::list());
+                        self.windows.request((), |()| others::apps());
                         self.on("failed", error, tx);
                     }
                 }
@@ -311,6 +321,18 @@ impl State {
                 "hotkey" => self.change_hotkey(field(1), tx),
                 "script" => self.run_script([1, 2, 3, 4].map(|at| field(at).to_owned())),
                 "run" => self.run(field(1).to_owned(), field(2).to_owned(), field(3).to_owned()),
+                "letters" if field(1) == "peek" => letters::peek(),
+                "letters" => {
+                    #[cfg(target_os = "macos")]
+                    if field(1) == "on" {
+                        // macOS asks for it once, and bbar hears the keys as soon as it is there.
+                        others::is_trusted(true);
+                    }
+                    letters::turn(field(1) == "on");
+                    if let Some(typist) = &self.typist {
+                        typist.hook_again();
+                    }
+                }
                 "workspace" => self.run_workspace(field(1).to_owned(), field(2).to_owned()),
                 other => debug_assert!(false, "{other} is no effect"),
             }
@@ -350,7 +372,7 @@ impl State {
         self.core = open(&self.folder, &mut self.vault);
         self.query = field();
         self.search.cancel();
-        self.windows.request((), |()| others::list());
+        self.windows.request((), |()| others::apps());
         self.read_apps();
         self.core.on("workspaces", &desktop::workspaces_snapshot());
         tx.focus_when_shown(FIELD, false);
@@ -683,7 +705,7 @@ impl State {
         if !std::mem::take(&mut self.is_outdated) {
             return;
         }
-        self.windows.request((), |()| others::list());
+        self.windows.request((), |()| others::apps());
         self.core.on("workspaces", &desktop::workspaces_snapshot());
         self.model = self.core.model().unwrap_or_default();
         // The user can change it in the settings of the system, which can take a moment to say so.

@@ -1,0 +1,165 @@
+/// App letters: hold one key and press the first letter of an open app to switch to it.
+///
+/// Every open app has a letter by itself. The user can pin another one to an app, or give it none.
+namespace bbar
+
+pub const WITHOUT: str = "Without a Letter"
+
+/// What the user chose for an app. Without a letter it has none.
+pub struct Pin { pub letter: str, pub file: str, pub title: str }
+
+/// Nobody looks for Microsoft Edge or Google Chrome under the name of its maker.
+priv const MAKERS: [str; 5] = ["microsoft", "google", "mozilla", "adobe", "windows"]
+
+pub fn letters_key() -> str { platform_text("Right ⌘", "Right Ctrl") }
+
+pub fn letters_section() -> str { "Hold ${letters_key()} and Press a Letter" }
+
+pub fn app_letters() -> Plugin {
+    Plugin { name: "letters", title: "App Letters", about: "hold ${letters_key()} and press the letter of an open app", icon: "switch", hint: "Search open apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
+}
+
+priv fn letter_commands() -> Vec<Item> { [command("show:letters", "App Letters", "Windows", "switch", "app switch letter shortcut rcmd open apps")] }
+
+priv fn on_letters(mut b: Bar, event: str, text: str, _: u64) {
+    if event == "start" && b.settings.is_on("letters") { b.effects.push("letters\ton\n") }
+    if event == "settings" { b.effects.push("letters\t${if b.settings.is_on("letters") { "on" } else { "off" }}\n") }
+    if event == "letters" { b.set_windows(text) }
+    if event != "letter" && event != "letter-pin" { return }
+    // The letter and the number of the window in front are on the first line, and the windows are below it.
+    let .Ok(end) = try text.find("\n") else { return }
+    b.set_windows(text[end + 1..text.len()])
+    let first = text[0..end].clone().split("\t")
+    let is_front = first.len() == 2 && b.bring_front(first[1])
+    if event == "letter" { b.press(first[0], is_front) } else if is_front { b.pin_front(first[0]) }
+}
+
+/// Puts the window with this number last. The top one is not always in front: some stay above all others.
+priv fn Bar.bring_front(mut b: Bar, id: str) -> bool {
+    if b.windows.is_empty() { return false }
+    // `set_windows` has put the top one last.
+    let _ = try b.windows.insert(0, b.windows[b.windows.len() - 1].clone())
+    let _ = try b.windows.pop()
+    for i in 0..b.windows.len() {
+        if b.windows[i].id != id { continue }
+        let front = b.windows[i].clone()
+        let _ = try b.windows.remove(i)
+        b.windows.push(move front)
+        return true
+    }
+    false
+}
+
+/// The program, or on a Mac the app around it, because opening the program itself would start a terminal.
+priv fn app_file(file: str) -> str {
+    let .Ok(end) = try file.find(".app/") else { return file.clone() }
+    file[0..end + 4].clone()
+}
+
+/// The first letter of a name that is not in `taken`.
+priv fn first_letter(name: str, taken: str) -> str {
+    let low = std.text.lower(name)
+    for i in 0..low.len() {
+        if !low.is_char_boundary(i) || !low.is_char_boundary(i + 1) { continue }
+        let c = low[i..i + 1].clone()
+        if "abcdefghijklmnopqrstuvwxyz".contains(c) && !taken.contains(c) { return c }
+    }
+    ""
+}
+
+/// An app is known by its name, because the folder of many changes with every update.
+priv fn Bar.letter_of(b: Bar, name: str) -> str {
+    let taken = ""
+    for p in b.settings.pins {
+        if p.title == name { return p.letter.clone() }
+        taken.push(p.letter)
+    }
+    let short = std.text.lower(name)
+    for maker in MAKERS {
+        if short.starts_with(maker) && !first_letter(short[maker.len()..short.len()], "").is_empty() { short = short[maker.len()..short.len()].clone() }
+    }
+    first_letter(short, taken)
+}
+
+/// Goes to the last used window with this letter. From one of them it goes on to the next, and round again.
+priv fn Bar.press(mut b: Bar, letter: str, has_front: bool) {
+    let hits: Vec<str> = []
+    let is_front = false
+    // The front one is the last.
+    for w in b.windows {
+        let is_hit = b.letter_of(w.detail) == letter
+        if is_hit { hits.push(w.id.clone()) }
+        is_front = has_front && is_hit
+    }
+    if hits.is_empty() {
+        for p in b.settings.pins { if p.letter == letter { b.effects.push(b.opening(p)); return } }
+        // Whoever still holds the key looks for the right letter.
+        b.effects.push("letters\tpeek\n")
+        return
+    }
+    // Also when it is the only one and in front, because it can be minimized.
+    b.effects.push("hide\nwindow\tswitch\t${if is_front && hits.len() > 1 { hits[hits.len() - 2].clone() } else { hits[0].clone() }}\n")
+}
+
+/// Store apps cannot be opened by their file, and the Start menu knows where an app is after an update.
+priv fn Bar.opening(b: Bar, p: Pin) -> str {
+    let family = store_family(p.file)
+    for app in b.apps { if app.name == p.title || !family.is_empty() && app.id.starts_with(family) { return run("open", "shell:AppsFolder\\${app.id}", p.title) } }
+    run("open", p.file, p.title)
+}
+
+/// What the id of a Store app starts with: `Maker.App_hash!` for a program in `WindowsApps\Maker.App_1.0_x64__hash`.
+priv fn store_family(file: str) -> str {
+    let parts = file.split("\\")
+    for i in 1..parts.len() {
+        if parts[i - 1] != "WindowsApps" { continue }
+        let words = parts[i].split("_")
+        if words.len() > 2 { return "${words[0]}_${words[words.len() - 1]}!" }
+    }
+    ""
+}
+
+/// Gives a letter to an app, which no other app has then. Without a letter the app gets its own again.
+pub fn Bar.pin(mut b: Bar, letter: str, file: str, title: str) {
+    b.settings.pins.retain { p => p.title != title && (p.letter != letter || letter.is_empty()) }
+    if !letter.is_empty() { b.settings.pins.push(Pin { letter: letter.clone(), file: app_file(file), title: title.clone() }) }
+    b.save_settings()
+}
+
+/// Pins the letter to the app in front. The same letter once more takes the pin away.
+priv fn Bar.pin_front(mut b: Bar, letter: str) {
+    if b.windows.is_empty() { return }
+    let w = b.windows[b.windows.len() - 1].clone()
+    let had = false
+    for p in b.settings.pins { if p.title == w.detail && p.letter == letter { had = true } }
+    b.pin(if had { "" } else { letter }, w.icon, w.detail)
+    b.effects.push("notify\t${w.detail}\t${letters_key()} and ${std.text.upper(b.letter_of(w.detail))} open it now\n")
+}
+
+/// The letter in what was typed for an app.
+pub fn typed_letter(typed: str) -> str { first_letter(typed, "") }
+
+/// Takes the letter of an app away.
+pub fn Bar.take_letter(mut b: Bar, row: Row) {
+    b.settings.pins.retain { p => p.title != row.title }
+    b.settings.pins.push(Pin { letter: "", file: app_file(row.left), title: row.title.clone() })
+    b.save_settings()
+}
+
+priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
+    if a.view != "letters" { return [] }
+    let with: Vec<Row> = []
+    let without: Vec<Row> = []
+    let seen: Vec<str> = []
+    for w in b.windows {
+        if seen.contains(w.detail) { continue }
+        seen.push(w.detail.clone())
+        if !std.text.lower("${w.detail} ${w.name}").contains(a.typed) { continue }
+        let letter = b.letter_of(w.detail)
+        let row = Row { section: if letter.is_empty() { WITHOUT } else { letters_section() }, kind: "window", icon: "windows", id: w.id.clone(), title: w.detail.clone(), detail: w.name.clone(), left: w.icon.clone(), tag: std.text.upper(letter) }
+        if letter.is_empty() { without.push(move row) } else { with.push(move row) }
+    }
+    with.sort_by_key { r => "${r.tag} ${std.text.lower(r.title)}" }
+    with.append_move(move without)
+    with
+}
