@@ -25,7 +25,7 @@ test "clearing an unreadable history needs no key and late reads cannot undo it"
             assert (try std.sys.write_text(std.path.join("clips", file), "unreadable")).is_ok()
         }
         l.request(Effect { name: "forget" })
-        v.clear()
+        assert v.clear().name.is_empty()
         assert v.removing.is_empty()
         assert (std.sys.Fs.list("clips") ?? []).len() == 4
         for file in ["unrelated", ".unrelated.blood-tmp-221-1", ".history.blood-tmp-note", "notes.new"] {
@@ -34,6 +34,24 @@ test "clearing an unreadable history needs no key and late reads cannot undo it"
         l.reply(Effect { name: "clips", a: "text\tMail\t1\tearlier\tpinned\n" })
         l.reply(Effect { name: "clip", a: "image\tMail\n1234abcd1234abcd 1 × 1" })
         assert l.session.bar.clips.list.is_empty()
+    }
+}
+
+test "an unreadable clipboard folder asks for another clear without erasing later copies" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Memory, DPAPI, Keychain } {
+        let v = Vault { folder: "clips" }
+        assert v.clear().name.is_empty()
+        std.sys.write_text("clips", "blocked")?
+        let warning = v.clear()
+        assert warning.name == "failed" && warning.a.contains("again")
+        std.sys.Fs.remove("clips")?
+        std.sys.Fs.make_dir_all("clips")?
+        let path = std.path.join("clips", "1234abcd1234abcd")
+        std.sys.write_text(path, "new copy")?
+        let _ = v.retry()
+        assert std.sys.Fs.exists(path)?
+        assert v.clear().name.is_empty()
+        assert !std.sys.Fs.exists(path)?
     }
 }
 
