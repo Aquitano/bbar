@@ -1,67 +1,69 @@
-name: bbar review captures
+name: bbar package measurements
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  capture:
+  compare:
     name: ${{ matrix.build.label }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
         os: [windows-2025, macos-26]
         build:
-          - { ref: '5afe90d0f652da710ffc4b37021d2343d8fc510a', label: 'readable-answers', first: 'encoding', second: 'preview' }
-          - { ref: '96748212a0eb495bca3ccb24d31e2dc148ae2881', label: 'precision-preview', first: 'preview', second: 'office' }
-          - { ref: 'a6cd04636bd05dbf682cd5d4199af454a21ba030', label: 'document-icons', first: 'office', second: 'late' }
-          - { ref: 'af80cb9fcdc4995051bf66ff8b3fb9a95d73784d', label: 'anchored-search', first: 'late', second: 'moved' }
-          - { ref: 'd863dc5ebc48ec42dab67e293d8bc780df437bb7', label: 'clear-confirmation', first: 'moved', second: 'settings' }
+          - { label: 'Base26', run: '53005315946' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.build.ref }}
+          ref: 'd863dc5ebc48ec42dab67e293d8bc780df437bb7'
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: panel-tests
-          sparse-checkout: .github/review.blood.txt
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - run: cp panel-tests/.github/review.blood.txt tools/smoke_tests.blood
-        shell: bash
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28
-      - run: mise run test:gui
-        env:
-          BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
-          BBAR_TEST_DESKTOP: ${{ runner.environment }}
-          BLOOD_NO_VERDICT_CACHE: 1
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+      - run: mise run fetch
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: panels-${{ runner.os }}-${{ matrix.build.label }}
-          path: ${{ runner.temp }}/panels/*.png
-          if-no-files-found: warn
-      - shell: bash
-        env:
-          PANEL: ${{ runner.temp }}/panels
-          BUILD: ${{ runner.os }}-${{ matrix.build.label }}
-          FIRST: ${{ matrix.build.first }}
-          SECOND: ${{ matrix.build.second }}
+          run-id: 52856096285
+          github-token: ${{ github.token }}
+          name: ${{ runner.os == 'Windows' && 'bbar-windows-x64' || 'bbar-macos' }}
+          path: ${{ runner.temp }}/main
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: ${{ matrix.build.run }}
+          github-token: ${{ github.token }}
+          name: ${{ runner.os == 'Windows' && 'bbar-windows-x64' || 'bbar-macos' }}
+          path: target
+      - name: Time the Windows launcher and measure its memory after five seconds
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          if [ "$FIRST" = README ]; then
-            cp assets/readme-screenshot.png "$BUILD-$FIRST.png"
-          else
-            cp "$PANEL/$FIRST.png" "$BUILD-$FIRST.png"
-          fi
-          cp "$PANEL/$SECOND.png" "$BUILD-$SECOND.png"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          path: ${{ runner.os }}-${{ matrix.build.label }}-${{ matrix.build.first }}.png
-          archive: false
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          path: ${{ runner.os }}-${{ matrix.build.label }}-${{ matrix.build.second }}.png
-          archive: false
+          Expand-Archive "$env:RUNNER_TEMP\main\bbar-windows-x64.zip" "$env:RUNNER_TEMP\main-package"
+          $env:BBAR_MAIN = "$env:RUNNER_TEMP\main-package\bbar\bbar.exe"
+          if (!(Test-Path $env:BBAR_MAIN)) { throw "Missing reference executable" }
+          ./tools/measure.ps1
+      - name: Time the Mac launcher and measure its memory after five seconds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ditto -x -k "$RUNNER_TEMP/main/bbar-macos.zip" "$RUNNER_TEMP/main"
+          ditto -x -k "target/bbar-macos.zip" "target"
+          export BBAR_MAIN="$RUNNER_TEMP/main/bbar.app/Contents/MacOS/bbar"
+          export BBAR_CURRENT="$PWD/target/bbar.app/Contents/MacOS/bbar"
+          measure_bbar() {
+            local exe=$1
+            shift
+            echo "Testing $exe $*"
+            BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
+            pid=$!
+            sleep 5
+            ps -o pid,rss,comm -p "$pid"
+            vmmap -summary "$pid" | grep -i 'Physical footprint'
+            kill "$pid"
+            wait "$pid" || true
+          }
+          for exe in "$BBAR_MAIN" "$BBAR_CURRENT"; do
+            measure_bbar "$exe" --background
+            measure_bbar "$exe"
+          done
+          BBAR_DATA="$(mktemp -d)" BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
