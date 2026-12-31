@@ -3,7 +3,7 @@
 //! The keyboard hooks of both systems call this, so nothing here may wait. The core decides which app a letter means.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
@@ -21,8 +21,9 @@ pub enum Held {
     Alt,
     #[cfg(windows)]
     CapsLock,
-    /// A user-recorded key or modifier set.
-    Custom,
+    /// A user-recorded native key or a combination of modifiers.
+    Key(u16),
+    Modifiers(u8),
 }
 
 enum Job {
@@ -36,9 +37,8 @@ enum Job {
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
 static IS_ON: AtomicBool = AtomicBool::new(false);
 static IS_HELD: AtomicBool = AtomicBool::new(false);
-static KEY: AtomicU8 = AtomicU8::new(0);
-static CUSTOM_MASK: AtomicU8 = AtomicU8::new(0);
-static CUSTOM_KEY: AtomicU16 = AtomicU16::new(0);
+static KEY: AtomicU16 = AtomicU16::new(0);
+static RECORDING: AtomicBool = AtomicBool::new(false);
 /// Whether the key did something since it is down. Otherwise it is an ordinary press of it.
 static WAS_USED: AtomicBool = AtomicBool::new(false);
 /// Changes with every key, so that a list that waits knows it is not wanted anymore.
@@ -79,17 +79,21 @@ fn add(job: Job) {
 
 /// `key` is one of `letters_keys` in `core/letters.blood`.
 pub fn turn(is_on: bool, key: &str) {
-    let fixed = match key { "ralt" | "ropt" => 1, "caps" => 2, _ => 0 };
-    KEY.store(if key.starts_with("custom:") { 3 } else { fixed }, SeqCst);
-    CUSTOM_MASK.store(0, SeqCst);
-    CUSTOM_KEY.store(0, SeqCst);
-    if let Some(value) = key.strip_prefix("custom:") {
-        let mut mask = 0;
-        for part in value.split('+') { mask |= match part { "ctrl" => 1, "alt" => 2, "shift" => 4, "super" => 8, _ => 0 }; }
-        CUSTOM_MASK.store(mask, SeqCst);
-        if mask == 0 { CUSTOM_KEY.store(custom_key_code(value), SeqCst); }
+    // A native key fits in the low byte. A set of modifiers goes in the high byte.
+    let code = match key {
+        "ralt" | "ropt" => 1,
+        "caps" => 2,
+        _ => key.strip_prefix("custom:").map_or(0, custom_code),
+    };
+    if KEY.swap(code, SeqCst) != code || !is_on {
+        held(false);
     }
     IS_ON.store(is_on, SeqCst);
+}
+
+pub fn recording(active: bool) {
+    RECORDING.store(active, SeqCst);
+    if active { held(false); }
 }
 
 pub fn key() -> Held {
@@ -97,52 +101,54 @@ pub fn key() -> Held {
         1 => Held::Alt,
         #[cfg(windows)]
         2 => Held::CapsLock,
-        3 => Held::Custom,
-        _ => Held::Main,
+        0..=2 => Held::Main,
+        code if code > 255 => Held::Modifiers((code >> 8) as u8),
+        code => Held::Key(code),
     }
 }
 
-pub fn custom_mask() -> u8 { CUSTOM_MASK.load(SeqCst) }
+pub const CTRL: u8 = 1;
+pub const ALT: u8 = 2;
+pub const SHIFT: u8 = 4;
+pub const LOGO: u8 = 8;
+const MODIFIERS: [(u8, &str); 4] = [(CTRL, "ctrl"), (ALT, "alt"), (SHIFT, "shift"), (LOGO, "super")];
 
-pub fn custom_key() -> u16 { CUSTOM_KEY.load(SeqCst) }
+pub fn modifiers(ctrl: bool, alt: bool, shift: bool, logo: bool) -> u8 {
+    u8::from(ctrl) | (u8::from(alt) << 1) | (u8::from(shift) << 2) | (u8::from(logo) << 3)
+}
 
-#[cfg(windows)]
-fn custom_key_code(key: &str) -> u16 {
+pub fn modifier_names(mask: u8) -> String {
+    MODIFIERS.iter().filter_map(|(bit, name)| (mask & bit != 0).then_some(*name)).collect::<Vec<_>>().join("+")
+}
+
+/// Extra Shift pins a letter. Shift sent by a Hyper remapper is part of the key.
+pub fn matches_set(required: u8, down: u8) -> bool {
+    down == required || down == required | SHIFT
+}
+
+fn custom_code(key: &str) -> u16 {
+    if key.contains('+') {
+        let mask: u8 = MODIFIERS.iter().filter(|(_, name)| key.split('+').any(|part| part == *name)).map(|(bit, _)| bit).sum();
+        return if mask.count_ones() >= 2 && modifier_names(mask) == key { u16::from(mask) << 8 } else { 0 };
+    }
     match key {
-        "capslock" => 20,
+        #[cfg(windows)]
         "insert" => 45,
+        #[cfg(windows)]
         "pause" => 19,
+        #[cfg(windows)]
         "contextmenu" => 93,
-        "shiftleft" => 160,
-        "shiftright" => 161,
-        "controlleft" => 162,
-        "controlright" => 163,
-        "altleft" => 164,
-        "altright" => 165,
-        "superleft" => 91,
-        "superright" => 92,
-        value if value.starts_with('f') => value[1..].parse::<u16>().ok().filter(|n| (1..=24).contains(n)).map_or(0, |n| 111 + n),
-        _ => 0,
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn custom_key_code(key: &str) -> u16 {
-    match key {
-        "capslock" => 57,
-        "insert" => 114,
-        "pause" => 113,
+        #[cfg(target_os = "macos")]
+        "insert" => 114, // Help on an extended Apple keyboard.
+        #[cfg(target_os = "macos")]
         "contextmenu" => 110,
-        "shiftleft" => 56,
-        "shiftright" => 60,
-        "controlleft" => 59,
-        "controlright" => 62,
-        "altleft" => 58,
-        "altright" => 61,
-        "superleft" => 55,
-        "superright" => 54,
-        value if value.starts_with('f') => match value { "f13" => 105, "f14" => 107, "f15" => 113, "f16" => 106, "f17" => 64, "f18" => 79, "f19" => 80, "f20" => 90, _ => 0 },
-        _ => 0,
+        _ => {
+            let Some(number) = key.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()) else { return 0 };
+            #[cfg(windows)]
+            return if (1..=24).contains(&number) { 111 + number } else { 0 };
+            #[cfg(target_os = "macos")]
+            return [0, 122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90].get(number as usize).copied().unwrap_or(0);
+        }
     }
 }
 
@@ -152,8 +158,12 @@ pub fn was_used() -> bool {
     WAS_USED.swap(false, SeqCst)
 }
 
-pub fn is_on() -> bool {
+pub fn enabled() -> bool {
     IS_ON.load(SeqCst)
+}
+
+pub fn is_on() -> bool {
+    enabled() && !RECORDING.load(SeqCst)
 }
 
 pub fn is_held() -> bool {
@@ -162,7 +172,7 @@ pub fn is_held() -> bool {
 
 /// The key itself. A key that stays down comes again and again.
 pub fn held(is_down: bool) {
-    if IS_HELD.swap(is_down, SeqCst) == is_down || !is_on() {
+    if is_down && !is_on() || IS_HELD.swap(is_down, SeqCst) == is_down {
         return;
     }
     TURN.fetch_add(1, SeqCst);

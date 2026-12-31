@@ -5,8 +5,9 @@
 use std::time::Instant;
 
 use rune::tok::motion;
-use rune::{Align, Color, Cx, El, Key, KeyEvent, Modifier, Mods, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Transition, Tx, col, el, icon, row, spacer, text, text_input};
+use rune::{Align, Color, Cx, El, GrowthSpec, Key, KeyEvent, Mods, PhysicalKey, PhysicalKeyCode, WindowEvent, ScrollFade, ScrollSpec, SharedWindowSpec, TextEdit, Titlebar, Transition, Tx, col, el, icon, row, spacer, text, text_input};
 
+use crate::letters;
 use crate::core::{Row, Setting, Settings};
 use crate::icons::{self, ARROW, MARK, RETURN, SEARCH};
 use crate::state::{self, State};
@@ -37,12 +38,101 @@ pub struct Window {
     held: Mods,
     /// When the large button turned the app letters on. The second click of two is not meant for the next step.
     turned_on: Option<Instant>,
-    pending_letters_key: Option<String>,
+    recording: Recording,
+    apps: TextEdit,
+    selected: usize,
+}
+
+fn app_results(window: &Window) -> Vec<usize> {
+    let query = window.apps.text.to_lowercase();
+    window.settings.lines.iter().enumerate().filter_map(|(index, line)| {
+        if line.kind != "app" { return None; }
+        let title = line.title.to_lowercase();
+        query.split_whitespace().all(|word| title.contains(word)).then_some(index)
+    }).collect()
+}
+
+fn add_app(s: &mut State, title: &str, file: &str, tx: &mut Tx) {
+    s.set("add-app", title, file, tx);
+    if s.settings.as_ref().is_some_and(|window| window.settings.records == "add-app") {
+        tx.focus("app-search", false);
+        return;
+    }
+    let row = format!("set-letter-letter:{title}");
+    tx.instant();
+    tx.focus_in(&row, "record", true);
+    tx.scroll_center(row);
+}
+
+fn picker_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(window) = &mut s.settings else { return false };
+    if !matches!(event.key, Key::Escape | Key::Up | Key::Down | Key::Enter) { return false; }
+    let results = app_results(window);
+    match event.key {
+        Key::Escape => {
+            s.stop_recording(tx);
+            tx.focus("add-app", true);
+        }
+        Key::Up | Key::Down if !results.is_empty() => {
+            let at = if event.key == Key::Up { window.selected.saturating_sub(1) } else { (window.selected + 1).min(results.len() - 1) };
+            tx.scroll_into_view(format!("pick-{at}"));
+            window.selected = at;
+        }
+        Key::Enter if tx.focused() == Some("app-search") || !tx.focus_visible() => {
+            if !tx.key_repeat() && let Some(&index) = results.get(window.selected) {
+                let app = window.settings.lines[index].clone();
+                add_app(s, &app.title, &app.file, tx);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn picker(window: &Window, scale: f32, t: &Theme, dark: bool) -> El {
+    let results = app_results(window);
+    let search = row().w_full().h(36.0).center_y().gap(PAD).px(PAD * 1.5).radius(PAD).fill(t.cap)
+        .child(icon(&SEARCH, 16.0).color(t.weak))
+        .child(text_input(&window.apps, DETAIL).key("app-search").label("Search installed apps").single_line().grow(1.0)
+            .color(t.text).caret_color(t.accent).placeholder("Search installed apps…", t.weak)
+            .on_edit(|s: &mut State| s.settings.as_mut().map_or(&mut s.action_query, |window| &mut window.apps))
+            .on_input_change(|s: &mut State, _| {
+                if let Some(window) = &mut s.settings { window.selected = 0; }
+            }));
+    let empty = results.is_empty();
+    // Only request icons for visible rows, so a search doesn't queue behind the whole Start menu.
+    let rows = col().key("matches").w_full().growth(GrowthSpec::default()).virtual_rows(results.len(), 44.0, |_: &State, index| format!("pick-{index}").into(), move |s: &State, index| {
+        let Some(window) = &s.settings else { return el() };
+        let Some(app) = window.settings.lines.get(results[index]) else { return el() };
+        let t = &theme(dark);
+        let (title, file) = (app.title.clone(), app.file.clone());
+        let pic = picture(s, &Row { kind: "window".into(), left: file.clone(), title: title.clone(), ..Row::default() }, scale, t);
+        let selected = index == window.selected;
+        row().key(format!("pick-{index}")).role("button").label(format!("Add {title}")).a11y_selected(selected)
+            .w_full().h(44.0).px(PAD * 2.0).center_y().gap(GAP).radius(PAD)
+            .fill(if selected { t.selected } else { Color::TRANSPARENT }).hover_fill(t.hover)
+            .child(pic).child(text(title.clone()).font(TITLE).color(t.text).grow(1.0).truncate())
+            .child(text(app.detail.clone()).font(SMALL).color(t.weak))
+            .children(selected.then(|| icon(&RETURN, 16.0).color(t.weak)))
+            .on_press(move |s: &mut State, tx: &mut Tx| add_app(s, &title, &file, tx))
+    });
+    let header = row().w_full().h(34.0).center_y().child(text("Add App").font(HEADING).color(t.text)).child(spacer())
+        .child(button("cancel-add", "Cancel", t).on_press(|s: &mut State, tx: &mut Tx| s.stop_recording(tx)));
+    let list = col().key(format!("installed-{}", window.apps.text)).w_full().min_h(0.0).grow(1.0).scroll(ScrollSpec::default())
+        .children(empty.then(|| text("No matching apps").key("empty").font(DETAIL).color(t.weak)))
+        .child(rows);
+    row().w_full().h_full().child(sidebar(window, false, t)).child(el().w(1.0).h_full().fill(t.line))
+        .child(col().grow(1.0).min_w(0.0).h_full().items_center().px(PAD * 4.0).pb(PAD * 3.0).child(el().w_full().h(BAND).window_drag())
+            .child(col().w_full().max_w(CONTENT).grow(1.0).min_h(0.0).gap(PAD * 2.0).child(header).child(search).child(list)))
 }
 
 impl Window {
     pub fn new(settings: Settings, page: &str) -> Window {
-        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, pending_letters_key: None }
+        Window { settings, page: page.to_owned(), query: TextEdit::new(""), is_in_front: true, held: Mods::NONE, turned_on: None, recording: Recording::default(), apps: TextEdit::new(""), selected: 0 }
+    }
+
+    pub fn reset_recording(&mut self) {
+        self.recording = Recording::default();
     }
 
     fn line(&self, id: &str) -> Option<&Setting> {
@@ -66,10 +156,19 @@ pub fn spec() -> SharedWindowSpec<State> {
         .centered()
         .titlebar(Titlebar::new(BAND))
         .poll(|s, _, tx| s.poll(tx))
+        .on_window_event(record_side)
         .on_key_capture(on_key)
-        .on_mods(|s, held, _| {
-            if let Some(window) = &mut s.settings {
-                window.held = held;
+        .on_mods(|s, held, tx| {
+            let Some(window) = &mut s.settings else { return };
+            let old = window.held;
+            window.held = held;
+            if window.settings.records != "letters-key" { return; }
+            if held.is_empty() && !old.is_empty() {
+                finish_modifiers(s, tx);
+            } else {
+                let previous = letters::modifiers(old.ctrl, old.alt, old.shift, old.logo);
+                let current = letters::modifiers(held.ctrl, held.alt, held.shift, held.logo);
+                if current & !previous != 0 { window.recording.mask |= current; }
             }
         })
         .on_focus(|s, is_focused, tx| {
@@ -87,27 +186,15 @@ pub fn spec() -> SharedWindowSpec<State> {
 
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(window) = &mut s.settings else { return false };
+    if window.settings.records == "add-app" {
+        return picker_key(s, event, tx);
+    }
     if window.settings.records == "letters-key" {
-        if matches!(&event.key, Key::Modifier { pressed: false, .. }) {
-            if let Some(keys) = window.pending_letters_key.take() {
-                s.set("key", "", &keys, tx);
-                return true;
-            }
-        } else if matches!(&event.key, Key::Modifier { pressed: true, .. }) {
-            if let Some(keys) = recorded_letters_key(event) {
-                window.pending_letters_key = Some(keys);
-                return true;
-            }
-        } else if window.pending_letters_key.is_some() && !event.mods.is_empty() {
-            if let Some(keys) = modifier_set(event.mods) {
-                window.pending_letters_key = None;
-                s.set("key", "", &keys, tx);
-                return true;
-            }
-        } else if let Some(keys) = recorded_letters_key(event) {
-            s.set("key", "", &keys, tx);
-            return true;
-        }
+        if tx.key_repeat() { return true; }
+        window.reset_recording();
+        let key = state::keys(event, tx).filter(|key| *key == window.settings.hotkey).unwrap_or_else(|| recorded_letters_key(event));
+        s.set("key", "", &key, tx);
+        return true;
     }
     let Some(pressed) = state::keys(event, tx) else { return false };
     // A long press is one press, but it can move in a text.
@@ -139,59 +226,80 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn modifier_set(mods: Mods) -> Option<String> {
-    let mut held = Vec::new();
-    if mods.ctrl { held.push("ctrl"); }
-    if mods.alt { held.push("alt"); }
-    if mods.shift { held.push("shift"); }
-    if mods.logo { held.push("super"); }
-    (held.len() > 1).then(|| format!("custom:{}", held.join("+")))
+/// A shared window reports the set through on_mods. Only a physical
+/// key event distinguishes the left and right keys or identifies AltGr.
+#[derive(Default)]
+struct Recording {
+    mask: u8,
+    single: &'static str,
 }
 
-/// Records one harmless non-typing key, or the modifier set that is held with it.
-fn recorded_letters_key(event: &KeyEvent) -> Option<String> {
-    let modifier_name = match &event.key {
-        Key::Modifier { modifier, pressed: true } => Some(match modifier {
-            Modifier::ShiftLeft => "shiftleft",
-            Modifier::ShiftRight => "shiftright",
-            Modifier::ControlLeft => "controlleft",
-            Modifier::ControlRight => "controlright",
-            Modifier::AltLeft => "altleft",
-            Modifier::AltRight => "altright",
-            Modifier::SuperLeft => "superleft",
-            Modifier::SuperRight => "superright",
-            Modifier::Fn => "fn",
-            Modifier::AltGraph => "altgraph",
-            Modifier::HyperLeft => "hyperleft",
-            Modifier::HyperRight => "hyperright",
-            Modifier::MetaLeft => "metaleft",
-            Modifier::MetaRight => "metaright",
-            _ => return None,
-        }),
-        _ => None,
+fn record_side(s: &mut State, event: &WindowEvent, tx: &mut Tx) -> bool {
+    use PhysicalKeyCode as Code;
+    let Some(window) = &mut s.settings else { return false };
+    if window.settings.records != "letters-key" { return false; }
+    let WindowEvent::Key(event) = event else { return false };
+    let PhysicalKey::Code(code) = event.physical_key else { return false };
+    let (bit, side) = match code {
+        Code::Fn | Code::Hyper | Code::Meta => {
+            if event.pressed { s.set("key", "", "custom:unsupported", tx); }
+            return true;
+        }
+        Code::ShiftLeft => (letters::SHIFT, "shiftleft"),
+        Code::ShiftRight => (letters::SHIFT, "shiftright"),
+        Code::ControlLeft => (letters::CTRL, "controlleft"),
+        Code::ControlRight => (letters::CTRL, if cfg!(windows) { "controlright" } else { "unsupported" }),
+        Code::AltLeft => (letters::ALT, "altleft"),
+        Code::AltRight => (letters::ALT, if cfg!(windows) { "altright" } else { "rightopt" }),
+        Code::SuperLeft => (letters::LOGO, "superleft"),
+        Code::SuperRight => (letters::LOGO, if cfg!(windows) { "superright" } else { "rightcmd" }),
+        _ => return false,
     };
-    if modifier_name.is_some() {
-        let mods = event.mods;
-        let mut held = Vec::new();
-        if mods.ctrl { held.push("ctrl"); }
-        if mods.alt { held.push("alt"); }
-        if mods.shift { held.push("shift"); }
-        if mods.logo { held.push("super"); }
-        // A single modifier keeps its side. A set is intentionally generic so a Hyper remap works.
-        return Some(if held.len() <= 1 { format!("custom:{}", modifier_name?) } else { format!("custom:{}", held.join("+")) });
+    if event.pressed {
+        window.recording.mask |= bit;
+        window.recording.single = side;
+    } else if window.held.is_empty() {
+        finish_modifiers(s, tx);
     }
-    if !event.mods.is_empty() { return None; }
-    let key = match &event.key {
-        Key::Function(n) => format!("f{n}"),
-        Key::Insert => "insert".to_owned(),
-        Key::Pause => "pause".to_owned(),
-        Key::ContextMenu => "contextmenu".to_owned(),
-        Key::CapsLock => "capslock".to_owned(),
-        Key::NumLock => "numlock".to_owned(),
-        Key::ScrollLock => "scrolllock".to_owned(),
-        _ => return None,
+    false
+}
+
+fn finish_modifiers(s: &mut State, tx: &mut Tx) {
+    let Some(window) = &mut s.settings else { return };
+    let Recording { mask, single } = std::mem::take(&mut window.recording);
+    if mask == 0 { return; }
+    let key = if mask.count_ones() > 1 {
+        letters::modifier_names(mask)
+    } else if single.is_empty() {
+        match mask {
+            letters::SHIFT => "shiftleft",
+            letters::CTRL => "controlleft",
+            letters::ALT => "altleft",
+            _ => "superleft",
+        }.to_owned()
+    } else { single.to_owned() };
+    #[cfg(windows)]
+    if key == "altright" && !crate::typist::uses_altgr() {
+        s.set("change", "letters-key", "ralt", tx);
+        return;
+    }
+    s.set("key", "", &format!("custom:{key}"), tx);
+}
+
+fn recorded_letters_key(event: &KeyEvent) -> String {
+    let mods = event.mods;
+    let key = match event.key {
+        Key::Escape => return "escape".to_owned(),
+        _ if !mods.is_empty() => return "shortcut".into(),
+        Key::Function(n) if (1..=if cfg!(windows) { 24 } else { 20 }).contains(&n) => return format!("custom:f{n}"),
+        Key::Insert => "insert",
+        Key::Pause if cfg!(windows) => "pause",
+        Key::ContextMenu => "contextmenu",
+        Key::CapsLock if cfg!(windows) => "capslock",
+        Key::Text(_) | Key::Enter | Key::Command(_) => return "typing".into(),
+        _ => "unsupported",
     };
-    Some(format!("custom:{key}"))
+    format!("custom:{key}")
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -200,7 +308,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = theme(cx.system_dark());
     let scale = cx.env().scale;
     let Some(window) = &s.settings else { return el().fill(t.background) };
-    let content = if window.settings.step > 0 { first_steps(s, window, scale, &t) } else { pages(s, window, scale, &t) };
+    let content = if window.settings.records == "add-app" {
+        picker(window, scale, &t, cx.system_dark())
+    } else if window.settings.step > 0 {
+        first_steps(s, window, scale, &t)
+    } else {
+        pages(s, window, scale, &t)
+    };
     el().w_full().h_full().fill(t.background).child(content)
 }
 
@@ -218,16 +332,21 @@ pub const SCENES: &[Scene] = &[
     ("step-3", |s| scene(s, "general", 3)),
     ("step-4", |s| scene(s, "general", 4)),
     ("letters-record", |s| {
-        s.show_settings("letters", 0);
-        if let Some(window) = &mut s.settings { window.settings.records = "letters-key".to_owned(); }
+        s.letters_scene("record\tletters-key\t");
         rune::scene_window(spec());
     }),
     ("letters-picker", |s| {
-        s.show_settings("letters", 0);
-        if let Some(window) = &mut s.settings { window.settings.records = "add-app".to_owned(); }
+        s.letters_scene("add-app\t\t");
+        if let Some(window) = &mut s.settings {
+            window.apps = TextEdit::new("code");
+            window.apps.focused = true;
+        }
         rune::scene_window(spec());
     }),
-    ("letters-removed", |s| scene(s, "letters", 0)),
+    ("letters-removed", |s| {
+        s.letters_scene("remove-letter\tSpotify\t");
+        rune::scene_window(spec());
+    }),
 ];
 
 fn scene(s: &mut State, page: &str, step: usize) {
@@ -253,7 +372,7 @@ fn pages(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
     let is_search = !typed.is_empty();
     let mut content = col().w_full().max_w(CONTENT).gap(PAD * 2.0);
     for (id, _, name) in PAGES.into_iter().filter(|(id, ..)| is_search || *id == window.page) {
-        let lines: Vec<&Setting> = window.settings.lines.iter().filter(|line| line.page == id && (line.kind != "app" || window.settings.records == "add-app") && (!is_search || is_found(line, &typed))).collect();
+        let lines: Vec<&Setting> = window.settings.lines.iter().filter(|line| line.page == id && (!is_search || is_found(line, &typed))).collect();
         if !lines.is_empty() {
             content = content.child(row().key(format!("name-{id}")).h(34.0).center_y().child(text(name).font(HEADING).color(t.text))).children(cards(s, window, &lines, scale, t));
         }
@@ -315,6 +434,9 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
             text_input(&window.query, DETAIL)
                 .key(SEARCH_FIELD)
                 .label("Search settings")
+                .on_focus_change(|s: &mut State, focused, tx| {
+                    if focused && s.settings.as_ref().is_some_and(|w| !w.settings.records.is_empty()) { s.stop_recording(tx); }
+                })
                 .single_line()
                 .grow(1.0)
                 .color(t.text)
@@ -326,7 +448,13 @@ fn sidebar(window: &Window, is_search: bool, t: &Theme) -> El {
     for (id, glyph, name) in PAGES {
         list = list.child(entry(id, glyph, name, !is_search && id == window.page).on_press(move |s: &mut State, tx: &mut Tx| open_page(s, id, tx)));
     }
-    let notice = text(window.settings.notice.clone()).font(SMALL).color(if window.settings.is_error { t.error } else { t.weak }).wrap().px(PAD).pb(PAD);
+    let shown = if window.settings.records == "letters-key" { "" } else { &window.settings.notice };
+    let mut notice = row().w_full().px(PAD).pb(PAD).gap(PAD).center_y()
+        .child(text(shown.to_owned()).grow(1.0).min_w(0.0).font(SMALL).color(if window.settings.is_error { t.error } else { t.weak }).wrap());
+    if let Some(title) = shown.strip_prefix("Removed ") {
+        let title = title.to_owned();
+        notice = notice.child(button("undo-remove", "Undo", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("undo-remove", &title, "", tx)));
+    }
     list.child(spacer()).child(notice).child(entry("steps", "flag", "First Steps", false).on_press(|s: &mut State, tx: &mut Tx| {
         open_page(s, "general", tx);
         s.set("step", "", "1", tx);
@@ -338,7 +466,17 @@ fn cards(s: &State, window: &Window, lines: &[&Setting], scale: f32, t: &Theme) 
     lines
         .chunk_by(|one, next| one.section == next.section)
         .map(|lines| {
-            let heading = (!lines[0].section.is_empty()).then(|| text(lines[0].section.clone()).font(SMALL).color(t.weak).ml(PAD * 2.0).mt(PAD));
+            let heading = if lines[0].section.is_empty() { None } else if lines[0].section == "Your Apps" && lines[0].page == "letters" {
+                Some(row().w_full().h(30.0).center_y().px(PAD * 2.0).mt(PAD).child(text(lines[0].section.clone()).font(SMALL).color(t.weak)).child(spacer()).child(button("add-app", "Add App…", t).on_press(|s: &mut State, tx: &mut Tx| {
+                    open_page(s, "letters", tx);
+                    if let Some(window) = &mut s.settings {
+                        window.apps = TextEdit::new("");
+                        window.selected = 0;
+                    }
+                    s.set("add-app", "", "", tx);
+                    tx.focus("app-search", false);
+                })))
+            } else { Some(text(lines[0].section.clone()).font(SMALL).color(t.weak).ml(PAD * 2.0).mt(PAD)) };
             col().key(format!("card-{}-{}", lines[0].page, lines[0].section)).w_full().gap(PAD).children(heading).child(card(lines.iter().map(|line| setting(s, window, line, scale, t)), t))
         })
         .collect()
@@ -385,25 +523,20 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
             .hover_fill(t.hover)
             .on_press(move |s: &mut State, tx: &mut Tx| s.set("change", &id, "", tx))
             .child(switch(line.value == "On", t)),
+        "choice" if line.id == "letters-key" && is_waiting => {
+            let ask = if window.settings.is_error { window.settings.notice.as_str() } else { "Press a key or keys" };
+            body.child(recorder(line, true, ask, "", t))
+        }
         "choice" => body.child(choices(line, t)),
         "keys" => body.child(recorder(line, is_waiting, "Press the new keys", &keys_text(&line.value), t)),
         "letter" => {
-            let own = Some({
-                let title = line.title.clone();
-                button("remove", "Remove", t).on_press(move |s: &mut State, tx: &mut Tx| s.set("remove-letter", &title, "", tx))
-            });
-            let shown = if line.value.is_empty() { "None" } else { &line.value };
-            // The lines of the apps stay equally high, so this stands beside the letter.
-            let shared = (!line.detail.is_empty()).then(|| text(line.detail.clone()).font(KIND.lh(17.0)).color(t.weak).truncate());
-            body.children(own).children(shared).child(recorder(line, is_waiting, "Press a letter", shown, t))
-        }
-        "app" => {
-            let id = line.title.clone();
-            let app_id = line.value.clone();
-            body.role("button").label(format!("Add {id}")).focusable(true).radius(12.0).hover_fill(t.hover).on_press(move |s: &mut State, tx: &mut Tx| s.set("add-app", &id, &app_id, tx)).child(button("add", "Add", t))
-        }
-        "note" if line.id == "add-app" => {
-            body.role("button").label("Add an App").focusable(true).radius(12.0).hover_fill(t.hover).on_press(|s: &mut State, tx: &mut Tx| s.set("add-app", "", "", tx))
+            let title = line.title.clone();
+            let remove = control("remove", format!("Remove {title}"), t).group_opacity(0.0, 1.0)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.set("remove-letter", &title, "", tx))
+                .child(text("×").font(TITLE).color(t.weak));
+            let shared = (!line.detail.is_empty() && !is_waiting).then(|| text(line.detail.clone()).font(KIND.lh(17.0)).color(t.weak).truncate());
+            let ask = if line.choices == "pinned" { "Press a letter · Backspace to reset" } else { "Press a letter" };
+            body.hover_group().children(shared).child(recorder(line, is_waiting, ask, &line.value, t)).child(remove)
         }
         "name" => {
             let is_keys = line.choices == "keys";
@@ -452,11 +585,11 @@ fn button(key: &'static str, label: &'static str, t: &Theme) -> El {
 }
 
 /// Shows keys, and takes new ones after a press on them.
-fn recorder(line: &Setting, is_waiting: bool, asks: &'static str, shown: &str, t: &Theme) -> El {
+fn recorder(line: &Setting, is_waiting: bool, asks: &str, shown: &str, t: &Theme) -> El {
     let id = line.id.clone();
     let body = control("record", format!("Change {}", line.title), t).on_press(move |s: &mut State, tx: &mut Tx| s.set("record", &id, "", tx));
     if is_waiting {
-        return body.fill(t.accent.alpha(0.16)).border(1.0, t.accent).child(text(asks).font(SMALL).color(t.text));
+        return body.fill(t.accent.alpha(0.16)).border(1.0, t.accent).child(text(asks.to_owned()).font(SMALL).color(t.text));
     }
     frame(body, t).child(text(shown.to_owned()).font(SMALL).color(t.text))
 }
@@ -479,7 +612,17 @@ fn choices(line: &Setting, t: &Theme) -> El {
                 .center()
                 .fill(if is_chosen { t.selected } else { Color::TRANSPARENT })
                 .hover_fill(if is_chosen { t.selected } else { t.hover })
-                .on_press(move |s: &mut State, tx: &mut Tx| if id == "letters-key" && value == "custom" { s.set("record", "letters-key", "", tx) } else { s.set("change", &id, &value, tx) })
+                .on_press(move |s: &mut State, tx: &mut Tx| if id == "letters-key" && value.starts_with("custom") {
+                    if let Some(window) = &mut s.settings { window.reset_recording(); }
+                    s.set("record", "letters-key", "", tx);
+                } else {
+                    #[cfg(windows)]
+                    if id == "letters-key" && value == "ralt" && crate::typist::uses_altgr() {
+                        s.set("change", &id, "altgr", tx);
+                        return;
+                    }
+                    s.set("change", &id, &value, tx)
+                })
                 .child(text(name.to_owned()).font(SMALL).color(if is_chosen { t.text } else { t.weak })),
         );
     }

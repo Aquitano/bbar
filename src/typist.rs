@@ -40,7 +40,9 @@ thread_local! {
     /// Windows calls the hook without a way to pass this.
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
     /// The letter that went to the app letters, and when it last came. It comes again and again until it is let go.
-    static TAKEN: Cell<Option<(u8, Instant)>> = const { Cell::new(None) };
+    static TAKEN: Cell<[Option<Instant>; 26]> = const { Cell::new([None; 26]) };
+    /// Which modifier releases still need a neutral keystroke to prevent Start or the menu bar.
+    static MASK_MENU: Cell<u8> = const { Cell::new(0) };
 }
 
 impl Watcher {
@@ -85,7 +87,7 @@ fn watch(news: &Receiver<String>) {
             // SAFETY: a hook that is gone only makes the call fail.
             unsafe { _ = UnhookWindowsHookEx(old) };
         }
-        if is_needed || letters::is_on() {
+        if is_needed || letters::enabled() {
             // SAFETY: the function lives as long as the program, and the hook belongs to this thread.
             hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0) }.ok();
         }
@@ -116,78 +118,109 @@ unsafe extern "system" fn on_key(code: i32, event: WPARAM, info: LPARAM) -> LRES
     unsafe { CallNextHookEx(None, code, event, info) }
 }
 
+/// AltGr is reported as Ctrl+Alt. Test the current layout without changing its dead-key state.
+pub fn uses_altgr() -> bool {
+    let mut keys = [0; 256];
+    keys[VK_CONTROL.0 as usize] = 0x80;
+    keys[VK_MENU.0 as usize] = 0x80;
+    // SAFETY: this is the settings thread's layout. Both buffers have the documented sizes.
+    unsafe {
+        let layout = GetKeyboardLayout(0);
+        (b'A'..=b'Z').any(|key| ToUnicodeEx(key.into(), 0, &keys, &mut [0; 8], 4, Some(layout)) != 0)
+    }
+}
+
 /// The key of the app letters and a letter are for those. With Shift they pin the letter to the app in front.
 fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
     // SAFETY: the call takes a number.
     let is_held = |code: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 };
-    // AltGr is Right Alt with a Left Ctrl that nobody pressed.
-    let (key, others_held) = match letters::key() {
-        Held::Main => (VK_RCONTROL, [VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
-        Held::Alt => (VK_RMENU, [VK_RCONTROL, VK_LMENU, VK_LWIN, VK_RWIN]),
-        Held::CapsLock => (VK_CAPITAL, [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
-        Held::Custom => (VIRTUAL_KEY(0), [VIRTUAL_KEY(0); 4]),
+    let (active, pin) = match letters::key() {
+        Held::Modifiers(required) => {
+            let down = after_event(code, is_down, is_held);
+            let active = letters::matches_set(required, down);
+            let released = if is_down { 0 } else { menu_bit(code) };
+            // Remember both until their individual key-ups, even when Ctrl or Shift goes up first.
+            if letters::is_held() && !active && letters::was_used() {
+                MASK_MENU.set(required & (letters::ALT | letters::LOGO));
+            }
+            let mask = MASK_MENU.get();
+            MASK_MENU.set(mask & down & !menu_bit(code));
+            letters::held(active);
+            if mask & released != 0 { return let_go(code); }
+            if matches!(code, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN) {
+                return false;
+            }
+            (active, required & letters::SHIFT == 0 && down & letters::SHIFT != 0)
+        }
+        held => {
+            // Never steal AltGr text, including after a change of keyboard layout.
+            let (key, others) = match held {
+                Held::Main => (VK_RCONTROL, [VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+                Held::Alt => (VK_RMENU, [VK_CONTROL, VK_LMENU, VK_LWIN, VK_RWIN]),
+                Held::CapsLock => (VK_CAPITAL, [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+                Held::Key(key) => (VIRTUAL_KEY(key), [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+                Held::Modifiers(_) => unreachable!(),
+            };
+            // No hook sees a key released in an administrator's window.
+            if !is_held(key) && (code != key || is_down) { letters::held(false); }
+            if code == key {
+                if is_down && key == VK_RMENU && is_held(VK_LCONTROL) { return false; }
+                if is_down && letters::is_held() { return true; }
+                letters::held(is_down);
+                return !is_down && letters::was_used() && let_go(key);
+            }
+            if (key, code) == (VK_RMENU, VK_LCONTROL) { return false; }
+            (letters::is_held() && !others.into_iter().any(is_held), is_held(VK_SHIFT))
+        }
     };
-    if matches!(letters::key(), Held::Custom) && letters::custom_mask() != 0 {
-        let held = |code: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 };
-        let mask = letters::custom_mask();
-        let active = mask & 1 == 0 || held(VK_CONTROL);
-        let active = active && (mask & 2 == 0 || held(VK_MENU));
-        let active = active && (mask & 4 == 0 || held(VK_SHIFT));
-        let active = active && (mask & 8 == 0 || held(VK_LWIN) || held(VK_RWIN));
-        letters::held(active);
-        if !active { return false; }
-    }
-    if matches!(letters::key(), Held::Custom) && letters::custom_mask() == 0 {
-        let custom = VIRTUAL_KEY(letters::custom_key());
-        if code == custom {
-            letters::held(is_down);
-            return !is_down && letters::was_used() && let_go(custom);
-        }
-        if unsafe { GetAsyncKeyState(i32::from(custom.0)) } >= 0 { return false; }
-    }
-    if code == key {
-        // No hook sees a key that is let go in the window of an administrator.
-        if is_down && !is_held(key) {
-            letters::held(false);
-        }
-        letters::held(is_down);
-        return !is_down && letters::was_used() && let_go(key);
-    }
-    // A key has the letter of the layout as its number.
     let letter = u8::try_from(code.0).ok().filter(u8::is_ascii_uppercase);
     let now = Instant::now();
-    if let Some((taken, last)) = TAKEN.get()
-        && letter == Some(taken)
-        && now - last < LONGEST_REPEAT
-    {
-        TAKEN.set(is_down.then_some((taken, now)));
-        return true;
-    }
-    if !is_down {
-        return false;
-    }
-    let Some(letter) = letter.filter(|_| is_held(key) && !others_held.into_iter().any(is_held)) else {
-        if (key, code) != (VK_RMENU, VK_LCONTROL) {
-            letters::other();
+    if let Some(letter) = letter {
+        let mut taken = TAKEN.get();
+        let last = &mut taken[(letter - b'A') as usize];
+        if last.is_some_and(|last| now - last < LONGEST_REPEAT) {
+            *last = is_down.then_some(now);
+            TAKEN.set(taken);
+            return true;
         }
+    }
+    if !is_down { return false; }
+    let Some(letter) = letter.filter(|_| active) else {
+        letters::other();
         return false;
     };
-    TAKEN.set(Some((letter, now)));
+    let mut taken = TAKEN.get();
+    taken[(letter - b'A') as usize] = Some(now);
+    TAKEN.set(taken);
     // The next word belongs to another program.
     take("");
-    letters::press(char::from(letter.to_ascii_lowercase()), is_held(VK_SHIFT));
+    letters::press(char::from(letter.to_ascii_lowercase()), pin);
     true
+}
+
+fn menu_bit(code: VIRTUAL_KEY) -> u8 {
+    match code {
+        VK_MENU | VK_LMENU | VK_RMENU => letters::ALT,
+        VK_LWIN | VK_RWIN => letters::LOGO,
+        _ => 0,
+    }
+}
+
+/// Windows updates the asynchronous state only after this hook returns.
+fn after_event(code: VIRTUAL_KEY, is_down: bool, before: impl Fn(VIRTUAL_KEY) -> bool) -> u8 {
+    let down = |key| if key == code { is_down } else { before(key) };
+    let pair = |both, left, right| if code == both { is_down } else { down(left) || down(right) };
+    letters::modifiers(pair(VK_CONTROL, VK_LCONTROL, VK_RCONTROL), pair(VK_MENU, VK_LMENU, VK_RMENU),
+        pair(VK_SHIFT, VK_LSHIFT, VK_RSHIFT), down(VK_LWIN) || down(VK_RWIN))
 }
 
 /// Takes back what the key does by itself. Returns whether that already let go of it.
 fn let_go(key: VIRTUAL_KEY) -> bool {
     match key {
-        // Alt alone would open the menu of the program in front. With another key in between it does not.
-        VK_RMENU => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (VK_RMENU, false)]),
         // It has turned the capitals on or off, and does so again. For Windows it is still down here, so it has to go up first.
         VK_CAPITAL => others::send_keys(&[(VK_CAPITAL, false), (VK_CAPITAL, true), (VK_CAPITAL, false)]),
         // Win and Menu would open something after a consumed letter.
-        VK_LWIN | VK_RWIN | VK_APPS => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (key, false)]),
+        VK_MENU | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN | VK_APPS => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (key, false)]),
         _ => return false,
     }
     true
@@ -253,6 +286,25 @@ fn letter(key: &KBDLLHOOKSTRUCT, code: VIRTUAL_KEY) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hyper_starts_on_the_last_down_and_ends_on_the_first_up() {
+        let keys = [VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN];
+        for a in keys { for b in keys { for c in keys {
+            if a == b || b == c || a == c { continue; }
+            let d = keys.into_iter().find(|k| ![a, b, c].contains(k)).unwrap();
+            let order = [a, b, c, d];
+            for (i, code) in order.into_iter().enumerate() {
+                assert_eq!(letters::matches_set(15, after_event(code, true, |k| order[..i].contains(&k))), i == 3);
+                assert!(!letters::matches_set(15, after_event(code, false, |k| order[i..].contains(&k))));
+            }
+        }}}
+        // No time needs to pass between the remapper's events. Later the OS
+        // snapshot recovers even if the hook saw no releases on the lock screen.
+        let letter = VIRTUAL_KEY(b'A'.into());
+        assert!(letters::matches_set(15, after_event(letter, true, |k| keys.contains(&k))));
+        assert!(!letters::matches_set(15, after_event(letter, true, |_| false)));
+    }
 
     #[test]
     fn a_key_that_comes_while_a_text_is_sent_does_not_end_bbar() {
