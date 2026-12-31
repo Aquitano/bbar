@@ -265,7 +265,7 @@ priv fn Frame.answer(mut f: Frame, r: Row, y: i32) {
     }
 }
 
-priv fn Frame.footer(mut f: Frame, s: Session, main: str, locked: bool) {
+priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) {
     let t = f.theme
     f.fill(rect(0, FOOT - 1, WIDTH, 1), t.line)
     f.fill(rect(0, FOOT, WIDTH, HEIGHT - FOOT), t.foot)
@@ -290,8 +290,8 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, locked: bool) {
         f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
         right -= w
     }
-    let warning = locked && s.view_name == "clips" && s.notice.is_empty()
-    let notice = if warning { "History locked. New copies stay in memory." } else { s.notice.clone() }
+    let warning = !history_warning.is_empty() && s.view_name == "clips" && s.notice.is_empty()
+    let notice = if warning { history_warning.clone() } else { s.notice.clone() }
     f.text(rect(start, FOOT, right - start - 8, 40), notice, if s.is_error || warning { t.error } else { t.text }, 12)
 }
 
@@ -385,7 +385,7 @@ pub fn Launcher.frame(mut l: Launcher, dark: bool) -> Frame {
         let actions = l.session.actions_for(l.session.rows[l.session.at])
         if !actions.is_empty() { main = actions[0].title.clone() }
     }
-    f.footer(l.session, main, l.history_locked)
+    f.footer(l.session, main, l.history_warning)
     if l.session.panel is .Some(p) { f.actions(p, l.action_top) }
     if l.hits != f.hits {
         l.controls += 1

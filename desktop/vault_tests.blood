@@ -44,7 +44,7 @@ test "a blocked clear retries only old files, keeping copies made meanwhile" {
         for file in ["history", "history.broken", "1234abcd1234abcd"] {
             assert (try std.sys.write_text(std.path.join("clips", file), "data")).is_ok()
         }
-        v.retry()
+        let _ = v.retry()
         assert !(std.sys.Fs.exists(std.path.join("clips", "history.broken")) ?? true)
         assert std.sys.Fs.exists(std.path.join("clips", "history")) ?? false
         assert std.sys.Fs.exists(std.path.join("clips", "1234abcd1234abcd")) ?? false
@@ -70,5 +70,27 @@ test "the OS protects text, empty data and images and refuses truncated cipherte
             assert c.crypt(sealed, false) == .Some(plain.clone())
             assert c.crypt(sealed[0..sealed.len() - 1], false).is_none()
         }
+    }
+}
+
+@target(os: "macos", os: "windows")
+test "a blocked history write warns until the latest snapshot reaches disk" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live, Memory, DPAPI, Keychain } {
+        let dir = std.test.TempDir.new()?
+        let root = dir.path()
+        defer std.test.TempDir.close_quiet(move dir)
+        let blocked = std.path.join(root, "blocked")
+        std.sys.write_text(blocked, "a file, not a folder")?
+        let v = Vault { folder: blocked, cipher: Cipher { key: Vec.zeroed_u8(32) } }
+        let l = Launcher.open(root, Place {})
+        l.reply(v.run(Effect { name: "keep", a: "earlier" }))
+        assert !l.history_warning.is_empty()
+        l.reply(v.run(Effect { name: "keep", a: "latest" }))
+        l.reply(v.retry())
+        assert !l.history_warning.is_empty()
+        v.folder = root
+        l.reply(v.retry())
+        assert l.history_warning.is_empty()
+        assert v.run(Effect { name: "load" }).a == "latest"
     }
 }

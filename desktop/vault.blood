@@ -7,7 +7,7 @@ pub struct Vault {
     folder: str
     cipher: Cipher = Cipher {}
     removing: Vec<str> = []
-    unsaved: Option<str> = .None
+    unsaved: Option<Effect> = .None
 }
 
 pub fn image_name(name: str) -> bool {
@@ -71,12 +71,25 @@ pub fn Vault.clear(mut v: Vault) needs { std.sys.Fs } {
     }
 }
 
-pub fn Vault.retry(mut v: Vault) needs { std.sys.Fs, Secrets } {
+/// Report only the first failed write and the eventual recovery. A retry
+/// always uses the newest snapshot, including any pins or removals.
+priv fn Vault.persist(mut v: Vault, move job: Effect, waiting: bool) -> Effect needs { std.sys.Fs, Secrets } {
+    let generation = job.generation
+    if v.write("history", std.bytes.of_str(job.a)) {
+        v.unsaved = .None
+        if waiting { return Effect { name: "history-saved", generation } }
+    } else {
+        v.unsaved = .Some(move job)
+        if !waiting { return Effect { name: "history-unsaved", generation } }
+    }
+    Effect { name: "" }
+}
+
+pub fn Vault.retry(mut v: Vault) -> Effect needs { std.sys.Fs, Secrets } {
     let names = std.mem.take(mut v.removing)
     for name in names { v.remove(name) }
-    if std.mem.take(mut v.unsaved) is .Some(history) && !v.write("history", std.bytes.of_str(history)) {
-        v.unsaved = .Some(move history)
-    }
+    if std.mem.take(mut v.unsaved) is .Some(job) { return v.persist(move job, true) }
+    Effect { name: "" }
 }
 
 /// A crash can leave an image without a row. Never guess which files are
@@ -108,12 +121,8 @@ pub fn Vault.run(mut v: Vault, move job: Effect) -> Effect needs { Secrets, std.
             v.clear()
             if !v.removing.is_empty() { return failed("A clipboard file is in use. bbar will retry the clear") }
         }
-        "keep" => {
-            // Retry the latest snapshot. Reloading an older one would bring
-            // back entries the user has just removed.
-            if v.write("history", std.bytes.of_str(job.a)) { v.unsaved = .None }
-            else { v.unsaved = .Some(move job.a) }
-        }
+        "retry" => return v.retry()
+        "keep" => { let waiting = v.unsaved.is_some(); return v.persist(move job, waiting) }
         "drop" => {
             if image_name(job.a) { v.remove(job.a) }
         }

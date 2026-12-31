@@ -24,7 +24,7 @@ pub struct Launcher {
     follows: bool = false
     loaded: bool = false
     loading: bool = false
-    history_locked: bool = false
+    history_warning: str = ""
     cleared: u64 = 0
     image: str = ""
     picture: Vec<u8> = []
@@ -79,7 +79,7 @@ pub fn Launcher.request(mut l: Launcher, move job: Effect) {
             l.cleared += 1
             l.loaded = true
             l.loading = false
-            l.history_locked = false
+            l.history_warning = ""
         }
         "drop" => if !l.loaded { return }
         "keep" | "load" => {
@@ -246,6 +246,12 @@ pub fn Launcher.delay(l: Launcher, maximum: u64) -> u64 {
 }
 
 pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if result.name == "history-unsaved" || result.name == "history-saved" {
+        if result.generation != l.cleared { return }
+        l.history_warning = if result.name == "history-unsaved" { "History not saved. bbar will retry." } else { "" }
+        l.dirty = true
+        return
+    }
     if result.name == "ended" {
         if l.shown { l.request(Effect { name: "processes" }); let _ = l.send(result.a, result.b) }
         return
@@ -259,7 +265,7 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
         if result.name != "clip" {
             l.loading = false
             l.loaded = result.name == "clips"
-            l.history_locked = !l.loaded
+            l.history_warning = if l.loaded { "" } else { "History locked. New copies stay in memory." }
             if !l.loaded { l.dirty = true; return }
         }
     }
