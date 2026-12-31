@@ -14,6 +14,7 @@ pub struct WinUI {
     hint: str = ""
     placeholder: u64 = 0
     panel: bool = false
+    contact: u64 = 0
     hook: u64 = 0
     clip_at: u64 = 0
     tree_at: u64 = 0
@@ -136,6 +137,8 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
 pub fn WinUI.hide(mut ui: WinUI) needs { Windows } {
     if !ui.l.shown { return }
     ui.visible = false
+    ui.contact = 0
+    if Win.captured() == ui.hwnd { let _ = Win.release_capture() }
     ui.l.hide()
     ui.controls.clear()
     let _ = Win.show(ui.hwnd, 0)
@@ -251,8 +254,11 @@ priv fn signed_word(x: u64) -> i32 {
 }
 
 priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
-    let x = points(signed_word(msg.lp), ui.canvas.dpi)
-    let y = points(signed_word(msg.lp >> 16), ui.canvas.dpi)
+    let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
+    // Wheel and pointer messages use screen coordinates, mouse events use client coordinates.
+    if msg.id == 0x20A || (msg.id >= 0x245 && msg.id <= 0x247) { let _ = Win.client(ui.hwnd, mut pt) }
+    let x = points(pt.x, ui.canvas.dpi)
+    let y = points(pt.y, ui.canvas.dpi)
     match msg.id {
         WAKE => ()
         ACCESS => if ui.controls.list == 0 {
@@ -269,7 +275,14 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         }
         QUIT => ui.l.quit = true
         REOPEN => ui.open()
-        HIDE => if WinJobs.foreground() != ui.hwnd || msg.wp != 0 { ui.hide() }
+        HIDE => {
+            ui.l.cancel_pointer()
+            if WinJobs.foreground() != ui.hwnd || msg.wp != 0 { ui.hide() }
+        }
+        CAPTURE_LOST => if ui.contact == (msg.wp & 65535) && Win.captured() != ui.hwnd {
+            ui.contact = 0
+            ui.l.cancel_pointer()
+        }
         EDITED => ui.edited()
         CLIPBOARD => { ui.attempts = 0; ui.clip_at = 0; ui.read_clipboard() }
         EXPAND => ui.expand(msg.wp)
@@ -289,13 +302,40 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
             return false
         }
         0x101 | 0x105 if ui.l.shown => { let _ = ui.l.key("", false); return false }
-        0x200 if msg.window == ui.hwnd => ui.l.point(x, y)
-        0x201 if msg.window == ui.hwnd => ui.l.click(x, y)
+        0x200 if msg.window == ui.hwnd && ui.contact == 0 => {
+            if msg.wp & 1 != 0 { ui.l.drag(x, y) }
+            else if !ui.l.held {
+                if ui.l.hover.is_none() {
+                    let leave = MouseLeave { window: ui.hwnd }
+                    let _ = Win.track(mut leave)
+                }
+                ui.l.point(x, y)
+            }
+        }
+        0x2A3 if msg.window == ui.hwnd && ui.contact == 0 => ui.l.cancel_pointer()
+        0x201 if msg.window == ui.hwnd && ui.contact == 0 => {
+            ui.l.press(x, y)
+            if ui.l.held { let _ = Win.capture(ui.hwnd) }
+        }
+        0x202 if msg.window == ui.hwnd && ui.contact == 0 => {
+            if Win.captured() == ui.hwnd { let _ = Win.release_capture(); ui.l.release(x, y) }
+            else { ui.l.cancel_pointer() }
+        }
+        // Touch and pen have implicit capture. Track only the primary contact
+        // and handle it before Windows can synthesize a mouse hover or click.
+        0x245 | 0x246 | 0x247 if msg.window == ui.hwnd => {
+            let id = msg.wp & 65535
+            if msg.id == 0x246 && msg.wp & 0xA0100000 == 0x20100000 && !ui.l.held {
+                ui.contact = id
+                ui.l.press(x, y)
+            } else if id == ui.contact {
+                if msg.wp & 0x80000000 != 0 { ui.contact = 0; ui.l.cancel_pointer() }
+                else if msg.id == 0x247 { ui.contact = 0; ui.l.release(x, y) }
+                else { ui.l.drag(x, y) }
+            }
+        }
         0x20A if ui.l.shown => {
             let delta = -signed_word(msg.wp >> 16)
-            let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
-            let _ = Win.client(ui.hwnd, mut pt)
-            let x = points(pt.x, ui.canvas.dpi)
             if delta % 120 == 0 { ui.l.wheel(x, delta / 120 * 3) }
             else { ui.l.wheel(x, delta, true) }
         }

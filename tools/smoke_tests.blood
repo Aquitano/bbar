@@ -184,10 +184,14 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
         mouse_mac(mut ui, jobs, 1, 650, 455)
         post_event(0, 0)
         ui.iteration(jobs)
-        if !capture_mac(ui, folder, "press") { return 56 }
+        if !ui.l.held || ui.l.session.panel.is_some() || !capture_mac(ui, folder, "press") { return 56 }
         mouse_mac(mut ui, jobs, 6, 2, 120)
         mouse_mac(mut ui, jobs, 2, 2, 120)
-        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        if ui.l.held || ui.l.session.panel.is_some() { return 60 }
+        mouse_mac(mut ui, jobs, 1, 650, 455)
+        mouse_mac(mut ui, jobs, 2, 650, 455)
+        if ui.l.held || ui.l.session.panel.is_none() { return 61 }
+        let _ = ui.l.send("panel")
         decks(mut ui.l)
         post_event(0, 0)
         ui.iteration(jobs)
@@ -346,11 +350,16 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         let outside = (px(120, dpi).to_u64() << 16) | px(2, dpi).to_u64()
         let _ = WinJobs.post(ui.hwnd, 0x201, 1, button)
         pump_windows(mut ui, jobs)
-        if !capture_windows(ui, folder, "press") { return 56 }
+        if !ui.l.held || ui.l.session.panel.is_some() || !capture_windows(ui, folder, "press") { return 56 }
         let _ = WinJobs.post(ui.hwnd, 0x200, 1, outside)
         let _ = WinJobs.post(ui.hwnd, 0x202, 0, outside)
         pump_windows(mut ui, jobs)
-        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        if ui.l.held || ui.l.session.panel.is_some() || Win.captured() == ui.hwnd { return 60 }
+        let _ = WinJobs.post(ui.hwnd, 0x201, 1, button)
+        let _ = WinJobs.post(ui.hwnd, 0x202, 0, button)
+        pump_windows(mut ui, jobs)
+        if ui.l.held || ui.l.session.panel.is_none() || Win.captured() == ui.hwnd { return 61 }
+        let _ = ui.l.send("panel")
         decks(mut ui.l)
         pump_windows(mut ui, jobs)
         if !capture_windows(ui, folder, "names") { return 57 }
