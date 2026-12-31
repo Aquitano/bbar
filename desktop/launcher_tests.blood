@@ -114,6 +114,39 @@ test "typing again or hiding cancels a late file answer, matching files can stil
     }
 }
 
+test "a late app keeps the chosen file in place as far as the list can scroll" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        for (more, y) in [("", 245i32), ("/notes.pdf\n/notes.csv\n", 165i32)] {
+            let l = Launcher.open("data", Place {})
+            l.show()
+            let _ = l.send("typed", "note")
+            l.reply(Effect { name: "files", a: "/notes.txt\n/notes.md\n$more", generation: l.generation })
+            assert l.key("down", false)
+            assert l.frame(true).selected == "notes.md" && l.hit(120, 165) == .Row(l.session.at)
+            l.reply(Effect { name: "apps", a: "pad\tNotepad\tnotepad.exe\n" })
+            assert l.frame(true).selected == "notes.md" && l.hit(120, y) == .Row(l.session.at)
+            assert l.key("home", false)
+            assert l.frame(true).selected == "Notepad" && l.hit(120, 125) == .Row(0)
+        }
+    }
+}
+
+test "late files cannot take a click intended for a chosen web search" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        let _ = l.send("typed", "editor")
+        assert l.key("end", false)
+        for _i in 0..2 { assert l.key("up", false) }
+        assert l.frame(true).selected == "Search the Web" && l.hit(120, 325) == .Row(l.session.at)
+        l.reply(Effect { name: "files", a: "/editor.txt\n/editor.md\n", generation: l.generation })
+        let _ = l.frame(true)
+        l.pending.clear()
+        l.press(120, 325)
+        l.release(120, 325)
+        assert l.pending[1].name == "run" && l.pending[1].b == "https://www.google.com/search?q=editor"
+    }
+}
+
 test "the actions popover takes input and a click on the dimmed results only dismisses it" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = Launcher.open("data", Place {})
