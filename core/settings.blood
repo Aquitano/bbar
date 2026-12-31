@@ -186,7 +186,7 @@ priv fn Bar.settings_list(b: Bar, page: str, picker: bool) -> Vec<Setting> {
     }
     if !page.is_empty() && page != "shortcuts" { return out }
     for is_key in [true, false] {
-        for n in b.usage.names { if n.is_key == is_key { out.push(Setting { page: "shortcuts", section: if is_key { "Hotkeys" } else { "Short Names" }, kind: "name", id: n.word.clone(), icon: if is_key { "keyboard" } else { "text" }, title: n.title.clone(), value: n.word.clone(), choices: if is_key { "keys" } else { "alias" }, file: if n.kind == "app" || n.kind == "store" { "shell:AppsFolder\\${n.id}" } else { "" } }) } }
+        for n in b.usage.names { if n.is_key == is_key { out.push(Setting { page: "shortcuts", section: if is_key { "Hotkeys" } else { "Short Names" }, kind: if is_key && n.id == CLEAR_HISTORY { "fixed-keys" } else { "name" }, id: n.word.clone(), icon: if is_key { "keyboard" } else { "text" }, title: n.title.clone(), value: n.word.clone(), choices: if is_key { "keys" } else { "alias" }, file: if n.kind == "app" || n.kind == "store" { "shell:AppsFolder\\${n.id}" } else { "" } }) } }
     }
     out.push(Setting { page: "shortcuts", section: if b.usage.names.is_empty() { "" } else { "Add Another" }, kind: "note", id: "names", icon: "", title: "Give anything a hotkey or a short name", detail: "Select an app, file or command in bbar and press ${label("ctrl+k")}" })
     out
@@ -235,8 +235,7 @@ pub fn Session.set(mut s: Session, mut out: str, text: str, now: u64) {
             if row is .Some(r) { out.push("show\n"); s.enter("", now); s.ask(mut out, "alias", r, now) }
         }
         "command-alias" => if s.bar.command_row(id) is .Some(row) {
-            s.bar.usage.name(std.text.lower(value.trim()), false, row)
-            s.bar.save_usage()
+            let _ = s.give_alias(row, value)
         }
         "clear-history" => if value == "confirmed" && s.bar.settings.is_on("clips") { s.bar.clear_clips() }
         "edit-link" | "edit-snippet" => s.edit_entry(parts[0], id, value)

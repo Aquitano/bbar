@@ -734,9 +734,10 @@ fn setting(s: &State, window: &Window, line: &Setting, scale: f32, t: &Theme) ->
             let ask = if line.choices == "pinned" { "Press a letter · Backspace to reset" } else { "Press a letter" };
             body.hover_group().children(shared).child(recorder(line, is_waiting, ask, &line.value, t)).child(remove)
         }
-        "name" => {
-            let is_keys = line.choices == "keys";
-            let change = if is_keys {
+        "name" | "fixed-keys" => {
+            let change = if line.kind == "fixed-keys" {
+                text(keys_text(&line.value)).font(SMALL).color(t.weak)
+            } else if line.choices == "keys" {
                 recorder(line, is_waiting, "Press the new keys", &keys_text(&line.value), t)
             } else {
                 let id = line.id.clone();

@@ -182,12 +182,12 @@ priv fn Bar.tidy_clips(mut b: Bar, now: u64, is_new: bool) {
 
 priv fn Bar.keep_clips(mut b: Bar) { b.effects.push("keep\t${escape(b.clips.text())}\n") }
 
-priv const CLEAR: str = "bbar:clear-clips"
+pub const CLEAR_HISTORY: str = "bbar:clear-clips"
 
 priv fn clip_commands() -> Vec<Item> {
     let list = [
         command("show:clips", "Clipboard History", "Clipboard", "clipboard", "copy paste zwischenablage verlauf"),
-        Item { is_final: true, ..command(CLEAR, "Clear Clipboard History and Pins", "Clipboard", "trash", "delete copy paste zwischenablage") },
+        Item { is_final: true, ..command(CLEAR_HISTORY, "Clear Clipboard History and Pins", "Clipboard", "trash", "delete copy paste zwischenablage") },
     ]
     for c in CHANGES { list.push(command("$CHANGE${c.name}", c.title, "Last Copy", "clipboard", c.words)) }
     list
@@ -216,7 +216,7 @@ pub fn Bar.clear_clips(mut b: Bar) {
 }
 
 priv fn act_on_clip(mut b: Bar, row: Row, action: str) -> str {
-    if row.id == CLEAR {
+    if row.id == CLEAR_HISTORY {
         b.clear_clips()
         return "say\tThe clipboard history is empty now\nrefresh\n"
     }

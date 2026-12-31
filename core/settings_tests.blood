@@ -127,7 +127,8 @@ priv fn swallows(mut s: Session, keys: str) { assert play(mut s, [("key", keys.c
 test "a hotkey of a plugin that is off offers to turn it on" {
     let s = session()
     give(mut s, "create snippet", "hotkey", "ctrl+alt+n")
-    give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
+    let _ = play(mut s, [("typed", "clear clipboard")])
+    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
     if !is_mac() { give(mut s, "disk", "hotkey", "ctrl+alt+d") }
     let all = s.bar.settings.clone()
     all.off = ["snippets", "clips", "files"]
@@ -237,6 +238,7 @@ test "a command shares its hotkey and alias with the launcher and the shortcuts 
     let _ = play(mut s, [("settings-page", "clips"), ("set", "record\tcommand:show:clips\t"), ("set", "key\t\tctrl+c")])
     assert s.records == "command:show:clips" && s.is_error
     let events = play(mut s, [("set", "key\t\tctrl+alt+o")])
+    assert s.notice.contains("OneNote") && s.notice.contains("Clipboard History")
     let _ = play(mut s, [("set", "command-alias\tcommand:show:clips\tCC")])
     assert events.contains("unlisten\tctrl+alt+o\nlisten\tctrl+alt+o\n")
     assert s.settings_model().contains("\tctrl+alt+o\tcc\t") && shown_value(s, "command:show:timers").is_empty()
@@ -280,4 +282,53 @@ test "examples open the search that understands what is typed" {
     assert s.view_name.is_empty() && s.rows[0].kind == "answer"
     let _ = play(mut s, [("settings-page", "timers"), ("example", "10 min tea"), ("key", "enter")])
     assert s.settings_model().contains("Until ")
+}
+
+test "a short name cannot be taken from another result by settings or the action panel" {
+    let s = session()
+    give(mut s, "onenote", "short", "on")
+    let _ = play(mut s, [("set", "command-alias\tcommand:show:clips\tON")])
+    assert s.is_error && s.notice.contains("OneNote")
+    give(mut s, "notepad", "short", "on")
+    assert s.is_error && s.notice.contains("OneNote")
+    assert s.bar.usage.row_of_name("on", false) is .Some(row) && row.id == "note"
+}
+
+test "a rejected replacement restores the last working hotkey on disk and in the launcher" {
+    let s = session()
+    let _ = play(mut s, [("set", "record\tcommand:show:clips\t"), ("set", "key\t\tctrl+alt+v"), ("set", "record\tcommand:show:clips\t")])
+    provide { std.sys.MemFs } {
+        let _ = send(mut s, "set", "key\t\tctrl+alt+f", NOW)
+        let effects = send(mut s, "hotkey-taken", "ctrl+alt+f", NOW)
+        assert s.is_error && effects.contains("listen\tctrl+alt+v\n")
+        let path = "bbar.txt"
+        let again = Usage.parse(path.clone(), open_text(mut path))
+        assert again.row_of_name("ctrl+alt+v", true) is .Some(old) && old.id == "show:clips"
+        assert again.row_of_name("ctrl+alt+f", true).is_none()
+    }
+    let _ = play(mut s, [("fired", "ctrl+alt+v")])
+    assert s.view_name == "clips"
+}
+
+test "clear history cannot get a new hotkey in the action panel or replace an old one" {
+    let s = session()
+    let _ = play(mut s, [("typed", "clear clipboard"), ("key", "ctrl+k"), ("typed-action", "hotkey")])
+    assert s.rows[0].id == "bbar:clear-clips" && !s.model().contains("Set Hotkey")
+    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
+    let _ = play(mut s, [("set", "record\tctrl+alt+x\t"), ("set", "key\t\tctrl+alt+y")])
+    assert s.bar.usage.row_of_name("ctrl+alt+y", true).is_none()
+}
+
+test "a saved clear history hotkey waits for Enter even after a refresh" {
+    let s = session()
+    let _ = play(mut s, [("clip", "text\tEditor\nkeep"), ("typed", "clear clipboard")])
+    s.bar.clips.list[0].is_pinned = true
+    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
+    let effects = play(mut s, [("hidden", ""), ("fired", "ctrl+alt+x")])
+    assert effects.contains("show\n") && !effects.contains("forget\n") && s.notice.contains("Enter")
+    let _ = play(mut s, [("key", "escape")])
+    assert s.notice.is_empty() && !s.bar.clips.list.is_empty()
+    let _ = play(mut s, [("fired", "ctrl+alt+x"), ("fired", "ctrl+alt+x"), ("windows", "")])
+    assert !s.bar.clips.list.is_empty()
+    assert play(mut s, [("key", "enter")]).contains("forget\n") && s.bar.clips.list.is_empty()
 }
