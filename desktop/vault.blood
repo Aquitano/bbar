@@ -6,7 +6,8 @@ namespace bbar
 pub struct Vault {
     folder: str
     cipher: Cipher = Cipher {}
-    clearing: bool = false
+    removing: Vec<str> = []
+    unsaved: Option<str> = .None
 }
 
 pub fn image_name(name: str) -> bool {
@@ -17,7 +18,10 @@ pub fn image_name(name: str) -> bool {
 
 priv fn Vault.write(mut v: Vault, name: str, data: [u8]) -> bool needs { Secrets, std.sys.Fs } {
     let .Some(sealed) = v.cipher.crypt(data, true) else { return false }
-    (try std.sys.Fs.write_durable(std.path.join(v.folder, name), sealed, .Stable)).is_ok()
+    if !(try std.sys.Fs.write_durable(std.path.join(v.folder, name), sealed, .Stable)).is_ok() { return false }
+    // A replacement may have the same name as a previously locked file.
+    v.removing.retain({ old => old != name })
+    true
 }
 
 priv fn Vault.history(mut v: Vault) -> Option<str> needs { Secrets, std.sys.Fs } {
@@ -35,14 +39,25 @@ priv fn remove_if_present(path: str) -> bool needs { std.sys.Fs } {
     match try std.sys.Fs.remove(path) { .Ok(_) => true, .Err(e) => e.kind == .NotFound }
 }
 
+priv fn Vault.remove(mut v: Vault, name: str) needs { std.sys.Fs } {
+    if !remove_if_present(std.path.join(v.folder, name)) && !v.removing.contains(name) { v.removing.push(name.clone()) }
+}
+
 pub fn Vault.clear(mut v: Vault) needs { std.sys.Fs } {
-    v.clearing = false
-    for name in ["history", "history.broken"] {
-        if !remove_if_present(std.path.join(v.folder, name)) { v.clearing = true }
-    }
+    v.unsaved = .None
+    v.remove("history")
+    v.remove("history.broken")
     let .Ok(entries) = try std.sys.Fs.list(v.folder) else { return }
     for entry in entries {
-        if image_name(entry.name) && !remove_if_present(std.path.join(v.folder, entry.name)) { v.clearing = true }
+        if image_name(entry.name) { v.remove(entry.name) }
+    }
+}
+
+pub fn Vault.retry(mut v: Vault) needs { std.sys.Fs, Secrets } {
+    let names = std.mem.take(mut v.removing)
+    for name in names { v.remove(name) }
+    if std.mem.take(mut v.unsaved) is .Some(history) && !v.write("history", std.bytes.of_str(history)) {
+        v.unsaved = .Some(move history)
     }
 }
 
@@ -65,20 +80,23 @@ pub fn Vault.run(mut v: Vault, move job: Effect) -> Effect needs { Secrets, std.
             if !save_text(job.a, job.b) { return failed("This could not be saved, so bbar forgets it when it ends") }
         }
         "load" => {
-            if v.clearing { return Effect { name: "locked", generation: job.generation } }
+            if v.removing.contains("history") { return Effect { name: "locked", generation: job.generation } }
             let .Some(history) = v.history() else { return Effect { name: "locked", generation: job.generation } }
             v.prune(history)
             return Effect { name: "clips", a: move history, generation: job.generation }
         }
         "forget" => {
             v.clear()
-            if v.clearing { return failed("A clipboard file is in use. bbar will retry the clear") }
+            if !v.removing.is_empty() { return failed("A clipboard file is in use. bbar will retry the clear") }
         }
         "keep" => {
-            if !v.write("history", std.bytes.of_str(job.a)) { return Effect { name: "locked", generation: job.generation } }
+            // Retry the latest snapshot. Reloading an older one would bring
+            // back entries the user has just removed.
+            if v.write("history", std.bytes.of_str(job.a)) { v.unsaved = .None }
+            else { v.unsaved = .Some(move job.a) }
         }
         "drop" => {
-            if image_name(job.a) { let _ = remove_if_present(std.path.join(v.folder, job.a)) }
+            if image_name(job.a) { v.remove(job.a) }
         }
         "capture" => {
             let hash = std.enc.hex_32(std.hash.blake3(job.bytes))

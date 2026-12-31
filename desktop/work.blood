@@ -125,13 +125,13 @@ priv fn perform(paths: Paths, move job: Effect) -> Effect needs { Services } {
     }
 }
 
-priv fn next_job(input: std.sync.Channel<Effect>, mut vault: Vault) -> Option<Effect> needs { std.sys.Fs } {
-    while vault.clearing {
+priv fn next_job(input: std.sync.Channel<Effect>, mut vault: Vault) -> Option<Effect> needs { std.sys.Fs, Secrets } {
+    while !vault.removing.is_empty() || vault.unsaved.is_some() {
         let received = input.recv_timeout(1_000_000_000)
         match move received {
             .Ok(item) => return .Some(item.clone())
-            .Err(.Timeout) => vault.clear()
-            .Err(.Closed) => return .None
+            .Err(.Timeout) => vault.retry()
+            .Err(.Closed) => { vault.retry(); return .None }
         }
     }
     let .Ok(item) = try input.recv() else { return .None }

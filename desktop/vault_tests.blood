@@ -25,12 +25,26 @@ test "clearing an unreadable history needs no key and late reads cannot undo it"
         }
         l.request(Effect { name: "forget" })
         v.clear()
-        assert !v.clearing
+        assert v.removing.is_empty()
         assert (std.sys.Fs.list("clips") ?? []).len() == 1
         assert std.sys.Fs.exists(std.path.join("clips", "unrelated")) ?? false
         l.reply(Effect { name: "clips", a: "text\tMail\t1\tearlier\tpinned\n" })
         l.reply(Effect { name: "clip", a: "image\tMail\n1234abcd1234abcd 1 × 1" })
         assert l.session.bar.clips.list.is_empty()
+    }
+}
+
+test "a blocked clear retries only old files, keeping copies made meanwhile" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Memory, DPAPI, Keychain } {
+        let v = Vault { folder: "clips", removing: ["history.broken"] }
+        let _ = try std.sys.Fs.make_dir_all("clips")
+        for file in ["history", "history.broken", "1234abcd1234abcd"] {
+            assert (try std.sys.write_text(std.path.join("clips", file), "data")).is_ok()
+        }
+        v.retry()
+        assert !(std.sys.Fs.exists(std.path.join("clips", "history.broken")) ?? true)
+        assert std.sys.Fs.exists(std.path.join("clips", "history")) ?? false
+        assert std.sys.Fs.exists(std.path.join("clips", "1234abcd1234abcd")) ?? false
     }
 }
 
