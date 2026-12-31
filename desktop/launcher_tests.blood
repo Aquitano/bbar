@@ -68,3 +68,38 @@ test "generated passwords reach the private clipboard path with no history entry
         assert l.pending[1].name == "put" && l.pending[1].b == "private" && l.pending[1].d.len() == 20
     }
 }
+
+test "deleting clipboard items from the bottom keeps the next paste target visible" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        for i in 0..24u64 { let _ = l.send("clip", "text\tEditor\nitem $i") }
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        for _i in 0..23u64 { let _ = l.key("down", false) }
+        assert l.top > 0
+        for _i in 0..20u64 { let _ = l.key("ctrl+shift+x", false) }
+        let f = l.frame(true)
+        assert f.selected == "item 20" && l.session.rows.len() == 4
+        assert l.hit(58, 232) == .Row(l.session.at)
+    }
+}
+
+test "wide clipboard lines wrap without losing text and the next item starts at its first line" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("clip", "text\tEditor\nshort")
+        let long = "W".repeat(900)
+        let _ = l.send("clip", "text\tEditor\n$long")
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
+        assert std.text.join(l.preview_lines, "") == long
+        for line in l.preview_lines { assert line.len() <= 29 }
+        l.wheel(501, 6)
+        assert l.preview_top == 6
+        assert l.key("ctrl+shift+x", false)
+        assert l.preview_top == 0
+        l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
+        assert l.preview_lines.len() == 1 && l.preview_lines[0] == "short"
+    }
+}

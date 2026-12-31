@@ -16,10 +16,12 @@ priv fn attributes(size: i32, bold: bool, color: u32) -> Obj needs { Kit, Cocoa 
     attributes
 }
 
+pub fn mac_width(text: str, size: i32, bold: bool) -> i32 needs { Kit, Cocoa } {
+    (Kit.measure(ns(text), attributes(size, bold, 0)).w + 0.5).to_i32()
+}
+
 priv fn mac_label(op: Ink) needs { Kit, Cocoa } {
-    let runs = op.runs { text, size, bold =>
-        (Kit.measure(ns(text), attributes(size, bold, 0)).w + 0.5).to_i32()
-    }
+    let runs = op.runs { text, size, bold => mac_width(text, size, bold) }
     for run in runs {
         let attr = attributes(run.size, run.bold, run.color)
         let text = ns(run.text)

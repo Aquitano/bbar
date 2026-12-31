@@ -108,6 +108,10 @@ pub fn Canvas.face(mut c: Canvas, size: i32, bold: bool) -> u64 needs { Draw } {
     handle
 }
 
+pub fn Canvas.wrap(mut c: Canvas, mut l: Launcher) needs { Draw } {
+    l.wrap_preview { text, size, bold => c.width(text, size, bold) }
+}
+
 priv fn Canvas.width(mut c: Canvas, text: str, size: i32, bold: bool) -> i32 needs { Draw } {
     let font = c.face(size, bold)
     let _ = Draw.select(c.dc, font)

@@ -9,14 +9,51 @@ priv fn fit(text: str, width: i32, size: i32, bold: bool, measure: |str, i32, bo
     if measure(text, size, bold) <= width { return text.clone() }
     let room = width - measure("…", size, bold)
     if room < 1 { return "" }
-    let a = 0u64
-    let b = text.len()
+    let end = fitting_end(text, 0, text.len(), room, size, bold, measure)
+    "${text[0..end]}…"
+}
+
+/// Find the last whole grapheme that fits, using the same measurement as
+/// the painter. Never put half a composed character on the next line.
+priv fn fitting_end(text: str, start: u64, limit: u64, room: i32, size: i32, bold: bool,
+    measure: |str, i32, bool| -> i32 from { measure }) -> u64 {
+    let a = start
+    let b = limit
     while a < b {
         let middle = (a + b + 1) / 2
         let end = text.floor_char_boundary(middle)
-        if measure(text[0..end].clone(), size, bold) <= room { a = middle } else { b = middle - 1 }
+        if measure(text[start..end].clone(), size, bold) <= room { a = middle } else { b = middle - 1 }
     }
-    "${text[0..text.floor_char_boundary(a)]}…"
+    let at = start
+    while at < a {
+        let next = std.text.next_grapheme(text, at)
+        if next > a { break }
+        at = next
+    }
+    at
+}
+
+/// Only the bounded preview is split. The clipboard payload is untouched.
+pub fn Launcher.wrap_preview(mut l: Launcher, measure: |str, i32, bool| -> i32 from { measure }) {
+    if !l.preview_lines.is_empty() { return }
+    let .Some(p) = l.preview else { return }
+    if p.kind != "text" { return }
+    let text = p.body.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    for line in text.split("\n") {
+        let at = 0u64
+        loop {
+            let limit = line.floor_char_boundary(std.num.min(at + 256, line.len()))
+            if measure(line[at..limit].clone(), 13, false) <= 416 && limit == line.len() {
+                l.preview_lines.push(line[at..limit].clone())
+                break
+            }
+            let end = fitting_end(line, at, limit, 416, 13, false, measure)
+            if end == at { end = std.text.next_grapheme(line, at) }
+            l.preview_lines.push(line[at..end].clone())
+            at = end
+            if at == line.len() { break }
+        }
+    }
 }
 
 pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> Vec<Run> {

@@ -41,6 +41,7 @@ pub struct Launcher {
     top: i32 = 0
     action_top: i32 = 0
     preview_top: i32 = 0
+    preview_lines: Vec<str> = []
     hover: Target = .None
     hits: Vec<Area> = []
     preview: Option<Preview> = .None
@@ -124,10 +125,9 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
     if actions != l.session.panel.is_some() || event == "typed-action" { l.action_top = 0 }
     if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
     let next = l.session.preview()
-    if previous != l.session.at || event == "typed" || event == "hidden" ||
-        (next is .Some(p) && l.preview is .Some(old) && p.body != old.body) {
-        l.preview_top = 0
-    }
+    let unchanged = next is .Some(p) && l.preview is .Some(old) && p.body == old.body && p.kind == old.kind
+    if !unchanged { l.preview_lines.clear() }
+    if !unchanged || previous != l.session.at || event == "typed" { l.preview_top = 0 }
     l.preview = move next
     let image = if l.preview is .Some(p) && p.kind == "image" { p.body.clone() } else { "" }
     if image != l.image {

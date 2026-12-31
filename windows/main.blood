@@ -122,6 +122,7 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
     let _ = Win.set(ui.hwnd, BRUSH, 0)
     let _ = Win.send(ui.edit, 0x30, Draw.stock(17), 0)
     ui.canvas.open(ui.hwnd, dpi)
+    ui.l.preview_lines.clear()
     ui.hint = ""
     ui.l.dirty = true
 }
@@ -139,6 +140,7 @@ pub fn WinUI.hide(mut ui: WinUI) needs { Windows } {
 }
 
 priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    ui.canvas.wrap(mut ui.l)
     let frame = ui.l.frame(ui.dark)
     ui.canvas.paint(frame, ui.l.picture, jobs)
     let dpi = ui.canvas.dpi

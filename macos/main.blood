@@ -146,6 +146,7 @@ priv fn MacUI.edited(mut ui: MacUI) needs { Mac } {
 }
 
 priv fn MacUI.redraw(mut ui: MacUI, jobs: Jobs) needs { Mac } {
+    ui.l.wrap_preview { text, size, bold => mac_width(text, size, bold) }
     let frame = ui.l.frame(ui.dark)
     if !ui.visible || ui.actions != frame.actions || ui.hint != frame.hint {
         let r = frame.field
