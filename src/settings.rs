@@ -343,7 +343,7 @@ fn first_steps(s: &State, window: &Window, scale: f32, t: &Theme) -> El {
         1 => ("Welcome to bbar", "These keys open it from anywhere:".to_owned(), hotkey(window, t)),
         2 => (
             "Switch apps with one letter",
-            format!("Hold {} and press the first letter of an open app. Hold it alone to see them all.", window.settings.letters_key),
+            "Every open app already has its letter.".to_owned(),
             col().w_full().gap(PAD * 2.0).child(some(&["plugin:letters", "letters-key"])).child(open_apps(s, window, scale, t)),
         ),
         3 => ("Pick what you want", "You can change all of this later in the settings.".to_owned(), some(&["autostart", "plugin:clips", "plugin:snippets", "plugin:files"])),

@@ -43,6 +43,8 @@ use state::State;
 /// Starts without showing the window.
 const BACKGROUND: &str = "--background";
 const ID: &str = "dev.aquitano.bbar";
+/// Tells Rune what draws the windows of a program.
+pub const DRAWS_ON: &str = "RUNE_CPU_FIRST";
 
 pub fn login() -> LoginItemOptions {
     // Windows uses the argument. macOS registers the app itself and sends a launch event.
@@ -134,6 +136,10 @@ fn window_options() -> WindowOptions {
 }
 
 fn main() {
+    // As `cpu_first` in `app`, but for the settings window, too, which has no such option. With the graphics driver bbar
+    // took 270 MB while that was open, and 212 MB after it. Without it 56 MB and 40 MB.
+    // SAFETY: no other thread is running yet.
+    unsafe { std::env::set_var(DRAWS_ON, "only") };
     // A debug build runs beside the installed program, and without a window when Rune's `--script` asks for that.
     if !cfg!(debug_assertions) && !rune::single_instance(ID) {
         return;

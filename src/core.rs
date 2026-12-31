@@ -101,7 +101,6 @@ pub struct Settings {
     pub records: String,
     pub notice: String,
     pub is_error: bool,
-    pub letters_key: String,
     pub hotkey: String,
     pub lines: Vec<Setting>,
 }
@@ -245,7 +244,6 @@ fn parse_settings(text: &str) -> Settings {
         records: next(),
         notice: next(),
         is_error: next() == "1",
-        letters_key: next(),
         hotkey: next(),
         lines: lines
             .map(|line| {

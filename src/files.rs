@@ -70,5 +70,6 @@ pub fn show(folder: Option<&Path>) -> Result<(), String> {
 
 fn run(arg: Option<&OsStr>) -> Result<(), String> {
     let program = program().ok_or("blood-tree.exe is not beside bbar")?;
-    Command::new(program).args(arg).spawn().map(drop).map_err(|error| error.to_string())
+    // blood-tree is made with Rune, too, and decides for itself what draws it.
+    Command::new(program).args(arg).env_remove(crate::DRAWS_ON).spawn().map(drop).map_err(|error| error.to_string())
 }
