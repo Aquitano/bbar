@@ -257,7 +257,7 @@ priv fn signed_word(x: u64) -> i32 {
 /// can deliver the same movement in several messages, down to one unit.
 pub fn Launcher.win_wheel(mut l: Launcher, x: i32, delta: i32) {
     if delta % 120 == 0 { l.wheel(x, delta / 120 * 3); return }
-    let line = if l.session.panel.is_some() { 36 } else if l.preview_at(x) { PREVIEW_LINE } else { LINE }
+    let line = if l.session.panel.is_some() { ACTION_LINE } else if l.preview_at(x) { PREVIEW_LINE } else { LINE }
     let scaled = l.wheel_fraction + delta * line
     l.wheel_fraction = scaled % 40
     let pixels = scaled / 40
