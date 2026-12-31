@@ -551,6 +551,21 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
                 ui.l.top = 0
                 ui.l.dirty = true
             }
+            if name == "action-start" {
+                ui.l.wheel(490, 2, true)
+                pump_windows(mut ui, jobs)
+                ui.controls.update(ui.l, 120)
+                let bounds = Bounds {}
+                let _ = Win.bounds(ui.controls.list, mut bounds)
+                let sum = 0u64
+                let count = Win.send(ui.controls.list, 0x18B, 0, 0)
+                if count < 1 || count > 10 { return 78 }
+                for i in 0..count { sum += Win.send(ui.controls.list, 0x1A1, i, 0) }
+                std.sys.Stdio.eprintln("Actions on 125% after a two point drag: $count items, $sum total pixels, ${bounds.bottom} panel pixels")
+                if sum != bounds.bottom.to_u64() { return 79 }
+                ui.l.wheel(490, -2, true)
+                pump_windows(mut ui, jobs)
+            }
             if name == "owner" {
                 let _ = ui.l.send("processes", "port\t3000\tC:\\node.exe\tNode.js\n")
                 ui.l.alarm = 0
