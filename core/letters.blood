@@ -329,7 +329,7 @@ pub fn Bar.remove_app(mut b: Bar, title: str) {
 
 pub fn Bar.add_app(mut b: Bar, file: str, title: str) -> bool {
     let taken = std.text.join([app.letter.clone() for app in b.letter_apps() if app.title != title], "")
-    let letter = first_letter("${letter_name(title)}abcdefghijklmnopqrstuvwxyz", taken)
+    let letter = first_letter("${letter_name(app_key(title))}abcdefghijklmnopqrstuvwxyz", taken)
     if letter.is_empty() { return false }
     let target = ""
     if file.starts_with("app:") {

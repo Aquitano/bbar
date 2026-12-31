@@ -85,6 +85,7 @@ test "a shortcut opens a closed app and switches to its window when it is alread
         let _ = play(mut s, [("windows", ""), ("apps", "$id\t$name\t$target\n"), ("set", "add-app\t$name\tapp:$id")])
         let p = s.bar.settings.pins[0].clone()
         assert p.file == "app:$id" && !p.letter.is_empty()
+        if running == "Code" { assert p.letter == "c" }
         assert play(mut s, [("letter", "${p.letter}\t\n")]).contains("run\topen\tshell:AppsFolder\\$id\t")
         let open = "1\tDocument\t$running\t$file\n"
         assert play(mut s, [("letter", "${p.letter}\t\n$open")]).contains("window\tswitch\t1")
