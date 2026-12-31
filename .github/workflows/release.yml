@@ -2,35 +2,59 @@ name: bbar review captures
 on:
   workflow_dispatch:
 permissions:
-  contents: write
-  actions: read
-  pull-requests: write
+  contents: read
 jobs:
-  compare:
-    runs-on: ubuntu-latest
+  capture:
+    name: ${{ matrix.build.label }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [windows-2025, macos-26]
+        build:
+          - { ref: '7ee2fe839c6abaa0800bcce83cb9f8cfb514696d', label: 'pure-blood', first: 'README', second: 'results' }
+          - { ref: 'a820998f4a4767b41d6a197ce73f9e089ba8872d', label: 'readable-results', first: 'results', second: 'answer' }
+          - { ref: 'c878d76adf33df5e9ee383d8c138b067ee119205', label: 'stable-query', first: 'answer', second: 'selection' }
+          - { ref: 'e99b40b27ef38297dc9d0f61b1093609d7da46f1', label: 'instant-keys', first: 'selection', second: 'names' }
+          - { ref: '9f20dabcac05685a02aa557f02c81af5b8623cb8', label: 'full-filenames', first: 'names', second: 'press' }
+          - { ref: '9601e237c1f365b81037fc9cac6edcfc7941c1c0', label: 'cancel-press', first: 'press', second: 'encoding' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 37b8edc02d3c231ec6e0fa41b0a5746d2c909138
-          sparse-checkout: assets
+          ref: ${{ matrix.build.ref }}
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          pattern: panels-*
-          run-id: 53005315946
-          github-token: ${{ github.token }}
-      - name: Attach the before and after to PR 26
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28
+      - run: mise run test:gui
         env:
-          GH_TOKEN: ${{ github.token }}
+          BBAR_SMOKE_DIR: ${{ runner.temp }}/panels
+          BBAR_TEST_DESKTOP: ${{ runner.environment }}
+          BLOOD_NO_VERDICT_CACHE: 1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: panels-${{ runner.os }}-${{ matrix.build.label }}
+          path: ${{ runner.temp }}/panels/*.png
+          if-no-files-found: warn
+      - shell: bash
+        env:
+          PANEL: ${{ runner.temp }}/panels
+          BUILD: ${{ runner.os }}-${{ matrix.build.label }}
+          FIRST: ${{ matrix.build.first }}
+          SECOND: ${{ matrix.build.second }}
         run: |
-          cp assets/readme-screenshot.png before.png
-          cp panels-Windows/results.png windows.png
-          cp panels-macOS/results.png macos.png
-          gh version
-          gh pr comment 26 --repo Aquitano/bbar \
-            --body 'The same search in the README and in the two native builds. Windows Server 2025 uses classic Notepad from System32.
-
-          | Before · README | After · Windows | After · macOS |
-          | --- | --- | --- |
-          | ![Original note search](./before.png) | ![Windows with Notepad](./windows.png) | ![macOS with Notes](./macos.png) |' \
-            --attach ./before.png --attach ./windows.png --attach ./macos.png
+          if [ "$FIRST" = README ]; then
+            cp assets/readme-screenshot.png "$BUILD-$FIRST.png"
+          else
+            cp "$PANEL/$FIRST.png" "$BUILD-$FIRST.png"
+          fi
+          cp "$PANEL/$SECOND.png" "$BUILD-$SECOND.png"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          path: ${{ runner.os }}-${{ matrix.build.label }}-${{ matrix.build.first }}.png
+          archive: false
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          path: ${{ runner.os }}-${{ matrix.build.label }}-${{ matrix.build.second }}.png
+          archive: false
