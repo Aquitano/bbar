@@ -221,6 +221,8 @@ priv fn MacUI.display(mut ui: MacUI, jobs: Jobs) needs { Mac } {
 pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
+    // A hotkey that is taken has to be known before anything else happens, or the last one is gone.
+    ui.flush(jobs)
     ui.l.tick()
     ui.clipboard.poll(mut ui.l)
     ui.listener.sync(ui.paths, mut ui.l)
@@ -234,10 +236,7 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
             std.hot.box_put(ui.canvas, move c)
         } else { ui.l.reply(move reply) }
     }
-    while !ui.l.pending.is_empty() {
-        let list = std.mem.take(mut ui.l.pending)
-        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
-    }
+    ui.flush(jobs)
     if ui.l.quit { return }
     ui.choose_appearance()
     ui.display(jobs)
@@ -357,6 +356,13 @@ priv fn MacUI.notify(mut ui: MacUI, job: Effect) needs { Mac } {
         Kit.beep()
         ui.open()
         let _ = ui.l.send("say", "${job.a} ${job.b}")
+    }
+}
+
+priv fn MacUI.flush(mut ui: MacUI, jobs: Jobs) needs { Mac } {
+    while !ui.l.pending.is_empty() {
+        let list = std.mem.take(mut ui.l.pending)
+        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
     }
 }
 

@@ -9,7 +9,8 @@ priv const STEP_W: i32 = 560
 priv enum Look { Button, Plain, Large, Wait, Danger, Note, Switch, Choice, Arrow, Cross }
 
 /// One control at the end of a line.
-priv struct Piece { look: Look, text: str = "", label: str = "", act: Act, on: bool = false, w: i32 = 0 }
+/// A button with a `cover` is at least as wide as one with that text.
+priv struct Piece { look: Look, text: str = "", label: str = "", act: Act, on: bool = false, w: i32 = 0, cover: str = "" }
 
 priv struct Line { at: u64, pieces: Vec<Piece>, hint: Vec<str>, color: u32, h: i32, edit: bool = false }
 
@@ -88,10 +89,12 @@ priv fn Launcher.pieces(l: Launcher, line: Setting) -> Vec<Piece> {
         }
         "link" | "snippet" | "clear" => {
             let history = line.kind == "clear"
+            let first = if history { "Clear History…" } else { "Remove" }
             if b.confirm == line.id {
-                return [piece(.Danger, if history { "Clear All Copies and Pins" } else { "Confirm Removal" }, act(":confirmed", line.id, line.kind)), piece(.Button, "Cancel", act(":cancel"))]
+                // Cancel covers the whole first button, so that a double click removes nothing.
+                return [piece(.Danger, if history { "Clear All Copies and Pins" } else { "Confirm Removal" }, act(":confirmed", line.id, line.kind)), Piece { cover: first, ..piece(.Button, "Cancel", act(":cancel")) }]
             }
-            let remove = piece(.Button, if history { "Clear History…" } else { "Remove" }, act(":confirm", line.id), if history { "Clear History" } else { "Remove ${line.title}" })
+            let remove = piece(.Button, first, act(":confirm", line.id), if history { "Clear History" } else { "Remove ${line.title}" })
             if history { [move remove] } else { [b.edit_piece(line), move remove] }
         }
         "choice" => {
@@ -133,7 +136,7 @@ priv fn Piece.size(mut p: Piece, measure: |str, i32, bool| -> i32 from { measure
         .Note => std.num.min(measure(p.text, 12, false), 300)
         .Plain => measure(p.text, 14, true) + 28
         .Large => measure(p.text, 14, true) + 54
-        _ => std.num.max(30, std.num.min(measure(p.text, 12, true), 330) + 20)
+        _ => std.num.max(30, std.num.min(std.num.max(measure(p.text, 12, true), measure(p.cover, 12, true)), 330) + 20)
     }
 }
 

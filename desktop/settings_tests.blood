@@ -83,6 +83,26 @@ test "the keys that open bbar can be recorded, and Esc leaves that before the wi
     }
 }
 
+test "a double click anywhere on Remove or Clear History removes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        for (page, label) in [("snippets", "Remove sig"), ("clips", "Clear History")] {
+            let l = settings_at(page)
+            l.board.top = 2000
+            l.look()
+            let i = (l.board.spots.find_index { s => s.label == label }) ?? 999
+            let b = l.board.spots[i].box
+            for x in b.x..b.x + b.w {
+                for _click in 0..2u64 {
+                    l.board.press(x, b.y + 15)
+                    l.settings_release(x, b.y + 15)
+                    l.look()
+                }
+                assert l.board.confirm.is_empty() && !(l.pending.any { job => job.name == "forget" }) && l.session.bar.snippets.find("sig").is_some()
+            }
+        }
+    }
+}
+
 test "the keyboard reaches every control, also below the fold" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = settings_at("clips")

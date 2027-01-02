@@ -214,6 +214,8 @@ priv fn WinUI.edited(mut ui: WinUI) needs { Windows } {
 
 pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     loop {
+        // A hotkey that is taken has to be known before anything else happens, or the last one is gone.
+        ui.flush(jobs)
         ui.l.tick()
         if ui.tree_at != 0 && now_ms() >= ui.tree_at {
             ui.tree_at = 0
@@ -228,10 +230,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
                 else if ui.canvas.received(move reply) { ui.l.dirty = true }
             } else { ui.l.reply(move reply) }
         }
-        while !ui.l.pending.is_empty() {
-            let list = std.mem.take(mut ui.l.pending)
-            std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
-        }
+        ui.flush(jobs)
         if ui.l.quit { break }
         if ui.l.shown && ui.l.dirty { ui.redraw(jobs) }
         ui.sync_settings(jobs)
@@ -388,6 +387,13 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         _ => return false
     }
     true
+}
+
+priv fn WinUI.flush(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    while !ui.l.pending.is_empty() {
+        let list = std.mem.take(mut ui.l.pending)
+        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
+    }
 }
 
 priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows } {
