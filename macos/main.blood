@@ -223,8 +223,7 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
             let c = std.hot.box_take<MacCanvas>(ui.canvas)
             if c.received(reply) { ui.l.dirty = true }
             std.hot.box_put(ui.canvas, move c)
-        } else if reply.name == "put" { ui.l.pending.push(move reply) }
-        else { ui.l.reply(move reply) }
+        } else { ui.l.reply(move reply) }
     }
     while !ui.l.pending.is_empty() {
         let list = std.mem.take(mut ui.l.pending)
