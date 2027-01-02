@@ -20,7 +20,8 @@ run = "blood test --skip-tag gui --skip-tag packaged"
 description = "Open a temporary launcher and exercise the native editor and the settings"
 depends = ["fetch"]
 env = { BBAR_FONT = "{{config_root}}/assets/Inter.ttc" }
-run = "blood test --tag gui --show-output"
+# One after the other, because a window that comes to the front closes the bar.
+run = ["blood test --tag gui --skip-tag settings --show-output", "blood test --tag settings --show-output"]
 
 [tasks.lint]
 description = "Check the whole package"

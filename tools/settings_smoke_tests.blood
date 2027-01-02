@@ -1,7 +1,7 @@
 /// Runs the real settings window on an empty profile, types into it and captures its pages.
 namespace bbar
 
-@tag("gui")
+@tag("gui", "settings")
 @target(os: "macos", os: "windows")
 test "the settings open with the first steps, take text and close" {
     provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
