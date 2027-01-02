@@ -33,12 +33,12 @@ pub fn MacTap.reset(mut t: MacTap, shown: bool) {
     t.leader = false
     t.armed = 0
     t.last = ""
-    t.consumed.clear()
 }
 
 /// macOS did not tell about some keys, so any of them may be up by now.
 priv fn MacTap.lose(mut t: MacTap) {
     let _ = t.holding.up()
+    t.consumed.clear()
     let shown = t.shown
     t.reset(shown)
 }

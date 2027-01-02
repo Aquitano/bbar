@@ -56,6 +56,17 @@ test "right Command and a letter are for bbar, unless the user set that letter b
     assert t.pending.len() == 1 && t.pending[0].b == "f"
 }
 
+test "a letter that is still down when the list closes does not write in the app it went to" {
+    let t = lettered("rcmd")
+    let _ = t.letter(12, 54, 0x100010, false, 1, false)
+    t.reset(true)
+    assert t.letter(10, 8, 0x100010, false, 2, false)
+    let _ = t.letter(12, 54, 0, false, 3, false)
+    t.reset(false)
+    assert !t.letter(10, 8, 0, true, 4, false) && t.shortcut(10, 8, 0, true, 4) && t.shortcut(11, 8, 0, false, 5)
+    assert !t.shortcut(10, 8, 0, false, 6)
+}
+
 test "without workspaces Caps Lock and right Shift keep their work, and F5 is only kept while it is held" {
     let t = lettered("custom:f5")
     t.holding.key = .Key(96)

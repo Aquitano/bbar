@@ -89,7 +89,8 @@ pub fn Ears.key(mut e: Ears, vk: u32, is_down: bool, at: u64, before: Vec<u32>) 
         return true
     }
     if !is_down { return false }
-    if !active || !is_letter {
+    // A letter that was down first repeats for its program, which also gets its release.
+    if !active || !is_letter || before.contains(vk) {
         // A key that was down before is not news, and a remapper may send Caps Lock along.
         if vk != 20 && !before.contains(vk) { e.holding.other() }
         return false
@@ -100,6 +101,18 @@ pub fn Ears.key(mut e: Ears, vk: u32, is_down: bool, at: u64, before: Vec<u32>) 
     let first = e.holding.press(std.text.from_scalar(vk + 32), pin)
     e.hide_tap(first)
     true
+}
+
+/// Whether the held key is not down any more, though nobody said so. Windows itself needs a moment after the press.
+pub fn Ears.is_stale(e: Ears, at: u64, now_down: Vec<u32>) -> bool {
+    if !e.holding.is_down() || at < e.holding.since + 50 { return false }
+    match e.holding.key {
+        .Main => !now_down.contains(163)
+        .Alt => !now_down.contains(165)
+        .Caps => !now_down.contains(20)
+        .Set(required) => !matches_set(required, modifiers_after(0xFF, false, now_down))
+        .Key(_) => false
+    }
 }
 
 pub fn Ears.order(mut e: Ears, order: Effect, at: u64) {
@@ -146,16 +159,19 @@ pub fn Jobs.listen(mut jobs: Jobs, window: u64) needs { WinJobs, Win, Clipboard,
     match std.mem.replace(mut jobs.keys, .Some(move keys)) { .Some(old) => Keys.close(move old), .None => () }
 }
 
+/// The Mac has no such thread, but its build still comes by here.
+priv fn ring(event: u64) needs { WinJobs } { match std.os.target() { .Windows => { let _ = WinJobs.signal(event) }, _ => () } }
+
 pub fn Keys.tell(k: Keys, move order: Effect) needs { WinJobs } {
-    if k.thread.is_some() && k.orders.send(move order).is_ok() { let _ = WinJobs.signal(k.event) }
+    if k.thread.is_some() && k.orders.send(move order).is_ok() { ring(k.event) }
 }
 
 pub fn Keys.close(move k: Keys) needs { WinJobs } {
     let Keys { orders, event, thread } = move k
     std.sync.Sink.release(move orders)
-    let _ = WinJobs.signal(event)
+    ring(event)
     match move thread { .Some(t) => std.sys.Thread.join(move t), .None => () }
-    let _ = WinJobs.close(event)
+    match std.os.target() { .Windows => { let _ = WinJobs.close(event) }, _ => () }
 }
 
 priv fn listen(move box: EarsInbox) needs { WinJobs, Win, Clipboard, Memory, std.sys.Clock } {
@@ -178,9 +194,11 @@ priv fn listen(move box: EarsInbox) needs { WinJobs, Win, Clipboard, Memory, std
             if hook != 0 { let _ = Win.unhook(hook); hook = 0 }
             if std.hot.with_box<Ears, bool>(state, { e => e.needed() }) { hook = Win.hook(13, Win.typist().raw(), Win.module(0), 0) }
         }
-        let follows = std.hot.with_box<Ears, bool>(state, { e => e.holding.is_down() && e.holding.key is .Key(_) })
-        let lost = follows && !can_follow_keys()
+        // An administrator's window and the lock screen keep the release to themselves.
         let now = now_ms()
+        let (held, single) = std.hot.with_box<Ears, (bool, bool)>(state, { e => (e.holding.is_down(), e.holding.key is .Key(_)) })
+        let down = if held { keys_down(0) } else { [] }
+        let lost = held && if single { !can_follow_keys() } else { std.hot.with_box<Ears, bool>(state, { e => e.is_stale(now, down) }) }
         let (heard, strokes, texts, peek_at) = std.hot.with_box_mut<Ears, (Vec<Effect>, Vec<(u32, bool)>, Vec<Effect>, u64)>(state, { mut e =>
             if lost { let _ = e.holding.up() }
             let first = e.holding.due(now)
@@ -193,7 +211,7 @@ priv fn listen(move box: EarsInbox) needs { WinJobs, Win, Clipboard, Memory, std
             if news.send(Effect { name: "hear", a: job.name.clone(), b: job.a.clone() }).is_ok() { let _ = WinJobs.post(window, WAKE, 0, 0) }
         }
         let wait = if peek_at != 0 { (std.num.max(peek_at, now) - now).to_u32() } else { 0xFFFFFFFFu32 }
-        if follows && !lost { wait = std.num.min(wait, 100) }
+        if held && !lost { wait = std.num.min(wait, 100) }
         let _ = Win.wait_for(1, [event], wait, 0x04FF, 4)
         let msg = Message {}
         while Win.peek(mut msg, 0, 0, 0, 1) != 0 { let _ = Win.dispatch(msg) }
@@ -212,6 +230,13 @@ pub fn keyboard_proc(code: i32, wp: u64, lp: u64) -> u64 {
         if code == 0 && hears(lp, wp == 0x100 || wp == 0x104) { return 1 }
         Win.pass(0, code, wp, lp)
     }
+}
+
+/// The modifiers, Caps Lock and one more key that are down.
+priv fn keys_down(vk: u32) -> Vec<u32> needs { Clipboard } {
+    let down: Vec<u32> = []
+    for key in [160u32, 161, 162, 163, 164, 165, 91, 92, 20, vk] { if key != 0 && Clipboard.held(key.to_i32()) < 0 { down.push(key) } }
+    down
 }
 
 /// Another bbar can run beside this one, as tests do.
@@ -235,8 +260,7 @@ priv fn hears(lp: u64, is_down: bool) -> bool needs { Win, WinJobs, Clipboard, M
     let at = now_ms()
     let taken = false
     if letters {
-        let before: Vec<u32> = []
-        for key in [160u32, 161, 162, 163, 164, 165, 91, 92, 20, vk] { if Clipboard.held(key.to_i32()) < 0 { before.push(key) } }
+        let before = keys_down(vk)
         let (mine, strokes, wake) = std.hot.try_with_box_mut<Ears, (bool, Vec<(u32, bool)>, bool)>(state, { mut e =>
             let (n, peek_at) = (e.holding.pending.len(), e.holding.peek_at)
             let mine = e.key(vk, is_down, at, before)

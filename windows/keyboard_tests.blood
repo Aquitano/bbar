@@ -64,6 +64,22 @@ test "a held key shows the list once, and releasing it in an administrator's win
     assert !t.tap(70) && t.heard() == "letter f, letters-release"
 }
 
+test "a letter that was down before the key keeps writing in its program" {
+    let t = typed("rctrl")
+    assert !t.go(70, true) && !t.go(163, true) && !t.go(70, true) && !t.go(70, false)
+    assert t.tap(70) && t.heard() == "letter f"
+}
+
+test "a release that nobody heard of ends the hold, but not in the moment of the press" {
+    let t = typed("rctrl")
+    let _ = t.go(163, true)
+    assert !t.ears.is_stale(t.at + 10, []) && t.ears.is_stale(t.at + 100, []) && !t.ears.is_stale(t.at + 100, [163])
+    let h = typed("custom:ctrl+alt")
+    let _ = h.go(162, true)
+    let _ = h.go(164, true)
+    assert h.ears.is_stale(h.at + 100, [162]) && !h.ears.is_stale(h.at + 100, [162, 164])
+}
+
 test "AltGr keeps typing when Right Alt is the key" {
     let t = typed("ralt")
     // Windows sends Left Ctrl along with AltGr.
@@ -82,6 +98,7 @@ test "a short press of Caps Lock or F5 still does what it did" {
     assert !t.go(20, true) && t.tap(70) && t.go(20, false)
     assert t.ears.strokes.len() == 3
     let f = typed("custom:f5")
+    f.ears.holding.key = .Key(116)
     assert f.go(116, true) && f.go(116, true) && f.go(116, false)
     assert f.ears.strokes.len() == 2 && f.ears.strokes[0] == (116u32, true)
     f.ears.strokes.clear()

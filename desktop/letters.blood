@@ -32,6 +32,8 @@ pub struct Holding {
     paused: bool = false
     key: Held = .Main
     phase: Phase = .Up
+    /// When the key went down.
+    since: u64 = 0
     /// When the list opens, or zero.
     peek_at: u64 = 0
     pending: Vec<Effect> = []
@@ -100,6 +102,7 @@ pub fn Holding.pause(mut h: Holding, paused: bool) {
 pub fn Holding.down(mut h: Holding, at: u64) {
     if !h.listens() || h.is_down() { return }
     h.phase = .Waiting
+    h.since = at
     h.peek_at = at + PEEK
 }
 
