@@ -135,13 +135,24 @@ pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Lau
 
 priv fn MacCanvas.draw(c: MacCanvas) needs { Kit, Cocoa } {
     let .Some(frame) = c.frame else { return }
+    // What lies behind the bar shows through, so a list fades by losing its own colour and not under another one.
+    let fades = frame.ops.any { op => op.kind == .Fade }
+    let context = if fades { Kit.raster_of(Kit.current_graphics(Kit.graphics_type())) } else { 0u64 }
     for op in frame.ops {
         match op.kind {
             .Clip => {
                 Kit.save_state(Kit.graphics_type())
                 Kit.clip_path(Kit.rounded(Kit.path_type(), ns_rect(op.box), 0.0, 0.0))
+                if fades { Kit.begin_layer(context, 0) }
             }
-            .Unclip => Kit.restore_state(Kit.graphics_type())
+            .Fade => for i in 0..op.box.h * 2 {
+                Kit.fill(mac_color(0, (i + 1).to_f64() / (op.box.h * 2).to_f64()))
+                Kit.fill_with(MRect { x: op.box.x.to_f64(), y: op.box.y.to_f64() + i.to_f64() / 2.0, w: op.box.w.to_f64(), h: 0.5 }, 8)
+            }
+            .Unclip => {
+                if fades { Kit.end_layer(context) }
+                Kit.restore_state(Kit.graphics_type())
+            }
             .Fill => mac_fill(op.box, op.color, op.radius, if op.box == rect(0, 0, WIDTH, HEIGHT) { 0.72 } else { 1.0 })
             .Shadow => if c.shadow != 0 {
                 card_shadow(op.box, { source, dest =>

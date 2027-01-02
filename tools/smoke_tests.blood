@@ -181,6 +181,11 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
         if now_ms() >= deadline { return 39 }
     }
     if !capture_mac(ui, folder, "results") { return 32 }
+    ui.l.wheel(100, 20, true)
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if !capture_mac(ui, folder, "fade") { return 62 }
+    ui.l.wheel(100, -400, true)
     if hosted_desktop() {
         ui.l.motion.enabled = false
         mouse_mac(mut ui, jobs, 1, 650, 455)
@@ -371,6 +376,24 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         }
     }
     if !capture_windows(ui, folder, "results") { return 34 }
+    // A row cut by the end of the list fades. Dragging ends with the button, and a redraw leaves the bar there.
+    ui.l.wheel(100, 20, true)
+    pump_windows(mut ui, jobs)
+    if !capture_windows(ui, folder, "fade") { return 66 }
+    ui.l.wheel(100, -400, true)
+    let top = (px(8, ui.canvas.dpi).to_u64() << 16) | px(400, ui.canvas.dpi).to_u64()
+    let _ = WinJobs.post(ui.hwnd, 0x201, 1, top)
+    let _ = WinJobs.post(ui.hwnd, 0x202, 0, top)
+    pump_windows(mut ui, jobs)
+    if !ui.moved || ui.l.held || !ui.l.shown { return 67 }
+    let at = Bounds {}
+    let _ = Win.place(ui.hwnd, mut at)
+    let _ = Win.position(ui.hwnd, 0, at.left + 40, at.top + 30, 0, 0, 0x15)
+    let _ = WinJobs.post(ui.hwnd, REFRESH, 0, 0)
+    pump_windows(mut ui, jobs)
+    let after = Bounds {}
+    let _ = Win.place(ui.hwnd, mut after)
+    if after.left != at.left + 40 || after.top != at.top + 30 || after.right - after.left != at.right - at.left { return 68 }
     // Windows has a single system clipboard. Only use it on a disposable runner.
     if hosted_desktop() {
         ui.l.motion.enabled = false

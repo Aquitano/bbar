@@ -67,6 +67,7 @@ pub shareable extern service Win {
     @c_symbol("bbar_window") fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
     @c_symbol("bbar_settings") fn settings_procedure() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
     fn outer(mut r: Bounds, style: u32, menu: i32, ex: u32, dpi: u32) -> i32 = "AdjustWindowRectExForDpi"
+    fn place(hwnd: u64, mut r: Bounds) -> i32 = "GetWindowRect"
     fn iconic(hwnd: u64) -> i32 = "IsIconic"
     fn module(name: u64) -> u64 = "GetModuleHandleW"
     fn find(@ptr name: [u16], title: u64) -> u64 = "FindWindowW"

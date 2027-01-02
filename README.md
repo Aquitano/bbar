@@ -102,6 +102,8 @@ mise run app
 
 Mise installs [Blood](https://github.com/anomalyco/blood) 0.0.28. Run `mise run lint` and `mise run test` from the repository root. Quit bbar before running `mise run test:gui`, which opens a temporary profile and exercises the native search field. `mise run bench` measures matching and layout with 500 sample apps. It excludes drawing and disk access.
 
+On Windows, `mise run dev` runs your checkout in place of the installed bbar, with data of its own. Quit it in the tray and the installed one comes back. `mise run dev:new` starts as a new user, who sees the first steps.
+
 - On Windows, `mise run dist` puts `bbar.exe` and the [blood-tree](https://github.com/Aquitano/blood-tree) search companion in `dist`. Packaging extracts the companion shipped with bbar 0.2.1 and verifies its SHA-256. Run `pwsh -File tools/package.ps1` with Inno Setup 6 for the installer and both portable zips. For just the launcher, run `mise run fetch` then `mise exec -- blood build --release -o bbar.exe`. File search and disk maps need blood-tree alongside the executable or on PATH.
 - On macOS, `mise run dist:mac` builds `dist/bbar.app` and its zip. Open the app to test it. [NOTES.md](NOTES.md) explains how to keep permissions across builds.
 

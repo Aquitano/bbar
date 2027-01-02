@@ -556,3 +556,29 @@ test "a slow clipboard image never replaces a newer copy or survives Clear" {
         assert l.session.notice.contains("could not be read")
     }
 }
+
+test "the bar moves by the free room at its top, and not by its text, a button or the list" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        let _ = l.frame(true)
+        assert l.drags(20, 30) && l.drags(400, 8) && l.drags(740, 60)
+        assert !l.drags(400, 30) && !l.drags(400, 64) && !l.drags(100, 200)
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        let _ = l.frame(true)
+        assert !l.drags(28, 30) && l.drags(400, 8)
+    }
+}
+
+test "only a list that is cut fades, and what it cuts keeps its place" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = app_list()
+        let rest = l.frame(true)
+        assert !(rest.ops.any { op => op.kind == .Fade })
+        l.wheel(100, 12, true)
+        let cut = l.frame(true)
+        let fades = [op.box for op in cut.ops if op.kind == .Fade]
+        assert fades.len() == 1 && fades[0] == rect(0, BODY_TOP + VISIBLE * LINE, WIDTH, 8)
+        for area in cut.hits { if area.option() { assert area.bounds.y + area.bounds.h <= fades[0].y } }
+    }
+}

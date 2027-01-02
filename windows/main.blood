@@ -11,6 +11,8 @@ pub struct WinUI {
     controls: Controls = Controls {}
     dark: bool = false
     visible: bool = false
+    /// Whether the user dragged the bar somewhere. The next time it opens in its usual place.
+    moved: bool = false
     hint: str = ""
     placeholder: u64 = 0
     panel: bool = false
@@ -99,6 +101,7 @@ pub fn WinUI.open(mut ui: WinUI) needs { Windows } {
         let before = win_before()
         if before != ui.hwnd { ui.l.before = before }
         ui.l.show()
+        ui.moved = false
         ui.place()
     } else { let _ = Win.front(ui.hwnd); let _ = Win.focus(ui.edit) }
 }
@@ -108,7 +111,7 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
     ui.l.motion.enabled = Win.parameter(0x1042, 0, mut animate, 0) != 0 && animate != 0
     let mouse = Point {}
     let _ = Win.mouse(mut mouse)
-    let monitor = Win.screen(mouse, 2)
+    let monitor = if ui.moved { Win.screen_of(ui.hwnd, 2) } else { Win.screen(mouse, 2) }
     let info = Monitor {}
     let _ = Win.info(monitor, mut info)
     let area = info.work
@@ -120,6 +123,12 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
     let h = px(HEIGHT, dpi)
     let x = area.left + (area.right - area.left - w) / 2
     let y = area.top + std.num.clamp(area.bottom - area.top - h - px(8, dpi), 0, px(170, dpi))
+    if ui.moved {
+        let now = Bounds {}
+        let _ = Win.place(ui.hwnd, mut now)
+        x = now.left
+        y = now.top
+    }
     ui.dark = ui.l.is_dark(dark_windows())
     let dark = if ui.dark { 1u32 } else { 0u32 }
     let _ = Win.attribute(ui.hwnd, 20, mut dark, 4)
@@ -376,6 +385,11 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
             }
         }
         0x2A3 if msg.window == ui.hwnd && ui.contact.id == 0 => ui.l.cancel_pointer()
+        0x201 if msg.window == ui.hwnd && ui.contact.id == 0 && ui.l.drags(x, y) => {
+            ui.moved = true
+            // Windows moves it as if this were a title bar, and returns once the button is up.
+            let _ = Win.send(ui.hwnd, 0xA1, 2, 0)
+        }
         0x201 if msg.window == ui.hwnd && ui.contact.id == 0 => {
             ui.l.press(x, y)
             if ui.l.held { let _ = Win.capture(ui.hwnd) }
