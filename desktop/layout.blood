@@ -63,7 +63,6 @@ priv fn Session.heading(s: Session, index: u64) -> bool {
 
 priv fn units(row: Row) -> i32 { if row.kind == "answer" { 4 } else { 1 } }
 
-/// The selected row and its section heading should fit in the viewport.
 priv fn Session.position(s: Session, at: u64) -> i32 {
     let n: i32 = 0
     for i in 0..std.num.min(at, s.rows.len()) {
@@ -73,11 +72,21 @@ priv fn Session.position(s: Session, at: u64) -> i32 {
     n
 }
 
-pub fn Launcher.reveal_row(mut l: Launcher) {
+pub fn Launcher.selected_bottom(l: Launcher) -> Option<i32> {
+    let y = l.session.position(l.session.at + 1) * LINE - l.top
+    if y >= LINE && y <= VISIBLE * LINE { .Some(y) } else { .None }
+}
+
+/// The selected row and its section heading should fit in the viewport.
+pub fn Launcher.reveal_row(mut l: Launcher, bottom: Option<i32>) {
     let i = l.session.at
     if i == 0 || i >= l.session.rows.len() { l.top = 0; return }
     let head = l.session.position(i)
     let end = head + units(l.session.rows[i]) + if l.session.heading(i) { 1 } else { 0 }
+    if bottom is .Some(y) {
+        l.top = end * LINE - y
+        l.clamp_scroll()
+    }
     l.top = std.num.clamp(l.top, std.num.max(0, end - VISIBLE) * LINE, head * LINE)
 }
 
