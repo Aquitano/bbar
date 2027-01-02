@@ -57,6 +57,7 @@ tempfile = "3"
 
 [profile.release]
 strip = true
+codegen-units = 1
 
 # What `mise run dev` starts: quick to build again, and it still draws smoothly.
 [profile.preview]
