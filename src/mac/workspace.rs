@@ -479,6 +479,7 @@ fn watch(stop: Receiver<()>) {
 struct TapState {
     config: Config,
     right_command: bool,
+    physical_hold: bool,
     stage_armed_until: Option<Instant>,
     consumed: HashSet<u16>,
     active_letter: Option<char>,
@@ -493,6 +494,7 @@ impl TapState {
         Self {
             config,
             right_command: false,
+            physical_hold: false,
             stage_armed_until: None,
             consumed: HashSet::new(),
             active_letter: None,
@@ -524,6 +526,43 @@ impl TapState {
         flags: CGEventFlags,
         autorepeat: bool,
     ) -> bool {
+        let held = letters::key();
+        let down = letters::modifiers(
+            flags.contains(CGEventFlags::CGEventFlagControl),
+            flags.contains(CGEventFlags::CGEventFlagAlternate),
+            flags.contains(CGEventFlags::CGEventFlagShift),
+            flags.contains(CGEventFlags::CGEventFlagCommand),
+        );
+        let mut pin = down & letters::SHIFT != 0;
+        let active = match held {
+            Held::Modifiers(required) => {
+                pin &= required & letters::SHIFT == 0;
+                let active = letters::matches_set(required, down);
+                letters::held(active);
+                active
+            }
+            Held::Key(code) => {
+                if code == key && matches!(kind, CGEventType::KeyDown | CGEventType::KeyUp) {
+                    if !letters::is_on() { return false; }
+                    let pressed = matches!(kind, CGEventType::KeyDown);
+                    // Session state omits suppressed keys. A remapper may have no hardware key at all.
+                    if pressed && !autorepeat {
+                        self.physical_hold = unsafe { CGEventSourceKeyState(1, code) };
+                    }
+                    if letters::held(pressed) == Some(false) {
+                        others::press(key, flags, "");
+                    }
+                    return true;
+                }
+                // A release can be lost when the event tap is disabled.
+                if self.physical_hold && letters::is_held() && !unsafe { CGEventSourceKeyState(1, code) } {
+                    letters::held(false);
+                }
+                letters::is_held() && down & !letters::SHIFT == 0
+            }
+            Held::Main => flags.bits() & 0x10 != 0 && down & (letters::CTRL | letters::ALT) == 0,
+            Held::Alt => flags.bits() & 0x40 != 0 && down & (letters::CTRL | letters::LOGO) == 0,
+        };
         match kind {
             CGEventType::FlagsChanged if key == RIGHT_COMMAND => {
                 let down = flags.bits() & 0x10 != 0;
@@ -573,23 +612,16 @@ impl TapState {
             }
             CGEventType::KeyUp if self.consumed.remove(&key) => true,
             CGEventType::KeyDown => {
-                // A shortcut that the user set by hand wins over the letter that an app has by itself.
-                let (is_held, other) = match letters::key() {
-                    Held::Main => (self.right_command, CGEventFlags::CGEventFlagAlternate),
-                    Held::Alt => (flags.bits() & 0x40 != 0, CGEventFlags::CGEventFlagCommand),
-                };
-                if is_held
-                    && !autorepeat
-                    && letters::is_on()
-                    && !flags.intersects(CGEventFlags::CGEventFlagControl | other)
+                // A shortcut that the user set by hand wins over an automatic letter.
+                if active && !autorepeat && letters::is_on()
                     && let Some(letter) = letter_for_key(key)
                     && !(self.right_command && self.config.assignments.contains_key(&letter))
                 {
-                    letters::press(letter, flags.contains(CGEventFlags::CGEventFlagShift));
+                    letters::press(letter, pin);
                     self.consumed.insert(key);
                     return true;
                 }
-                letters::other();
+                if !autorepeat && key != CAPS_LOCK { letters::other(); }
                 self.key_down(key, autorepeat)
             }
             _ => false,
@@ -684,7 +716,15 @@ unsafe extern "C" fn event_callback(
     event: CGEventRef,
     user_info: *mut c_void,
 ) -> CGEventRef {
+    if matches!(kind, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
+        letters::held(false);
+        return event;
+    }
     if event.is_null() || user_info.is_null() {
+        return event;
+    }
+    // Remappers inject too. Only skip the events sent by bbar itself.
+    if unsafe { CGEventGetIntegerValueField(event, EventField::EVENT_SOURCE_USER_DATA) } == others::OURS {
         return event;
     }
     let state = unsafe { &mut *(user_info.cast::<TapState>()) };
@@ -936,6 +976,7 @@ unsafe extern "C" {
         user_info: *const c_void,
     ) -> CFMachPortRef;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
 }

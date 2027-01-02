@@ -251,6 +251,7 @@ impl State {
         self.model = model;
         if let Some(window) = &mut self.settings {
             window.settings = self.core.settings();
+            letters::recording(window.settings.records == "letters-key");
         }
         self.read_picture();
         // A launcher that glides is a launcher that waits. In the settings it helps to see what moved.
@@ -369,6 +370,20 @@ impl State {
         self.settings = Some(Window::new(self.core.settings(), page));
     }
 
+    /// Draw a settings interaction through the same model as a real click.
+    pub fn letters_scene(&mut self, action: &str) {
+        self.show_settings("letters", 0);
+        self.core.on("set", action);
+        self.settings = Some(Window::new(self.core.settings(), "letters"));
+    }
+
+    /// Exercise the launcher's Remove action without applying any save effects.
+    pub fn removed_scene(&mut self) {
+        self.core.on("letters", "1\tPlaylist\tSpotify\tC:\\spotify.exe\n2\tShell\tTerminal\tC:\\wt.exe\n");
+        self.core.on("key", "ctrl+shift+x");
+        self.model = self.core.model().unwrap_or_default();
+    }
+
     /// Tells the core what the user does in the settings window. `Session.set` in `core/settings.blood` lists the verbs.
     pub fn set(&mut self, verb: &str, id: &str, value: &str, tx: &mut Tx) {
         self.on("set", &format!("{verb}\t{id}\t{value}"), tx);
@@ -393,8 +408,10 @@ impl State {
 
     /// The hotkey of bbar. The settings can wait for it, too.
     fn on_hotkey(&mut self, tx: &mut Tx) {
-        match &self.settings {
-            Some(window) if !window.settings.records.is_empty() => {
+        match &mut self.settings {
+            Some(window) if !window.settings.records.is_empty() && window.settings.records != "add-app" => {
+                // Releasing the hotkey must not record its modifiers as a second attempt.
+                window.reset_recording();
                 let keys = window.settings.hotkey.clone();
                 self.set("key", "", &keys, tx);
             }

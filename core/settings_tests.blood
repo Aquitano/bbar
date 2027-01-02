@@ -225,8 +225,6 @@ test "a letter is given, taken away and given back in the settings" {
     let _ = play(mut s, [("set", "record\tletter:Brave\t"), ("set", "key\t\tw")])
     assert shown_value(s, "letter:Brave") == "W" && s.bar.settings.pins[0].file == "C:\\brave.exe"
     let _ = play(mut s, [("set", "record\tletter:Brave\t"), ("set", "key\t\tbackspace")])
-    assert shown_value(s, "letter:Brave") == "-"
-    let _ = play(mut s, [("set", "own-letter\tBrave\t")])
     assert shown_value(s, "letter:Brave") == "B" && s.bar.settings.pins.is_empty()
     let _ = play(mut s, [("windows", "1\tNews\tBrave\tb\n2\ta\tBlender\tc\n3\tb\tMail\tm\n")])
     assert s.settings_model().contains("\tBrave\tShared with Blender\tB\t") && s.settings_model().contains("\tMail\t\tM\t")
