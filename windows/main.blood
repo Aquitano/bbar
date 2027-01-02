@@ -166,7 +166,7 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         let _ = Win.send(ui.edit, 0x30, font, 0)
         let _ = Win.send(ui.edit, 0xD3, 3, 0)
         let r = frame.field
-        let y = r.y + if frame.actions { 2 } else { 1 }
+        let y = r.y + if frame.actions { 2 } else { 3 }
         let _ = Win.position(ui.edit, 0, px(r.x, dpi), px(y, dpi), px(r.w, dpi), px(r.h, dpi), 0x14)
         let next = std.hot.box_new<(str, u32)>((frame.hint.clone(), bgr(frame.theme.weak)))
         if Win.subclass(ui.edit, Win.editor().raw(), 1, next) != 0 {
