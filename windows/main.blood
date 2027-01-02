@@ -151,7 +151,7 @@ priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     let frame = ui.l.frame(ui.dark)
     ui.canvas.paint(frame, ui.l.picture, jobs)
     let dpi = ui.canvas.dpi
-    let _ = Win.set(ui.hwnd, SURFACE, ui.canvas.dc)
+    let _ = Win.set(ui.hwnd, SURFACE, ui.canvas.surface())
     let bg = bgr(if frame.actions { frame.theme.panel } else { frame.theme.background })
     if ui.canvas.bg == 0 || ui.canvas.bg_color != bg {
         if ui.canvas.bg != 0 { let _ = Draw.delete(ui.canvas.bg) }
