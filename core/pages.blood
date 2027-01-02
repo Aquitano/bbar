@@ -1,0 +1,131 @@
+/// Each feature owns its commands. The settings use the very same ids as the launcher.
+namespace bbar
+
+priv fn command_setting(b: Bar, page: str, c: Item) -> Setting {
+    let keys = ""
+    let alias = ""
+    for n in b.usage.names {
+        if n.id != c.id || n.kind != c.kind { continue }
+        if n.is_key { keys = n.word.clone() } else { alias = n.word.clone() }
+    }
+    Setting { page: page.clone(), section: if c.kind == "script" { "Scripts" } else { "Commands" }, kind: "command", id: "command:${c.id}", icon: c.icon.clone(), title: c.name.clone(), detail: if c.kind == "script" { c.detail.clone() } else { "" }, value: keys, choices: alias }
+}
+
+pub fn Bar.command_row(b: Bar, id: str) -> Option<Row> {
+    for c in b.commands {
+        if "command:${c.id}" == id && !c.is_final { return .Some(row_of("", c)) }
+    }
+    .None
+}
+
+priv fn info(page: str, section: str, title: str, detail: str) -> Setting {
+    Setting { page: page.clone(), section: section.clone(), kind: "note", id: "note:$title", icon: "", title: title.clone(), detail: detail.clone() }
+}
+
+pub fn Bar.feature_settings(b: Bar, mut out: Vec<Setting>, p: Plugin, picker: bool) {
+    let page = p.name.clone()
+    let commands = p.commands
+    // Clear History needs a confirmation, just as in the launcher. It cannot have a hotkey.
+    for c in commands() { if !c.is_final { out.push(command_setting(b, page, c)) } }
+    match page {
+        "letters" => b.letter_settings(mut out, picker)
+        "clips" => {
+            let pins = 0u64
+            for clip in b.clips.list { if clip.is_pinned { pins += 1 } }
+            let copies = if b.clips.list.len() == 1 { "1 copy" } else { "${b.clips.list.len()} copies" }
+            out.push(Setting { kind: "clear", id: "clear-clips", ..info(page, "History", "$copies · $pins pinned", "Clear History removes all copies, including pins.") })
+            out.push(info(page, "History", "Kept for up to 7 days", "Pinned copies stay until you remove them."))
+            out.push(info(page, "History", "Private copies", "bbar skips copies that password managers mark as private."))
+        }
+        "files" => if is_mac() {
+            out.push(info(page, "File Search", "Spotlight", "Search files and folders by name."))
+        } else {
+            out.push(info(page, "Filters", "File type", "Use kind:image or kind:video to narrow your search."))
+            out.push(info(page, "Filters", "File size", "Use larger:5m for files over 5 MB. You can combine filters."))
+        }
+        "web" => {
+            for link in b.links.list {
+                out.push(Setting { page: "web", section: "Quicklinks", kind: "link", id: link.keyword.clone(), title: link.keyword.clone(), detail: link.address.clone(), icon: "globe", value: link.address.clone() })
+            }
+            if b.links.list.is_empty() { out.push(info(page, "Quicklinks", "No quicklinks yet", "Use Create Quicklink to give a web address a keyword.")) }
+        }
+        "snippets" => {
+            for snippet in b.snippets.list {
+                let first = (try snippet.text.find("\n")).ok() ?? snippet.text.len()
+                out.push(Setting { page: "snippets", section: "Snippets", kind: "snippet", id: snippet.keyword.clone(), title: snippet.keyword.clone(), detail: first_line(snippet.text[0..first]), icon: "snippet" })
+            }
+            if b.snippets.list.is_empty() { out.push(info(page, "Snippets", "No snippets yet", "Use Create Snippet to save text under a keyword.")) }
+            out.push(info(page, "Typing", "Expand a keyword anywhere", "Type a double quote, your keyword and a space. Use {date} or {time} in the text for the current date or time."))
+        }
+        "bookmarks" => {
+            for browser in ["Brave", "LibreWolf"] {
+                let found = b.bookmarks.found(browser)
+                out.push(Setting { value: if found { "Found" } else { "Not found" }, ..info(page, "Browsers", browser, "") })
+            }
+            out.push(info(page, "Browsers", "${b.bookmarks.list.len()} bookmarks", "Each address appears once, even if both browsers have it."))
+        }
+        "scripts" => {
+            out.push(Setting { kind: "folder", id: "commands-folder", ..info(page, "Your Commands", "Commands folder", "Add a script with bbar.name near the top.") })
+            for script in b.scripts.list { out.push(command_setting(b, page, script.item())) }
+        }
+        "timers" => {
+            for timer in b.timers.list { out.push(info(page, "Running", timer.title(), timer.until(b.place))) }
+            if b.timers.list.is_empty() { out.push(info(page, "Running", "No timers or alarms", "Set a timer for up to 7 days or an alarm for a time of day.")) }
+        }
+        "workspaces" => {
+            for line in b.workspaces.lines() {
+                let parts = line.split("\t")
+                if parts.len() != 3 { continue }
+                out.push(Setting { value: std.text.upper(parts[1]), ..info(page, if parts[0] == "app" { "App Shortcuts" } else { "Workspaces" }, parts[2], "") })
+            }
+        }
+        _ => ()
+    }
+    let examples = examples_for(page)
+    if page == "scripts" && !b.scripts.list.is_empty() { examples[1] = (b.scripts.list[0].title.clone(), "Find your script") }
+    for (typed, result) in examples {
+        out.push(Setting { page: page.clone(), section: "Try It", kind: "example", id: "try:$typed", icon: "", title: typed.clone(), detail: result.clone() })
+    }
+}
+
+priv fn examples_for(page: str) -> Vec<(str, str)> {
+    match page {
+        "letters" => [("app letters", "See which letters open your apps"), ("app shortcut", "Find App Letters by keyword")],
+        "clips" => [("clipboard history", "Find a previous copy"), ("upper case", "Paste the last copy in capitals"), ("clean link", "Remove tracking from a copied link")],
+        "files" => if is_mac() { [("report", "Find files named report"), ("invoice", "Look for invoices")] } else { [("kind:image larger:5m", "Images larger than 5 MB"), ("kind:video", "Find videos")] },
+        "answers" => [("20% off 150", "120"), ("5 km in m", "5,000 metres"), ("uuid", "Generate a unique ID"), ("base64 hello", "Encode a word as Base64")],
+        "snippets" => [("create snippet", "Save text you use often"), ("search snippets", "Find a saved snippet")],
+        "timers" => [("10 min tea", "Start a ten-minute tea timer"), ("alarm 14:30", "Set an alarm for 2:30 PM"), ("timers", "See what’s running")],
+        "emoji" => [("rocket", "🚀"), ("heart", "❤️"), ("katze", "🐱")],
+        "web" => [("weather tomorrow", "Search Google, YouTube or DuckDuckGo"), ("create quicklink", "Give a website a keyword")],
+        "bookmarks" => [("search bookmarks", "Browse your saved pages"), ("github", "Find bookmarks that mention GitHub")],
+        "windows" => [("switch windows", "See open windows"), (platform_text("finder", "explorer"), "Find a file manager window")],
+        "processes" => [("running programs", "See memory use by program"), ("port 3000", "Find the program using port 3000")],
+        "scripts" => [("open commands folder", "Go to your scripts"), ("scripts", "Find the same command by keyword")],
+        "workspaces" => [("app shortcuts", "See your assigned letters"), ("workspace", "Find a saved workspace")],
+        _ => []
+    }
+}
+
+/// Validate both fields before replacing anything. A rename must not overwrite another entry.
+pub fn Session.edit_entry(mut s: Session, what: str, old: str, value: str) {
+    let parts = value.split("\n")
+    if parts.len() != 2 { return }
+    let .Some(keyword) = keyword_of(parts[0]) else { s.say("Use one word for the keyword", true); return }
+    if what == "edit-link" {
+        let word = std.text.lower(keyword)
+        let .Some(address) = address_of(parts[1]) else { s.say("Enter a web address", true); return }
+        for link in s.bar.links.list {
+            if link.keyword == word && word != old { s.say("That keyword already opens a quicklink", true); return }
+        }
+        s.bar.links.list.retain { link => link.keyword != old }
+        s.bar.set_link(word, address)
+    } else {
+        let body = unescape(parts[1])
+        if body.trim().is_empty() { s.say("Enter the text to paste", true); return }
+        if keyword != old && s.bar.snippets.find(keyword).is_some() { s.say("A snippet already has that keyword", true); return }
+        s.bar.snippets.remove(old)
+        s.bar.snippets.set(keyword, body)
+        s.bar.save_snippets()
+    }
+}

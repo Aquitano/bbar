@@ -166,6 +166,7 @@ fn main() {
         let app = handle.clone();
         handle.update(move |s, tx| {
             s.app = Some(app.clone());
+            app.set_color_scheme(s.model.scheme());
             let keys = s.model.hotkey.clone();
             let is_free = s.listen(&keys);
             s.listen_to_all(tx);

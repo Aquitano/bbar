@@ -41,7 +41,7 @@ priv fn custom_key_name(key: str) -> str {
 }
 
 pub fn app_letters() -> Plugin {
-    Plugin { name: "letters", title: "App Letters", about: "one key and a letter switch to an open app", icon: "letters", hint: "Search apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
+    Plugin { name: "letters", title: "App Letters", about: "Open an app or switch to it with a letter.", icon: "letters", hint: "Search apps…", commands: letter_commands, rows: letter_rows, on: on_letters, ..idle() }
 }
 
 priv fn letter_commands() -> Vec<Item> { [command("show:letters", "App Letters", "Windows", "letters", "app switch letter shortcut rcmd open apps")] }
@@ -326,8 +326,7 @@ priv fn letter_rows(mut b: Bar, a: Ask) -> Vec<Row> {
 
 pub fn Bar.letter_settings(b: Bar, mut out: Vec<Setting>, picker: bool) {
     let key = b.held_key()
-    out.push(Setting { page: "letters", section: "", kind: "switch", id: "plugin:letters", icon: "letters", title: "App Letters", detail: "Hold ${key.1} and press an app’s letter to open it or switch to it", value: if b.settings.is_on("letters") { "On" } else { "Off" } })
-    out.push(Setting { page: "letters", section: "", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold to see all letters" }, value: key.0.clone(), choices: letters_keys(key.0) })
+    out.push(Setting { page: "letters", section: "Keyboard", kind: "choice", id: "letters-key", icon: "keyboard", title: "Key to Hold", detail: match key.0 { "ralt" => "Not for keyboards that write @ or € with AltGr", "caps" => "A short press still turns capitals on", _ => "Hold to see all letters" }, value: key.0.clone(), choices: letters_keys(key.0) })
     let apps = b.letter_apps()
     apps.sort_by_key { app => std.text.lower(app.title) }
     if picker { b.pick_apps(mut out, apps); return }
