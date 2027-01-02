@@ -112,8 +112,8 @@ test "keys on a file do what the panel says" {
 
 test "the back button leaves a filtered view in one click" {
     let s = session()
-    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "login")])
-    assert s.view_name == "settings" && s.model().lines()[0].ends_with("\t1")
+    let _ = play(mut s, [("typed", "clipboard history"), ("key", "enter"), ("typed", "login")])
+    assert s.view_name == "clips" && s.model().lines()[0].ends_with("\t1")
     assert play(mut s, [("back", "")]) == "clear\nstop\nscroll\n"
     assert s.query.is_empty() && s.view_name.is_empty() && !s.model().lines()[0].ends_with("\t1")
 }
@@ -121,10 +121,10 @@ test "the back button leaves a filtered view in one click" {
 test "a new hotkey needs Ctrl, Alt or Win" {
     let s = session()
     let _ = play(mut s, [("typed", "change hotkey")])
-    assert play(mut s, [("key", "enter")]) == "used\nclear\nstop\n"
-    assert play(mut s, [("key", "shift+a")]) == "used\n" && s.is_recording()
-    assert play(mut s, [("key", "control+alt+k")]) == "used\n" && s.is_recording() && s.is_error
-    assert play(mut s, [("key", "super+f2")]) == "used\nhotkey\tsuper+f2\n" && !s.is_recording()
+    assert play(mut s, [("key", "enter")]) == "used\nhide\nsettings\tgeneral\n"
+    assert play(mut s, [("set", "key\t\tshift+a")]).is_empty() && s.records == "hotkey"
+    assert play(mut s, [("set", "key\t\tcontrol+alt+k")]).is_empty() && s.records == "hotkey" && s.is_error
+    assert play(mut s, [("set", "key\t\tsuper+f2")]) == "hotkey\tsuper+f2\n" && s.records.is_empty()
     let _ = play(mut s, [("hotkey-taken", "super+f2")])
     assert s.is_error && s.notice.starts_with("Another program already uses ${label("super+f2")}")
     let _ = play(mut s, [("hotkey-set", "super+f2")])
@@ -260,8 +260,8 @@ test "keys that others need, or that something has, open nothing new" {
     let s = session()
     let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter")])
     assert play(mut s, [("key", "ctrl+c")]) == "used\n" && s.is_recording() && s.is_error
-    let _ = play(mut s, [("key", "ctrl+alt+o"), ("hidden", ""), ("typed", "change hotkey"), ("key", "enter")])
-    assert play(mut s, [("key", "ctrl+alt+o")]) == "used\n" && s.notice == "${label("ctrl+alt+o")} already opens OneNote"
+    let _ = play(mut s, [("key", "ctrl+alt+o"), ("hidden", ""), ("set", "record\thotkey\t")])
+    assert play(mut s, [("set", "key\t\tctrl+alt+o")]).is_empty() && s.notice == "${label("ctrl+alt+o")} already opens OneNote"
     for keys in ["alt+f4", "ctrl+enter", "ctrl++"] { assert is_needed_elsewhere(keys) }
     for keys in ["alt+space", "ctrl+space", "ctrl+f5", "ctrl+alt+c", "ctrl+shift+v"] { assert !is_needed_elsewhere(keys) }
     assert label("ctrl++") == key_label("ctrl++")

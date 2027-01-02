@@ -1,0 +1,230 @@
+/// The settings window on Windows: an ordinary window around the shared drawing, with one native field for
+/// lines and one for longer texts.
+namespace bbar
+
+pub struct WinSettings {
+    hwnd: u64 = 0
+    edit: u64 = 0
+    memo: u64 = 0
+    canvas: Canvas = Canvas { w: SETTINGS_W, h: SETTINGS_H }
+    controls: Controls = Controls {}
+    dark: bool = false
+    /// Whether the window has to come to the front.
+    front: bool = false
+    /// What the native field stands for now, so that it only moves when that changes.
+    field: str = ""
+    hint: str = ""
+    placeholder: u64 = 0
+}
+
+pub fn WinSettings.has(s: WinSettings, window: u64) -> bool { s.hwnd != 0 && (window == s.hwnd || window == s.edit || window == s.memo) }
+
+priv const FRAME: u32 = 0x02CA0000
+
+priv fn WinUI.make_settings(mut ui: WinUI) needs { Windows } {
+    let instance = Win.module(0)
+    let id = wide("dev.aquitano.bbar.settings")
+    let name = WinJobs.string(id)
+    defer WinJobs.free_string(name)
+    // Registering it again fails, and the first one still works.
+    let _ = Win.register(WindowClass { callback: Win.settings_procedure().raw(), instance, icon: ui.icon, cursor: Win.cursor(0, 32512), name })
+    let hwnd = Win.window(0, id, wide("bbar Settings"), FRAME, 0, 0, 100, 100, 0, 0, instance, 0)
+    if hwnd == 0 { return }
+    let edit = Win.window(0, wide("EDIT"), wide(""), 0x44000080, 0, 0, 1, 1, hwnd, 1, instance, 0)
+    let memo = Win.window(0, wide("EDIT"), wide(""), 0x44001044, 0, 0, 1, 1, hwnd, 2, instance, 0)
+    let _ = Win.send(edit, 0xC5, 200_000, 0)
+    let _ = Win.send(memo, 0xC5, 1_000_000, 0)
+    ui.settings = WinSettings { hwnd, edit, memo, front: true, canvas: Canvas { w: SETTINGS_W, h: SETTINGS_H, inter: ui.canvas.inter } }
+    ui.place_settings()
+}
+
+/// Fits the window on the screen with the pointer, or on its own one after a change of scale.
+priv fn WinUI.place_settings(mut ui: WinUI) needs { Windows } {
+    let mouse = Point {}
+    let _ = Win.mouse(mut mouse)
+    let monitor = if WinJobs.visible(ui.settings.hwnd) != 0 { Win.screen_of(ui.settings.hwnd, 2) } else { Win.screen(mouse, 2) }
+    let info = Monitor {}
+    let _ = Win.info(monitor, mut info)
+    let (dx, dy) = (96u32, 96u32)
+    let _ = Win.dpi(monitor, 0, mut dx, mut dy)
+    let dpi = std.num.clamp(dx.to_i32(), 96, 768)
+    let edge = Bounds {}
+    let _ = Win.outer(mut edge, FRAME, 0, 0, dpi.to_u32())
+    let (left, top) = (edge.right - edge.left, edge.bottom - edge.top)
+    let area = info.work
+    let w = std.num.min(SETTINGS_W, points(area.right - area.left - left, dpi))
+    let h = std.num.min(SETTINGS_H, points(area.bottom - area.top - top, dpi))
+    ui.l.board.width = w
+    ui.l.board.height = h
+    let (wide_px, high_px) = (px(w, dpi) + left, px(h, dpi) + top)
+    let _ = Win.position(ui.settings.hwnd, 0, area.left + (area.right - area.left - wide_px) / 2, area.top + (area.bottom - area.top - high_px) / 2, wide_px, high_px, 0x14)
+    ui.settings.canvas.w = w
+    ui.settings.canvas.h = h
+    ui.settings.canvas.open(ui.settings.hwnd, dpi)
+    let _ = Win.set(ui.settings.hwnd, BRUSH, 0)
+    ui.settings.field = ""
+    ui.settings.hint = ""
+    ui.l.board.dirty = true
+}
+
+pub fn WinUI.close_settings(mut ui: WinUI) needs { Windows } {
+    if ui.settings.hwnd == 0 { return }
+    ui.settings.controls.clear()
+    let _ = Win.set(ui.settings.hwnd, SURFACE, 0)
+    let _ = Win.set(ui.settings.hwnd, BRUSH, 0)
+    let _ = Win.destroy(ui.settings.hwnd)
+    ui.settings.canvas.close()
+    ui.settings = WinSettings {}
+}
+
+/// Opens, draws or closes the window, as the shared part wants it.
+pub fn WinUI.sync_settings(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    if !ui.l.board.open { ui.close_settings(); return }
+    if ui.settings.hwnd == 0 { ui.make_settings() }
+    if ui.settings.hwnd == 0 || !ui.l.board.dirty && !ui.settings.front { return }
+    let dark = ui.l.is_dark(dark_windows())
+    if ui.dark != dark { ui.dark = dark; ui.hint = ""; ui.l.dirty = true }
+    let canvas = std.mem.replace(mut ui.settings.canvas, Canvas {})
+    let frame = ui.l.settings_frame(dark, { text, size, bold => canvas.width(text, size, bold) })
+    ui.settings.canvas = move canvas
+    ui.settings.canvas.paint(frame, [], jobs)
+    let hwnd = ui.settings.hwnd
+    let _ = Win.set(hwnd, SURFACE, ui.settings.canvas.surface())
+    let on = if dark { 1u32 } else { 0u32 }
+    let _ = Win.attribute(hwnd, 20, mut on, 4)
+    // Windows 11 can give the caption the colour of what is below it.
+    let caption = bgr(frame.theme.foot)
+    let _ = Win.attribute(hwnd, 35, mut caption, 4)
+    ui.settings_field(frame)
+    ui.settings.controls.spots(ui.l.board, ui.settings.canvas.dpi)
+    let _ = Win.invalidate(hwnd, 0, 0)
+    if ui.settings.front {
+        ui.settings.front = false
+        let _ = Win.show(hwnd, if Win.iconic(hwnd) != 0 { 9 } else { 5 })
+        let _ = Win.front(hwnd)
+        if ui.l.board.field.is_empty() { let _ = Win.focus(hwnd) }
+    }
+    let _ = Win.update(hwnd)
+}
+
+/// Puts the native field where the text is that the user changes, and takes it away from everywhere else.
+priv fn WinUI.settings_field(mut ui: WinUI, frame: Frame) needs { Windows } {
+    let (hwnd, line, memo, dpi) = (ui.settings.hwnd, ui.settings.edit, ui.settings.memo, ui.settings.canvas.dpi)
+    let shown = frame.field.w > 0
+    let multi = ui.l.board.multiline()
+    let (edit, other) = if multi { (memo, line) } else { (line, memo) }
+    let bg = bgr(frame.under)
+    if shown && (ui.settings.canvas.bg == 0 || ui.settings.canvas.bg_color != bg) {
+        if ui.settings.canvas.bg != 0 { let _ = Draw.delete(ui.settings.canvas.bg) }
+        ui.settings.canvas.bg = Draw.brush(bg)
+        ui.settings.canvas.bg_color = bg
+        let _ = Win.set(hwnd, BACKGROUND, bg.to_u64())
+        let _ = Win.set(hwnd, FOREGROUND, bgr(frame.theme.text).to_u64())
+        let _ = Win.set(hwnd, BRUSH, ui.settings.canvas.bg)
+        ui.settings.field = ""
+    }
+    let _ = Win.show(other, 0)
+    if !shown {
+        let had = Win.focused() == line || Win.focused() == memo
+        let _ = Win.show(edit, 0)
+        ui.settings.field = ""
+        if had || ui.l.board.is_front { let _ = Win.focus(hwnd) }
+        return
+    }
+    let r = frame.field
+    let high = if multi { r.h } else { 22 }
+    // On top, or the controls for assistive apps would paint over it.
+    let _ = Win.position(edit, 0, px(r.x, dpi), px(r.y + if multi { 2 } else { (r.h - high) / 2 + 2 }, dpi), px(r.w, dpi), px(high, dpi), 0x50)
+    if ui.settings.field != ui.l.board.field || ui.settings.hint != frame.hint {
+        ui.settings.field = ui.l.board.field.clone()
+        ui.settings.hint = frame.hint.clone()
+        let font = ui.settings.canvas.face(14, false, true)
+        let _ = Win.send(edit, 0x30, font, 1)
+        let _ = Win.send(edit, 0xD3, 3, 0)
+        if !multi {
+            let next = std.hot.box_new<(str, u32)>((frame.hint.clone(), bgr(frame.theme.weak)))
+            if Win.subclass(edit, Win.editor().raw(), 1, next) != 0 {
+                let _ = std.hot.try_box_drop<(str, u32)>(ui.settings.placeholder)
+                ui.settings.placeholder = next
+            } else { std.hot.box_drop<(str, u32)>(next) }
+        }
+        ui.set_settings_text(edit, frame.query)
+        let end = Win.text_len(edit).to_u64()
+        let _ = Win.send(edit, 0xB1, end, end)
+        let _ = Win.focus(edit)
+    } else if settings_text(edit) != frame.query {
+        ui.set_settings_text(edit, frame.query)
+        let end = Win.text_len(edit).to_u64()
+        let _ = Win.send(edit, 0xB1, end, end)
+    }
+    let _ = Win.update(edit)
+}
+
+priv fn WinUI.set_settings_text(ui: WinUI, edit: u64, text: str) needs { Windows } {
+    let _ = Win.set_text(edit, wide(if edit == ui.settings.memo { text.replace("\n", "\r\n") } else { text.clone() }))
+}
+
+priv fn settings_text(edit: u64) -> str needs { Win, WinJobs } {
+    let size = Win.text_len(edit)
+    if size <= 0 { "" } else { win_text(edit, size.to_u64()).replace("\r\n", "\n") }
+}
+
+pub fn WinUI.settings_edited(mut ui: WinUI) needs { Windows } {
+    // A message from before the field moved on is about the last one.
+    if ui.settings.hwnd == 0 || ui.settings.field != ui.l.board.field || ui.settings.field.is_empty() { return }
+    let text = settings_text(if ui.l.board.multiline() { ui.settings.memo } else { ui.settings.edit })
+    ui.l.settings_typed(text)
+}
+
+pub fn WinUI.settings_message(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
+    let hwnd = ui.settings.hwnd
+    let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
+    if msg.id == 0x20A { let _ = Win.client(hwnd, mut pt) }
+    let x = points(pt.x, ui.settings.canvas.dpi)
+    let y = points(pt.y, ui.settings.canvas.dpi)
+    match msg.id {
+        ACCESS => if ui.settings.controls.parent == 0 { ui.settings.controls.parent = hwnd; ui.l.board.dirty = true }
+        PRESS => ui.l.settings_press(msg.wp)
+        HIDE => ui.l.close_settings()
+        EDITED => ui.settings_edited()
+        REFRESH => ui.place_settings()
+        ACTIVE => {
+            ui.l.board.is_front = (msg.wp & 0xFFFF) != 0
+            if ui.l.board.is_front { ui.settings.field = ""; ui.l.board.dirty = true } else { ui.l.settings_left() }
+        }
+        CAPTURE_LOST => ui.l.board.leave()
+        0x100 | 0x104 => {
+            let keys = settings_keys((msg.wp & 255).to_u32())
+            ui.hold_keys()
+            if ui.l.settings_key(keys, (msg.lp & 0x40000000) != 0) { return true }
+            // Alt+F4 and the like belong to Windows.
+            if keys == "ctrl+a" && msg.window != hwnd { let _ = Win.send(msg.window, 0xB1, 0, std.u64.MAX); return true }
+            return false
+        }
+        0x101 | 0x105 => { ui.hold_keys(); return false }
+        0x200 if msg.window == hwnd => {
+            let leave = MouseLeave { window: hwnd }
+            let _ = Win.track(mut leave)
+            ui.l.board.point(x, y)
+        }
+        0x2A3 if msg.window == hwnd => if !ui.l.board.held { ui.l.board.leave() }
+        0x201 | 0x203 if msg.window == hwnd => {
+            ui.l.board.press(x, y)
+            if ui.l.board.held { let _ = Win.capture(hwnd) }
+        }
+        0x202 if msg.window == hwnd => {
+            ui.l.settings_release(x, y)
+            if Win.captured() == hwnd { let _ = Win.release_capture() }
+        }
+        // The two buttons at the side of a mouse.
+        0x20C => ui.l.settings_do(act(if msg.wp >> 16 == 1 { ":back" } else { ":forward" }))
+        0x20A => ui.l.board.wheel(x, -signed_word(msg.wp >> 16) * 60 / 120)
+        _ => return false
+    }
+    true
+}
+
+priv fn WinUI.hold_keys(mut ui: WinUI) needs { Win } {
+    let held = held_keys()
+    if ui.l.board.keys != held { ui.l.board.keys = held; ui.l.board.dirty = true }
+}

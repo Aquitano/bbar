@@ -8,7 +8,7 @@ priv const START: str = "bbar:files"
 priv const DISK: str = "bbar:disk"
 
 pub fn files() -> Plugin {
-    Plugin { name: "files", title: "Files", about: files_about(), icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, on: on_files, ..idle() }
+    Plugin { name: "files", title: "Files", about: "Find a file or folder by name and open it where it lives.", icon: "folder", commands: file_commands, rows: file_rows, actions: file_actions, act: act_on_file, on: on_files, ..idle() }
 }
 
 /// File search should be there before anyone looks for a file, also after a restart.

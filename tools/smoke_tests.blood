@@ -11,9 +11,11 @@ test "the native editor accepts a calculation and the action panel returns focus
         let root = dir.path()
         defer std.test.TempDir.close_quiet(move dir)
         let folder = std.sys.Env.var_non_empty("BBAR_SMOKE_DIR") ?? root.clone()
-        let paths = Paths { folder: root.clone(), home: root.clone(), program: "", system: "", workspace: std.path.join(root, "workspace.json") }
+        let paths = Paths { folder: root.clone(), home: root.clone(), program: "", system: "", workspace: std.path.join(root, "workspace.json"), id: "dev.aquitano.bbar.test" }
         std.sys.Fs.make_dir_all(std.path.join(root, "clips"))?
         std.sys.Fs.make_dir_all(folder)?
+        // Someone who used bbar before gets the bar and not the first steps.
+        std.sys.write_text(std.path.join(root, "settings.txt"), "learn\ton\n")?
         let result = match std.os.target() {
             .Windows => with_windows(paths, false, { mut ui, jobs => check_windows(mut ui, jobs, folder) })
             .MacOs => with_mac(paths, false, { mut ui, jobs => check_mac(mut ui, jobs, folder) })
@@ -254,11 +256,12 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
     0
 }
 
-priv fn capture_windows(ui: WinUI, folder: str, name: str) -> bool needs { Windows } {
+priv fn capture_windows(ui: WinUI, folder: str, name: str, hwnd: u64 = 0) -> bool needs { Windows } {
+    let window = if hwnd == 0 { ui.hwnd } else { hwnd }
     let r = Bounds {}
-    let _ = Win.bounds(ui.hwnd, mut r)
-    let src = Draw.dc(ui.hwnd)
-    defer { let _ = Draw.release(ui.hwnd, src) }
+    let _ = Win.bounds(window, mut r)
+    let src = Draw.dc(window)
+    defer { let _ = Draw.release(window, src) }
     let dc = Draw.compatible(src)
     defer { let _ = Draw.dispose(dc) }
     let bmp = Draw.bitmap(src, r.right, r.bottom)

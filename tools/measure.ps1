@@ -7,6 +7,9 @@ $null = New-Item -ItemType Directory $root
 
 function Measure-Bbar([string]$Path, [string]$Build, [bool]$Hidden) {
     $env:BBAR_DATA = Join-Path $root "$Build-$Hidden"
+    # A new user would get the first steps in place of the bar.
+    $null = New-Item -ItemType Directory $env:BBAR_DATA
+    Set-Content (Join-Path $env:BBAR_DATA 'settings.txt') "learn`ton"
     $state = if ($Hidden) { 'tray' } else { 'open' }
     $options = @{ FilePath = $Path; PassThru = $true }
     if ($Hidden) { $options.ArgumentList = '--background' }
@@ -45,6 +48,8 @@ try {
     }
 
     $env:BBAR_DATA = Join-Path $root 'startup'
+    $null = New-Item -ItemType Directory $env:BBAR_DATA
+    Set-Content (Join-Path $env:BBAR_DATA 'settings.txt') "learn`ton"
     $env:BLOOD_NO_VERDICT_CACHE = '1'
     mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
     if ($LASTEXITCODE) { exit $LASTEXITCODE }

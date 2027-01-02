@@ -64,7 +64,7 @@ priv fn Controls.button(mut c: Controls, i: u64, a: Area) -> u64 needs { Win } {
         c.button_keys[i] = move key
     }
     if c.buttons[i] == 0 {
-        c.buttons[i] = Win.window(0, wide("BUTTON"), wide(a.label), 0x40000000, 0, 0, 1, 1, c.parent, 3 + i, Win.module(0), 0)
+        c.buttons[i] = Win.window(0, wide("BUTTON"), wide(a.label), 0x44000000, 0, 0, 1, 1, c.parent, 3 + i, Win.module(0), 0)
     }
     c.buttons[i]
 }
@@ -73,6 +73,33 @@ priv fn move_control(hwnd: u64, r: Rect, dpi: i32) needs { Win } {
     let x = px(r.x, dpi)
     let y = px(r.y, dpi)
     let _ = Win.position(hwnd, 0, x, y, px(r.x + r.w, dpi) - x, px(r.y + r.h, dpi) - y, 0x54)
+}
+
+/// The settings are all buttons. Their names say what is on.
+pub fn Controls.spots(mut c: Controls, b: Board, dpi: i32) needs { Win } {
+    if c.parent == 0 { return }
+    if c.version != b.version || dpi != c.dpi {
+        c.version = b.version
+        c.dpi = dpi
+        let n = 0u64
+        for i in 0..std.num.min(b.spots.len(), 256) {
+            let s = b.spots[i]
+            // The native field speaks for itself, and nobody can press what is out of sight.
+            let top = std.num.max(s.box.y, s.clip.y)
+            let bottom = std.num.min(s.box.y + s.box.h, s.clip.y + s.clip.h)
+            if s.label.is_empty() || bottom <= top || s.act.verb == ":field" && s.act.id == b.field { continue }
+            let label = if s.on { "${s.label}, on" } else { s.label.clone() }
+            let h = c.button(n, Area { bounds: s.box, target: .None, label: move label, id: "${s.act.verb} ${s.act.id} ${s.act.value}" })
+            n += 1
+            if h == 0 { continue }
+            let _ = Win.subclass(h, Win.control().raw(), 2, b.version * 256 + i)
+            move_control(h, rect(s.box.x, top, s.box.w, bottom - top), dpi)
+        }
+        for i in n..c.buttons.len() { let _ = Win.destroy(c.buttons[i]) }
+        c.buttons.truncate(n)
+        c.button_keys.truncate(n)
+    }
+    for button in c.buttons { if button != 0 { let _ = Win.invalidate(button, 0, 0); let _ = Win.update(button) } }
 }
 
 pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {

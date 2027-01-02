@@ -55,6 +55,7 @@ pub struct Launcher {
     announced: Option<(bool, str, str)> = .None
     preview: Option<Preview> = .None
     keyboard: Typist = Typist.new()
+    board: Board = Board {}
 }
 
 pub fn now_ms() -> u64 { std.perf.now_ns() / 1_000_000 }
@@ -200,6 +201,10 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
             }
         }
     }
+    if l.board.open {
+        l.board.lines = l.session.settings_lines()
+        l.board.dirty = true
+    }
     used
 }
 
@@ -308,7 +313,7 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
     if result.name == "wrote" { l.before = result.target }
     if result.name == "files" && (result.generation != l.generation || !l.shown) { return }
     if result.name == "apps" && result.a.is_empty() { l.apps_at = 0; return }
-    if result.name == "failed" && !l.shown { l.request(Effect { name: "show" }) }
+    if result.name == "failed" && !l.shown && !l.board.open { l.request(Effect { name: "show" }) }
     if !result.name.is_empty() { let _ = l.send(result.name, result.a) }
 }
 

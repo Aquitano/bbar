@@ -14,6 +14,8 @@ at least 500 by 300 pixels. Set `BBAR_MAIN` to an older executable to time
 the two in alternating order. On Windows run `tools/measure.ps1` after
 packaging. On a Mac, quit bbar and run the test after `mise run dist:mac`.
 
+Put a `settings.txt` in that folder first, or the first steps open in place of the bar.
+
 ```sh
 BBAR_DATA="$(mktemp -d)" BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar" \
   BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120

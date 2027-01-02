@@ -45,6 +45,11 @@ priv struct Source {
     items: Vec<Item>
 }
 
+pub fn Bookmarks.found(m: Bookmarks, browser: str) -> bool {
+    for source in m.sources { if (source.folder == BRAVE) == (browser == "Brave") && !source.stamp.is_empty() { return true } }
+    false
+}
+
 pub fn Bookmarks.none() -> Bookmarks { Bookmarks { list: [], sources: [] } }
 
 /// Reads each file again that has changed. While one is locked, half written or broken, what it had before stays.
@@ -148,7 +153,7 @@ priv fn site_of(address: str) -> str {
 }
 
 pub fn bookmarks() -> Plugin {
-    Plugin { name: "bookmarks", title: "Bookmarks", about: "of Brave and LibreWolf", icon: "bookmark", hint: "Search your bookmarks…", commands: bookmark_commands, rows: bookmark_rows, actions: bookmark_actions, act: act_on_bookmark, ..idle() }
+    Plugin { name: "bookmarks", title: "Bookmarks", about: "Open saved pages from Brave and LibreWolf without opening a browser first.", icon: "bookmark", hint: "Search your bookmarks…", commands: bookmark_commands, rows: bookmark_rows, actions: bookmark_actions, act: act_on_bookmark, ..idle() }
 }
 
 priv fn bookmark_commands() -> Vec<Item> { [command("show:bookmarks", "Search Bookmarks", "Bookmarks", "bookmark", "browser favorites lesezeichen brave librewolf")] }

@@ -12,7 +12,7 @@ priv fn glyph_color(name: str) -> u32 {
     match name {
         "display" | "sound" | "bluetooth" | "network" | "apps" | "globe" | "clip-link" | "windows" => BLUE
         "power" | "tree" | "search" | "video" | "bookmark" => RED
-        "logout" | "folder" | "clipboard" | "clip-files" | "clock" | "emoji" => AMBER
+        "logout" | "folder" | "clipboard" | "clip-files" | "clock" | "emoji" | "letters" => AMBER
         "restart" | "pulse" | "update" | "clip-image" => GREEN
         "moon" | "keyboard" | "clip-color" | "snippet" => VIOLET
         _ => SLATE
@@ -68,6 +68,8 @@ priv fn path_of_glyph(name: str) -> str {
         "find" => r#"<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M15.900 15.900L20.5 20.500"/></g>"#
         "back" => r#"<path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>"#
         "return" => r#"<path d="M19 6v5a3 3 0 0 1-3 3H6M10 9.500L5.5 14l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
+        "forward" => r#"<path d="m9.5 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>"#
+        "letters" => r#"<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.800 16.200L12 8l3.200 8.200M9.900 13.500h4.200"/>"#
         "arrow" => r#"<path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
         _ => ""
     }
@@ -114,8 +116,22 @@ priv fn file_glyph(ext: str) -> (str, u32) {
     }
 }
 
-pub fn Frame.picture(mut f: Frame, r: Row, y: i32) {
-    let box = rect(16, y + 8, 24, 24)
+/// A glyph on its colour. One for a feature that is off is paler.
+pub fn Frame.tile(mut f: Frame, box: Rect, name: str, off: bool = false) {
+    let name = if name == "switch" { "apps" } else { name.clone() }
+    let hue = if name == "drop" { 0x343434 } else { glyph_color(name) }
+    f.glyph(box, "tile:$name", if off { mix(f.theme.foot, hue, 50) } else { hue })
+}
+
+/// The icon of an app in the settings. A chosen app has its id there, and an open one its file.
+pub fn Frame.app_picture(mut f: Frame, box: Rect, line: Setting) {
+    let file = if !line.file.starts_with("app:") { line.file.clone() } else if is_mac() { line.file[4..line.file.len()].clone() } else { "shell:AppsFolder\\${line.file[4..line.file.len()]}" }
+    f.picture_in(box, Row { section: "", kind: "window", icon: line.icon.clone(), id: "", title: line.title.clone(), detail: "", left: file })
+}
+
+pub fn Frame.picture(mut f: Frame, r: Row, y: i32) { f.picture_in(rect(16, y + 8, 24, 24), r) }
+
+priv fn Frame.picture_in(mut f: Frame, box: Rect, r: Row) {
     if r.icon == "clip-color" && color_of(r.left) is .Some(c) { f.fill(box, c.value(), 6); return }
     if r.kind == "emoji" { f.text(box, r.id, f.theme.text, 18, .Center); return }
     let ext = if r.kind == "file" { std.text.lower(std.path.extension(r.id) ?? "") } else { "" }

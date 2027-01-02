@@ -1,0 +1,175 @@
+/// Runs the real settings window on an empty profile, types into it and captures its pages.
+namespace bbar
+
+@tag("gui")
+@target(os: "macos", os: "windows")
+test "the settings open with the first steps, take text and close" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Kit, Win, Draw, Registry, Clipboard, Pictures, Snapshot } {
+        let dir = std.test.TempDir.new()?
+        let root = dir.path()
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = std.sys.Env.var_non_empty("BBAR_SMOKE_DIR") ?? root.clone()
+        let paths = Paths { folder: root.clone(), home: root.clone(), program: "", system: "", workspace: std.path.join(root, "workspace.json"), id: "dev.aquitano.bbar.settings-test" }
+        std.sys.Fs.make_dir_all(std.path.join(root, "clips"))?
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text(std.path.join(root, "snippets.txt"), "sig\tKind regards,\\nSam\naddress\t12 Rua da Rosa, Lisbon\n")?
+        std.sys.write_text(std.path.join(root, "links.txt"), "gh\thttps://github.com/search?q={query}\n")?
+        let result = match std.os.target() {
+            .Windows => with_windows(paths, false, { mut ui, jobs => settings_windows(mut ui, jobs, folder) })
+            .MacOs => with_mac(paths, false, { mut ui, jobs => settings_mac(mut ui, jobs, folder) })
+            _ => 0u8
+        }
+        if result != 0 { std.sys.Stdio.eprintln("Settings check failed at step $result") }
+        assert result == 0
+    }
+}
+
+priv const OPEN_APPS: str = "1\tPlaylist\tSpotify\tC:\\spotify.exe\n2\tShell\tTerminal\tC:\\wt.exe\n3\tNews\tBrave\tC:\\brave.exe\n4\tbbar\tVisual Studio Code\tC:\\code.exe\n5\tMail\tThunderbird\tC:\\tb.exe\n"
+
+priv fn shot_windows(mut ui: WinUI, jobs: Jobs, folder: str, name: str) -> bool needs { Windows } {
+    // Icons come from another thread.
+    for _i in 0..30u64 { pump_windows(mut ui, jobs); std.time.sleep(std.time.millis(10)) }
+    capture_windows(ui, folder, "settings-$name", ui.settings.hwnd)
+}
+
+priv fn type_windows(mut ui: WinUI, jobs: Jobs, text: str) needs { Windows } {
+    let edit = if ui.l.board.multiline() { ui.settings.memo } else { ui.settings.edit }
+    for c in std.utf16.utf8_to_utf16(text) { let _ = WinJobs.post(edit, 0x102, c.to_u64(), 1) }
+    pump_windows(mut ui, jobs)
+}
+
+priv fn settings_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
+    pump_windows(mut ui, jobs)
+    // A new user sees the first steps and not the bar.
+    if ui.settings.hwnd == 0 || WinJobs.visible(ui.settings.hwnd) == 0 || WinJobs.visible(ui.hwnd) != 0 || ui.l.session.step != 1 { return 70 }
+    let _ = Win.send(ui.settings.hwnd, 0x3D, 0, 0xFFFFFFFC)
+    let _ = ui.l.send("windows", OPEN_APPS)
+    for dark in ["dark", "light"] {
+        let _ = ui.l.send("set", "change\ttheme\t$dark")
+        for step in 1..STEPS + 1 {
+            let _ = ui.l.send("windows", OPEN_APPS)
+            let _ = ui.l.send("set", "step\t\t$step")
+            if !shot_windows(mut ui, jobs, folder, "step$step-$dark") { return 71 }
+        }
+    }
+    if ui.settings.controls.buttons.len() < 5 { return 72 }
+    let _ = ui.l.send("set", "step\t\t0")
+    let _ = ui.l.send("set", "change\tplugin:letters\t")
+    for dark in ["light", "dark"] {
+        let _ = ui.l.send("set", "change\ttheme\t$dark")
+        for page in ["general", "search", "shortcuts", "about", "letters", "answers", "clips", "snippets", "web", "files", "scripts"] {
+            ui.l.settings_do(act(":page", page))
+            let _ = ui.l.send("windows", OPEN_APPS)
+            if !shot_windows(mut ui, jobs, folder, "$page-$dark") { return 73 }
+        }
+    }
+    // Search all pages with the native field, and open what it finds.
+    let _ = ui.l.settings_key("ctrl+f", false)
+    pump_windows(mut ui, jobs)
+    if Win.focused() != ui.settings.edit { return 74 }
+    type_windows(mut ui, jobs, "theme")
+    if ui.l.board.query != "theme" || ui.l.board.matches().is_empty() { return 75 }
+    if !shot_windows(mut ui, jobs, folder, "found") { return 76 }
+    let _ = WinJobs.post(ui.settings.edit, 0x100, 13, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.board.page != "general" { return 77 }
+    // Change a snippet with more than one line.
+    ui.l.settings_do(act(":page", "snippets"))
+    ui.l.settings_do(act(":edit", "sig", "snippet"))
+    pump_windows(mut ui, jobs)
+    type_windows(mut ui, jobs, "x")
+    ui.l.settings_do(act(":field", "body"))
+    pump_windows(mut ui, jobs)
+    if Win.focused() != ui.settings.memo { return 78 }
+    type_windows(mut ui, jobs, "!")
+    // The text has to be there to see, too, and not only in the field.
+    let dc = Draw.dc(ui.settings.memo)
+    let ink = 0u64
+    for x in 0..120i32 { for y in 0..40i32 { if Draw.pixel(dc, x, y) & 255 > 150 { ink += 1 } } }
+    let _ = Draw.release(ui.settings.memo, dc)
+    if ink == 0 { return 84 }
+    if !shot_windows(mut ui, jobs, folder, "edit") { return 79 }
+    ui.l.settings_do(act(":save"))
+    pump_windows(mut ui, jobs)
+    if !(ui.l.session.bar.snippets.find("sigx") is .Some(text) && text == "Kind regards,\nSam!") { return 80 }
+    let _ = ui.l.send("apps", win_apps())
+    ui.l.settings_do(act(":page", "letters"))
+    ui.l.settings_do(act(":add-app"))
+    if !shot_windows(mut ui, jobs, folder, "picker") { return 81 }
+    let _ = WinJobs.post(ui.settings.edit, 0x100, 27, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.records == "add-app" { return 82 }
+    let _ = WinJobs.post(ui.settings.hwnd, 0x10, 0, 0)
+    pump_windows(mut ui, jobs)
+    pump_windows(mut ui, jobs)
+    if ui.settings.hwnd != 0 || ui.l.board.open { return 83 }
+    0
+}
+
+priv fn shot_mac(mut ui: MacUI, jobs: Jobs, folder: str, name: str) -> bool needs { Mac, Snapshot } {
+    for _i in 0..12u64 { post_event(0, 0); ui.iteration(jobs); std.time.sleep(std.time.millis(10)) }
+    if ui.settings.window == 0 { return false }
+    let content = Snapshot.content_view(obj(ui.settings.window))
+    let bounds = ns_rect(rect(0, 0, ui.l.board.width, ui.l.board.height))
+    let rep = Snapshot.bitmap(content, bounds)
+    if rep == 0 { return false }
+    Snapshot.cache(content, bounds, obj(rep))
+    let image = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
+    image != 0 && save_panel(folder, "settings-$name", copy_bytes(Cocoa.bytes(obj(image)), Cocoa.length(obj(image))))
+}
+
+priv fn press_mac(mut ui: MacUI, jobs: Jobs, text: str, code: u16, flags: u64 = 0) needs { Mac, Snapshot } {
+    let event = Snapshot.key(Cocoa.event(), 10, MPoint {}, flags, 0.0, Snapshot.number(obj(ui.settings.window)), 0, ns(text), ns(text), false, code)
+    Cocoa.post(ui.app, event, true)
+    ui.iteration(jobs)
+}
+
+priv fn settings_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Snapshot } {
+    post_event(0, 0)
+    ui.iteration(jobs)
+    // A new user sees the first steps and not the bar.
+    if ui.settings.window == 0 || !Kit.visible(obj(ui.settings.window)) || Kit.visible(ui.panel) || ui.l.session.step != 1 { return 70 }
+    for dark in ["dark", "light"] {
+        let _ = ui.l.send("set", "change\ttheme\t$dark")
+        for step in 1..STEPS + 1 {
+            let _ = ui.l.send("windows", OPEN_APPS)
+            let _ = ui.l.send("set", "step\t\t$step")
+            if !shot_mac(mut ui, jobs, folder, "step$step-$dark") { return 71 }
+        }
+    }
+    let _ = ui.l.send("set", "step\t\t0")
+    let _ = ui.l.send("set", "change\tplugin:letters\t")
+    for dark in ["light", "dark"] {
+        let _ = ui.l.send("set", "change\ttheme\t$dark")
+        for page in ["general", "letters", "clips", "snippets"] {
+            ui.l.settings_do(act(":page", page))
+            let _ = ui.l.send("windows", OPEN_APPS)
+            if !shot_mac(mut ui, jobs, folder, "$page-$dark") { return 73 }
+        }
+    }
+    let _ = ui.l.settings_key("ctrl+f", false)
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if Kit.editor(obj(ui.settings.field)) == 0 { return 74 }
+    for (text, code) in [("t", 17u16), ("h", 4), ("e", 14), ("m", 46), ("e", 14)] { press_mac(mut ui, jobs, text, code) }
+    if ui.l.board.query != "theme" || ui.l.board.matches().is_empty() { std.sys.Stdio.eprintln("Typed '${ui.l.board.query}'"); return 75 }
+    if !shot_mac(mut ui, jobs, folder, "found") { return 76 }
+    press_mac(mut ui, jobs, "\r", 36)
+    if ui.l.board.page != "general" { return 77 }
+    ui.l.settings_do(act(":page", "snippets"))
+    ui.l.settings_do(act(":edit", "sig", "snippet"))
+    ui.l.settings_do(act(":field", "body"))
+    post_event(0, 0)
+    ui.iteration(jobs)
+    press_mac(mut ui, jobs, "\r", 36)
+    press_mac(mut ui, jobs, "x", 7)
+    if !shot_mac(mut ui, jobs, folder, "edit") { return 79 }
+    ui.l.settings_do(act(":save"))
+    if !(ui.l.session.bar.snippets.find("sig") is .Some(text) && text == "Kind regards,\nSam\nx") { std.sys.Stdio.eprintln("Kept '${ui.l.session.bar.snippets.find("sig") ?? ""}'"); return 80 }
+    press_mac(mut ui, jobs, "w", 13, 0x100000)
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if ui.settings.window != 0 || ui.l.board.open { return 83 }
+    0
+}

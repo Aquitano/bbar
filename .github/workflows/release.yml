@@ -113,11 +113,13 @@ jobs:
         run: |
           xcrun vtool -show-build target/bbar
           target/bbar --benchmark
+          # A new user would get the first steps in place of the bar.
+          used() { local dir; dir="$(mktemp -d)"; printf 'learn\ton\n' > "$dir/settings.txt"; echo "$dir"; }
           measure() {
             local exe=$1
             shift
             echo "Testing $exe $*"
-            BBAR_DATA="$(mktemp -d)" "$exe" "$@" &
+            BBAR_DATA="$(used)" "$exe" "$@" &
             pid=$!
             sleep 5
             ps -o pid,rss,comm -p "$pid"
@@ -128,7 +130,7 @@ jobs:
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar" --background
           measure "$PWD/dist/bbar.app/Contents/MacOS/bbar"
           export BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar"
-          BBAR_DATA="$(mktemp -d)" BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
+          BBAR_DATA="$(used)" BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
       - name: Install it and update it
         run: |
           (cd dist && exec python3 -m http.server 8791 --bind 127.0.0.1) &

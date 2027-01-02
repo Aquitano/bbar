@@ -54,6 +54,8 @@ pub struct Item {
     pub detail: str
     /// Other words that find it.
     pub words: str
+    /// The program behind a shortcut, for matching windows.
+    pub target: str = ""
     pub icon: str
     /// What cannot be undone needs Enter twice, and never moves up in the list.
     pub is_final: bool = false
@@ -115,7 +117,8 @@ pub fn Bar.use_settings(mut b: Bar, s: Settings) {
     b.commands.clear()
     for p in plugins() {
         let make = p.commands
-        if s.is_on(p.name) { for c in make() { b.commands.push(c.clone()) } }
+        // Nobody would look for this one in the settings, and its view offers to turn it on.
+        if s.is_on(p.name) || p.name == "letters" { for c in make() { b.commands.push(c.clone()) } }
     }
     if s.is_on("scripts") { for script in b.scripts.list { b.commands.push(script.item()) } }
 }

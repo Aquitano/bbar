@@ -62,6 +62,9 @@ pub extern service Win {
     fn original(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "DefSubclassProc"
     fn bounds(hwnd: u64, mut r: Bounds) -> i32 = "GetClientRect"
     @c_symbol("bbar_window") fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    @c_symbol("bbar_settings") fn settings_procedure() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    fn outer(mut r: Bounds, style: u32, menu: i32, ex: u32, dpi: u32) -> i32 = "AdjustWindowRectExForDpi"
+    fn iconic(hwnd: u64) -> i32 = "IsIconic"
     fn module(name: u64) -> u64 = "GetModuleHandleW"
     fn find(@ptr name: [u16], title: u64) -> u64 = "FindWindowW"
     fn mutex(attributes: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
@@ -75,6 +78,7 @@ pub extern service Win {
     fn captured() -> u64 = "GetCapture"
     fn release_capture() -> i32 = "ReleaseCapture"
     fn screen(move pt: Point, flags: u32) -> u64 = "MonitorFromPoint"
+    fn screen_of(hwnd: u64, flags: u32) -> u64 = "MonitorFromWindow"
     fn info(monitor: u64, mut data: Monitor) -> i32 = "GetMonitorInfoW"
     fn cursor(instance: u64, id: u64) -> u64 = "LoadCursorW"
     fn icon(instance: u64, id: u64) -> u64 = "LoadIconW"
@@ -146,6 +150,7 @@ pub const REFRESH: u32 = 0x8006
 pub const QUIT: u32 = 0x8007
 pub const CLIPBOARD: u32 = 0x8008
 pub const CAPTURE_LOST: u32 = 0x800D
+pub const ACTIVE: u32 = 0x800E
 
 /// Extra bytes on our class, never on a stock EDIT window.
 pub const SURFACE: i32 = 0
@@ -197,6 +202,38 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
             0x001A | 0x031A | 0x02E0 => REFRESH
             0x031D => CLIPBOARD
             REOPEN | TRAY => msg
+            _ => return Win.def(hwnd, msg, wp, lp)
+        }
+        let _ = WinJobs.post(hwnd, event, wp, lp)
+        0
+    }
+}
+
+/// The settings are an ordinary window. Like the bar it only paints finished pixels here.
+@target(os: "windows")
+@c_fn("bbar_settings")
+pub fn settings_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
+    provide { Win, WinJobs, Draw } {
+        if msg == 0x3D { let _ = WinJobs.post(hwnd, ACCESS, 0, 0) }
+        let event: u32 = match msg {
+            0x000F => {
+                let state = [0u8; 80]
+                let dc = Win.begin(hwnd, mut state)
+                present(hwnd, hwnd, dc)
+                let _ = Win.end(hwnd, state)
+                return 0
+            }
+            0x0014 => return 1
+            0x0133 | 0x0138 => {
+                let _ = Draw.text_color(wp, Win.get(hwnd, FOREGROUND).to_u32())
+                let _ = Draw.back_color(wp, Win.get(hwnd, BACKGROUND).to_u32())
+                return Win.get(hwnd, BRUSH)
+            }
+            0x0111 if wp >> 16 == 0x300 => EDITED
+            0x0006 => ACTIVE
+            0x0010 => { let _ = WinJobs.post(hwnd, HIDE, 1, 0); return 0 }
+            0x0215 => CAPTURE_LOST
+            0x001A | 0x031A | 0x02E0 => REFRESH
             _ => return Win.def(hwnd, msg, wp, lp)
         }
         let _ = WinJobs.post(hwnd, event, wp, lp)

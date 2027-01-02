@@ -1,0 +1,122 @@
+namespace bbar
+
+priv fn settings_at(page: str) -> Launcher needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = try std.sys.Fs.make_dir_all("data")
+    let _ = try std.sys.write_text("data/settings.txt", "learn\ton\n")
+    let _ = try std.sys.write_text("data/snippets.txt", "sig\tFirst\\nLast\n")
+    let l = Launcher.open("data", Place {})
+    l.open_settings(page)
+    l.look()
+    l
+}
+
+priv fn Launcher.look(mut l: Launcher) { let _ = l.settings_frame(true, { text, size, _bold => letters(text).to_i32() * size * 6 / 10 }) }
+
+/// Clicks the control with this name, as it stands on the screen.
+priv fn Launcher.click_on(mut l: Launcher, label: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.look()
+    let .Some(i) = (l.board.spots.find_index { s => s.label == label }) else { assert label == "a control on the screen"; return }
+    let b = l.board.spots[i].box
+    l.board.press(b.x + b.w / 2, b.y + b.h / 2)
+    l.settings_release(b.x + b.w / 2, b.y + b.h / 2)
+    l.look()
+}
+
+test "search finds a setting on another page, and opening it saves no draft" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = settings_at("snippets")
+        l.click_on("Edit sig")
+        assert l.board.field == "keyword" && l.board.text() == "sig"
+        l.settings_typed("sigx")
+        l.click_on("Search settings…")
+        l.settings_typed("appearance theme")
+        assert [m.title.clone() for m in l.board.matches()] == ["Theme"]
+        assert l.settings_key("enter", false) && l.board.page == "general" && l.session.bar.snippets.find("sigx").is_none()
+        // The draft waits on its page with everything in it.
+        l.click_on("Back")
+        assert l.board.page == "snippets"
+        l.click_on("Save")
+        assert l.session.bar.snippets.find("sigx") == .Some("First\nLast") && l.session.bar.snippets.find("sig").is_none()
+    }
+}
+
+test "removing needs another button, and a second click at the same spot keeps the snippet" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = settings_at("snippets")
+        let i = (l.board.spots.find_index { s => s.label == "Remove sig" }) ?? 999
+        let b = l.board.spots[i].box
+        for _n in 0..2u64 {
+            l.board.press(b.x + b.w / 2, b.y + b.h / 2)
+            l.settings_release(b.x + b.w / 2, b.y + b.h / 2)
+            l.look()
+        }
+        assert l.session.bar.snippets.find("sig").is_some()
+        l.click_on("Remove sig")
+        l.click_on("Confirm Removal")
+        assert l.session.bar.snippets.find("sig").is_none()
+    }
+}
+
+test "a press that leaves its control changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = settings_at("general")
+        let i = (l.board.spots.find_index { s => s.label == "Vim Mode" }) ?? 999
+        let b = l.board.spots[i].box
+        l.board.press(b.x + 20, b.y + 20)
+        l.board.point(b.x + 20, b.y - 30)
+        l.board.point(b.x + 20, b.y + 20)
+        l.settings_release(b.x + 20, b.y + 20)
+        assert !l.session.bar.settings.is_vim
+        l.click_on("Vim Mode")
+        assert l.session.bar.settings.is_vim
+    }
+}
+
+test "the keys that open bbar can be recorded, and Esc leaves that before the window" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = settings_at("general")
+        l.click_on("Change Open bbar")
+        assert l.session.records == "hotkey" && l.settings_hotkey() && l.session.records.is_empty()
+        l.click_on("Change Open bbar")
+        assert l.settings_key("escape", false) && l.session.records.is_empty() && l.board.open
+        assert l.settings_key("escape", false) && !l.board.open
+    }
+}
+
+test "the keyboard reaches every control, also below the fold" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = settings_at("clips")
+        for _i in 0..l.board.spots.len() { let _ = l.settings_key("tab", false); l.look()
+            let .Some(a) = l.board.focus.clone() else { break }
+            if a.verb == ":confirm" { break }
+        }
+        let i = (l.board.spots.find_index { s => l.board.focus == .Some(act(s.act.verb, s.act.id, s.act.value)) }) ?? 999
+        let s = l.board.spots[i]
+        assert s.label == "Clear History" && s.box.y + s.box.h <= s.clip.y + s.clip.h && l.board.top > 0
+    }
+}
+
+test "the first steps turn on App Letters once and end in the bar" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("new", Place {})
+        let _ = l.send("start")
+        assert l.pending.any { job => job.name == "settings" }
+        l.open_settings("general")
+        l.click_on("Continue")
+        l.click_on("Turn On")
+        // The second click of two is not meant for the next step.
+        l.click_on("Continue")
+        assert l.session.step == 2 && l.session.bar.settings.is_on("letters")
+        l.board.turned_on = 0
+        l.click_on("Continue")
+        l.click_on("Continue")
+        l.click_on("Try 20% off 150")
+        assert !l.board.open && l.session.bar.settings.is_set_up && l.session.query == "20% off 150"
+    }
+}
+
+test "About names the version of this package" {
+    provide { std.sys.SystemFs } {
+        assert ((try std.sys.Fs.read_text("package.blood")).ok() ?? "").contains("version: \"$VERSION\"")
+    }
+}

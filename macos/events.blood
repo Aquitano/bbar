@@ -7,6 +7,10 @@ pub const MAC_BLUR: i16 = 0x6202
 pub const MAC_QUIT: i16 = 0x6203
 pub const MAC_KEY: i16 = 0x6204
 pub const MAC_TAP: i16 = 0x6205
+pub const MAC_SETTINGS: i16 = 0x6207
+pub const MAC_SETTINGS_CLOSED: i16 = 0x6208
+pub const MAC_SETTINGS_BLUR: i16 = 0x6209
+pub const MAC_SETTINGS_PRESS: i16 = 0x620A
 
 pub fn post_event(kind: i16, data: i64) needs { Kit, Cocoa } {
     let event = Cocoa.message(Cocoa.event(), 15, MPoint {}, 0, 0.0, 0, 0, kind, data, 0)
@@ -36,6 +40,24 @@ pub fn mac_blur(_o: u64, _sel: u64, _sender: u64) {
 }
 
 @target(os: "macos")
+@c_fn("bbar_settings_open")
+pub fn mac_settings_opened(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_SETTINGS, 0) }
+}
+
+@target(os: "macos")
+@c_fn("bbar_settings_closed")
+pub fn mac_settings_closed(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_SETTINGS_CLOSED, 0) }
+}
+
+@target(os: "macos")
+@c_fn("bbar_settings_blur")
+pub fn mac_settings_blurred(_o: u64, _sel: u64, _sender: u64) {
+    provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_SETTINGS_BLUR, 0) }
+}
+
+@target(os: "macos")
 @c_fn("bbar_reopen")
 pub fn mac_reopen(_o: u64, _sel: u64, _app: u64, _visible: bool) -> bool {
     provide { std.Unsafe, Kit, Cocoa } { post_event(MAC_OPEN, 0) }
@@ -61,6 +83,7 @@ pub fn make_delegate() -> Obj needs { Kit, Cocoa } {
     let _ = Kit.method(cls, Kit.selector(c"windowDidResignKey:"), Kit.blur_action().raw(), c"v@:@")
     let _ = Kit.method(cls, Kit.selector(c"showBar:"), Kit.open_action().raw(), c"v@:@")
     let _ = Kit.method(cls, Kit.selector(c"quitBar:"), Kit.quit_action().raw(), c"v@:@")
+    let _ = Kit.method(cls, Kit.selector(c"showSettings:"), Kit.settings_action().raw(), c"v@:@")
     Kit.register(cls)
     Cocoa.init(Cocoa.alloc(cls))
 }
@@ -77,6 +100,7 @@ pub fn status_item(delegate: Obj) -> Obj needs { Kit, Cocoa } {
     Kit.tooltip(button, ns("bbar"))
     let menu = Kit.menu(Cocoa.alloc(Kit.menu_type()), ns("bbar"))
     Kit.target(Kit.entry(menu, ns("Open bbar"), Kit.selector(c"showBar:"), ns("")), delegate)
+    Kit.target(Kit.entry(menu, ns("Settings…"), Kit.selector(c"showSettings:"), ns(",")), delegate)
     Kit.target(Kit.entry(menu, ns("Quit"), Kit.selector(c"quitBar:"), ns("q")), delegate)
     Kit.set_menu(item, menu)
     Cocoa.drop(menu)

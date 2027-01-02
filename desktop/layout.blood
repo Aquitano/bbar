@@ -16,7 +16,7 @@ priv const ACTION_ROWS: i32 = 9
 pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
 
 pub fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
-priv fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
+pub fn Rect.contains(r: Rect, x: i32, y: i32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
@@ -147,18 +147,21 @@ pub struct Theme {
     hover: u32
     pressed: u32
     cap: u32
+    /// A switch that is on, and one that is off.
+    on: u32
+    off: u32
     error: u32
 }
 
 pub fn theme(dark: bool) -> Theme {
     if dark {
-        Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, title: 0xD4D4D4, accent: 0x81B9FF,
+        Theme { background: 0x1C1C1C, panel: 0x2A2A2A, foot: 0x212121, text: 0xF5F5F5, title: 0xD4D4D4, accent: 0xFF958D,
             weak: 0xA3A3A3, faint: 0xAAAAAF, secondary: 0xC0C0C0, line: 0x333333, edge: 0x505050,
-            selected: 0x404040, hover: 0x282828, pressed: 0x4E4E4E, cap: 0x303030, error: 0xFF7B72 }
+            selected: 0x404040, hover: 0x282828, pressed: 0x4E4E4E, cap: 0x303030, on: 0x2E9E62, off: 0x494949, error: 0xFFBE63 }
     } else {
-        Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, title: 0x424242, accent: 0x1964C5,
+        Theme { background: 0xFAFAFA, panel: 0xFFFFFF, foot: 0xF4F4F4, text: 0x1A1A1A, title: 0x424242, accent: 0xAF302A,
             weak: 0x636363, faint: 0x656569, secondary: 0x575757, line: 0xE1E1E1, edge: 0xD6D6D6,
-            selected: 0xE6E6E6, hover: 0xF1F1F1, pressed: 0xD7D7D7, cap: 0xEBEBEB, error: 0xB3261E }
+            selected: 0xE6E6E6, hover: 0xF1F1F1, pressed: 0xD7D7D7, cap: 0xEBEBEB, on: 0x1F7A4A, off: 0xB0B0B0, error: 0x875000 }
     }
 }
 
@@ -196,6 +199,8 @@ pub struct Frame {
     query: str
     actions: bool
     selected: str
+    /// What lies behind the native field in the settings.
+    under: u32 = 0
 }
 
 pub fn Frame.fill(mut f: Frame, box: Rect, color: u32, radius: i32 = 0) {
@@ -228,14 +233,14 @@ priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, sel
     else if over { f.fill(bounds, f.theme.hover, radius) }
 }
 
-priv fn Frame.cap(mut f: Frame, x: i32, y: i32, width: i32, name: str, color: u32) {
+pub fn Frame.cap(mut f: Frame, x: i32, y: i32, width: i32, name: str, color: u32) {
     f.fill(rect(x, y, width, 20), f.theme.edge, 5)
     f.fill(rect(x + 1, y + 1, width - 2, 18), f.theme.foot, 4)
     if name == "Enter" { f.glyph(rect(x + (width - 14) / 2, y + 3, 14, 14), "return", color) }
     else { f.text(rect(x, y, width, 20), name, color, 11, .Center, true) }
 }
 
-priv fn Frame.keys(mut f: Frame, right: i32, y: i32, keys: str) -> i32 {
+pub fn Frame.keys(mut f: Frame, right: i32, y: i32, keys: str) -> i32 {
     let x = right
     let parts = keys.split("+")
     for n in 0..parts.len() {
@@ -283,8 +288,8 @@ priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, viewport: Rect, selected
     } else if r.kind == "setting" && (r.right == "On" || r.right == "Off") {
         let on = r.right == "On"
         right -= 32
-        f.fill(rect(right, y + 11, 32, 18), if on { 0x2E9E62 } else { t.cap }, 9)
-        f.fill(rect(right + if on { 16 } else { 2 }, y + 13, 14, 14), if on { 0xFFFFFF } else { weak }, 7)
+        f.fill(rect(right, y + 11, 32, 18), if on { t.on } else { t.off }, 9)
+        f.fill(rect(right + if on { 16 } else { 2 }, y + 13, 14, 14), 0xFFFFFF, 7)
         right -= 12
     } else if (r.kind == "setting" || r.kind == "name") && !r.right.is_empty() {
         let w = std.num.clamp(letters(r.right).to_i32() * 7 + 10, 20, 200)
@@ -329,7 +334,7 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) 
     let t = f.theme
     f.fill(rect(0, FOOT - 1, WIDTH, 1), t.line)
     f.fill(rect(0, FOOT, WIDTH, HEIGHT - FOOT), t.foot)
-    f.glyph(rect(18, FOOT + 10, 20, 20), "drop", t.weak)
+    f.glyph(rect(18, FOOT + 10, 20, 20), "drop", t.accent)
     let start: i32 = 48
     if s.is_normal && s.prompt.is_none() {
         f.cap(start, FOOT + 10, 66, "NORMAL", t.text)

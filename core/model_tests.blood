@@ -22,3 +22,13 @@ pub fn Session.model(s: Session) -> str {
     }
     out
 }
+
+/// What the settings window has to know, then its lines.
+///
+/// The first line has the step of the first steps or 0, whether the hotkey was tried there, the setting that waits for keys,
+/// the notice, whether that is an error, and the hotkey.
+pub fn Session.settings_model(s: Session) -> str {
+    let out = "${s.step}\t${if s.has_tried { "1" } else { "0" }}\t${s.records}\t${s.notice}\t${if s.is_error { "1" } else { "0" }}\t${s.bar.usage.hotkey}\n"
+    for l in s.settings_lines() { out.push("${l.page}\t${l.section}\t${l.kind}\t${l.id}\t${l.icon}\t${l.title}\t${l.detail}\t${l.value}\t${l.choices}\t${l.file}\n") }
+    out
+}
