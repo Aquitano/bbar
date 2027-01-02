@@ -4,6 +4,8 @@ namespace bbar
 
 pub const SETTINGS_W: i32 = 980
 pub const SETTINGS_H: i32 = 700
+pub const LEAST_W: i32 = 760
+pub const LEAST_H: i32 = 520
 pub const SIDE: i32 = 250
 pub const BAND: i32 = 44
 pub const STEPS: u64 = 4
@@ -11,6 +13,23 @@ pub const STEPS: u64 = 4
 /// What a press does. A verb with a colon is for this window, and the core knows the others.
 @derive(std.Eq)
 pub struct Act { verb: str, id: str = "", value: str = "" }
+
+/// The edges of a window that the pointer pulls.
+@derive(Copy)
+pub struct Edges { left: bool = false, top: bool = false, right: bool = false, bottom: bool = false }
+
+/// What a press at this point of a window pulls. Near a corner both edges move.
+pub fn edges_at(x: i32, y: i32, w: i32, h: i32) -> Option<Edges> {
+    if x > 4 && y > 4 && x < w - 4 && y < h - 4 { return .None }
+    .Some(Edges { left: x <= 12, top: y <= 12, right: x >= w - 12, bottom: y >= h - 12 })
+}
+
+/// A window after the pointer pulled its edges by `dx` and `dy`. It stops at the least size, and then the other edges stay.
+pub fn Edges.pull(e: Edges, r: Rect, dx: i32, dy: i32, least_w: i32, least_h: i32) -> Rect {
+    let w = std.num.max(least_w, r.w + if e.left { -dx } else if e.right { dx } else { 0 })
+    let h = std.num.max(least_h, r.h + if e.top { -dy } else if e.bottom { dy } else { 0 })
+    rect(if e.left { r.x + r.w - w } else { r.x }, if e.top { r.y + r.h - h } else { r.y }, w, h)
+}
 
 pub fn act(verb: str, id: str = "", value: str = "") -> Act { Act { verb: verb.clone(), id: id.clone(), value: value.clone() } }
 
@@ -83,6 +102,14 @@ pub fn Launcher.close_settings(mut l: Launcher) needs { std.sys.Fs, std.sys.Cloc
     if !l.board.open { return }
     let _ = l.send("set-closed")
     l.board = Board { version: l.board.version + 1, width: l.board.width, height: l.board.height }
+}
+
+/// Lays the window out again for another size.
+pub fn Board.resize(mut b: Board, w: i32, h: i32) {
+    if b.width == w && b.height == h { return }
+    b.width = w
+    b.height = h
+    b.dirty = true
 }
 
 /// Leaves the settings for the search bar, with something typed in it.

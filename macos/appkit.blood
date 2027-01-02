@@ -207,6 +207,8 @@ pub extern service Kit {
     @objc("setBlendingMode:") fn blending(o: Obj, value: i64)
     @objc("setState:") fn effect_state(o: Obj, value: i64)
     @objc("setFrame:") fn resize(o: Obj, move r: MRect)
+    @objc("setFrame:display:") fn reframe(o: Obj, move r: MRect, display: bool)
+    @objc("setContentMinSize:") fn least(o: Obj, move size: MSize)
     @objc("setWantsLayer:") fn wants_layer(o: Obj, enabled: bool)
     @objc("layer") fn layer_of(o: Obj) -> Obj
     @objc("setCornerRadius:") fn radius(o: Obj, r: f64)
