@@ -324,3 +324,46 @@ test "a filename keeps the accent with a matched letter and the joined emoji tog
         assert runs[1].text == (if scale == 8 { " recipes 👩🏽‍💻 v12.pdf" } else { "…👩🏽‍💻 v12.pdf" })
     }
 }
+
+test "the whole question and Base64 answer fit above their labels and short sums stay large" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let question = "Saturday in Lisbon, morning train to Cascais."
+        let answer = "U2F0dXJkYXkgaW4gTGlzYm9uLCBtb3JuaW5nIHRyYWluIHRvIENhc2NhaXMu"
+        for query in ["base64 $question", "12*7+3"] {
+            let _ = l.send("typed", query)
+            let f = l.frame(true)
+            let shown: Vec<str> = []
+            for op in f.ops {
+                if op.kind != .Text || op.size < 20 { continue }
+                let runs = op.runs { text, size, _bold => std.text.grapheme_count(text).to_i32() * size * 5 / 8 }
+                if query == "12*7+3" && op.text == "87" { assert runs.len() == 1 && runs[0].size == 32 }
+                if query.starts_with("base64") {
+                    assert runs.len() == 2 && runs[0].box.y + runs[0].box.h <= runs[1].box.y
+                    if op.text == question { assert runs[0].text.ends_with(" ") || runs[1].text.starts_with(" ") }
+                    assert runs[1].box.y + runs[1].box.h < BODY_TOP + LINE + 102
+                }
+                shown.push(std.text.join([run.text.clone() for run in runs], ""))
+            }
+            assert shown == (if query == "12*7+3" { ["12 × 7 + 3", "87"] } else { [question.clone(), answer.clone()] })
+        }
+    }
+}
+
+test "three lines keep accented letters and emoji together, then show that there is more" {
+    let path = "Saturday in Lisbon, train ride: https://example.test/👩🏽‍💻/2026/Cafe\u{301}-Lisboa/🇵🇹/schedule/Cascais.pdf"
+    let op = Ink { kind: .Text, box: rect(392, 14, 338, 96), text: path, size: 20, align: .Center, bold: true }
+    for width in [10i32, 12i32, 16i32] {
+        let runs = op.runs { text, _size, _bold => letters(text).to_i32() * width }
+        assert runs.len() == 3 && runs[2].box.y + runs[2].box.h < 102
+        let text = ""
+        let count = 0u64
+        for run in runs {
+            assert run.box.x >= 392 && run.box.x + run.box.w <= 730
+            text.push(run.text)
+            count += std.text.grapheme_count(run.text)
+        }
+        assert count == std.text.grapheme_count(text)
+        if width == 10 { assert text == op.text } else { assert text.ends_with("…") }
+    }
+}
