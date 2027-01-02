@@ -113,6 +113,7 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             if s.panel is .Some(p) {
                 if at < p.actions.len() { s.panel = .Some(Panel { actions: p.actions.clone(), at }) }
             } else if at < s.rows.len() {
+                if at != s.at { s.calm() }
                 s.at = at
                 s.has_moved = true
                 out.push("scroll\n")

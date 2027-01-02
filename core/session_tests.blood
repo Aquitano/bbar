@@ -288,6 +288,16 @@ test "logging out needs Enter twice, and a snippet's keyword comes before it" {
     assert s.rows[0].kind == "snippet"
 }
 
+test "moving the accessibility selection cancels a pending logout" {
+    let s = session()
+    let _ = play(mut s, [("typed", "log out"), ("key", "enter")])
+    assert s.notice.contains("again")
+    let _ = play(mut s, [("select", "1")])
+    assert s.at == 1 && s.notice.is_empty()
+    let _ = play(mut s, [("select", "0")])
+    assert play(mut s, [("key", "enter")]) == "used\n" && s.notice.contains("again")
+}
+
 test "a row does not show a hotkey that another program has" {
     let s = session()
     let _ = play(mut s, [("typed", "onenote"), ("key", "ctrl+k"), ("typed-action", "hotkey"), ("key", "enter"), ("key", "ctrl+alt+o"), ("hotkey-taken", "ctrl+alt+o")])
