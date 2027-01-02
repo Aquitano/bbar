@@ -101,7 +101,9 @@ test "bookmarks are there as soon as they are turned on" {
         s.bar.use_settings(all)
         let _ = s.on("windows", "", NOW)
         assert s.bar.bookmarks.list.is_empty()
-        let _ = s.on("set", "change\tplugin:bookmarks\t", NOW)
+        let _ = s.on("key", "ctrl+,", NOW)
+        for i in 0..s.rows.len() { if s.rows[i].id == "plugin:bookmarks" { s.at = i } }
+        let _ = s.on("key", "enter", NOW)
         assert s.bar.bookmarks.list.len() == 2
     }
 }

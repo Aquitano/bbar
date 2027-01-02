@@ -7,12 +7,10 @@ its tests need no window.
 
 Every feature is a plugin: `apps`, `files`, `windows`, `clips`, `snippets`,
 `bookmarks`, `processes`, `answers`, `web`, `scripts`, `timers`,
-`emoji`, `letters`, `system`, `workspaces` and `settings`. A new one is a
+`emoji`, `system`, `workspaces` and `settings`. A new one is a
 file in this folder with those of the functions in `plugin.blood` that it needs, and
 its name in `plugins()` there. What it remembers is one field of `Bar`. With a
-`title` it gets a page, a switch and its commands in Settings. The sidebar lists
-these pages in the order of `plugins()`. Add feature details and examples in
-`pages.blood`. `web.blood` is a short one to start from.
+`title` it gets a switch in the settings. `web.blood` is a short one to start from.
 
 For every letter the list starts empty, and each plugin adds its rows in order. A
 plugin cannot see or change what another one did. It returns what should happen,

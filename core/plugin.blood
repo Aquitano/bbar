@@ -66,7 +66,7 @@ pub struct Preview {
     pub facts: Vec<(str, str)>
 }
 
-pub fn plugins() -> Vec<Plugin> { [app_letters(), answers(), timers(), apps(), system(), snippets(), windows(), processes(), bookmarks(), clips(), emoji(), files(), scripts(), web(), workspaces(), settings()] }
+pub fn plugins() -> Vec<Plugin> { [answers(), timers(), apps(), system(), snippets(), windows(), processes(), bookmarks(), clips(), emoji(), files(), scripts(), web(), workspaces(), settings()] }
 
 /// Opens something and closes the window.
 pub fn run(verb: str, target: str, title: str) -> str { "hide\nrun\t$verb\t$target\t$title\n" }

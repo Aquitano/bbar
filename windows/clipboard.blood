@@ -1,0 +1,189 @@
+namespace bbar
+
+@target(os: "windows")
+pub extern service Clipboard {
+    fn listen(hwnd: u64) -> i32 = "AddClipboardFormatListener"
+    fn stop(hwnd: u64) -> i32 = "RemoveClipboardFormatListener"
+    fn owner() -> u64 = "GetClipboardOwner"
+    fn sequence() -> u32 = "GetClipboardSequenceNumber"
+    fn open(hwnd: u64) -> i32 = "OpenClipboard"
+    fn close() -> i32 = "CloseClipboard"
+    fn empty() -> i32 = "EmptyClipboard"
+    fn get(format: u32) -> u64 = "GetClipboardData"
+    fn put(format: u32, data: u64) -> u64 = "SetClipboardData"
+    fn available(format: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+    fn files(drop: u64, index: u32, @ptr mut name: [u16], max: u32) -> u32 = "DragQueryFileW"
+    fn send(n: u32, @ptr inputs: [u8], stride: i32) -> u32 = "SendInput"
+    fn held(vk: i32) -> i16 = "GetAsyncKeyState"
+}
+
+priv const EXCLUDE: str = "ExcludeClipboardContentFromMonitorProcessing"
+priv const HISTORY: str = "CanIncludeInClipboardHistory"
+
+pub fn read_global(mem: u64, limit: u64) -> Vec<u8> needs { Pictures, Memory } {
+    if mem == 0 { return [] }
+    let size = Pictures.size(mem)
+    if size == 0 || size > limit { return [] }
+    let p = Pictures.lock(mem)
+    if p == 0 { return [] }
+    defer { let _ = Pictures.unlock(mem) }
+    copy_bytes(p, size)
+}
+
+pub fn global_data(data: [u8]) -> u64 needs { Pictures, Memory } {
+    if data.is_empty() { return 0 }
+    let mem = Pictures.alloc(0x42, data.len())
+    if mem == 0 { return 0 }
+    let p = Pictures.lock(mem)
+    if p == 0 { let _ = Pictures.free(mem); return 0 }
+    let _ = Memory.write(p, data, data.len())
+    let _ = Pictures.unlock(mem)
+    mem
+}
+
+priv fn publish(kind: u32, data: [u8]) -> bool needs { Clipboard, Pictures, Memory } {
+    let mem = global_data(data)
+    if mem == 0 { return false }
+    if Clipboard.put(kind, mem) != 0 { return true }
+    let _ = Pictures.free(mem)
+    false
+}
+
+priv fn private_clipboard() -> bool needs { Clipboard, Pictures, Memory } {
+    for name in [EXCLUDE, "Clipboard Viewer Ignore"] {
+        if Clipboard.available(Clipboard.format(wide(name))) != 0 { return true }
+    }
+    let flag = Clipboard.format(wide(HISTORY))
+    if Clipboard.available(flag) == 0 { return false }
+    let value = read_global(Clipboard.get(flag), 64)
+    value.len() < 4 || std.bytes.load_u32_le(value, 0) != 1
+}
+
+priv fn read_files(drop: u64) -> str needs { Clipboard } {
+    let path = Vec.filled(32768, 0u16)
+    let n = Clipboard.files(drop, std.u32.MAX, mut path, 0)
+    if n > 4096 { return "" }
+    let files: Vec<str> = []
+    for i in 0..n.to_u64() {
+        let count = Clipboard.files(drop, i.to_u32(), mut path, 32768)
+        if count == 0 || count >= 32767 { return "" }
+        files.push(std.utf16.utf16_to_utf8_lossy(path[0..count.to_u64()]))
+    }
+    std.text.join(files, "\n")
+}
+
+pub fn WinUI.read_clipboard(mut ui: WinUI) needs { Windows } {
+    if !ui.l.follows { return }
+    if Clipboard.open(ui.hwnd) == 0 {
+        if ui.attempts < 5 { ui.clip_at = now_ms() + 15; ui.attempts += 1 }
+        return
+    }
+    defer { let _ = Clipboard.close() }
+    // Once open, no other app can change the data before we finish reading.
+    let owner = Clipboard.owner()
+    let source = program_name(win_file(win_owner(if owner == 0 { WinJobs.foreground() } else { owner })))
+    if password_app(source) { return }
+    if private_clipboard() { return }
+    if Clipboard.available(15) != 0 {
+        let files = read_files(Clipboard.get(15))
+        if !files.is_empty() { let _ = ui.l.send("clip", "files\t$source\n$files"); return }
+    }
+    if Clipboard.available(13) != 0 {
+        let text = from_wide_bytes(read_global(Clipboard.get(13), 400_004))
+        if !text.trim().is_empty() { let _ = ui.l.send("clip", "text\t$source\n$text"); return }
+    }
+    let png = Clipboard.format(wide("PNG"))
+    if Clipboard.available(png) != 0 {
+        ui.l.copied_image(source, read_global(Clipboard.get(png), MAX_IMAGE))
+    } else if Clipboard.available(2) != 0 {
+        ui.l.copied_image(source, bitmap_png(Clipboard.get(2)))
+    }
+}
+
+priv fn clipboard_bytes(text: str, files: bool) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    if files {
+        // DROPFILES followed by a double-NUL-terminated list of wide paths.
+        data.push_u32_le(20)
+        data.push_u64_le(0)
+        data.push_u32_le(0)
+        data.push_u32_le(1)
+        for line in text.lines() { for c in wide(line) { data.push_u16_le(c) } }
+        data.push_u16_le(0)
+    } else {
+        for c in wide(text) { data.push_u16_le(c) }
+    }
+    data.into_vec()
+}
+
+priv fn set_contents(hwnd: u64, item: Effect) -> bool needs { Windows } {
+    if Clipboard.open(hwnd) == 0 { return false }
+    defer { let _ = Clipboard.close() }
+    if Clipboard.empty() == 0 { return false }
+    if item.b == "private" {
+        let no = [0u8; 4]
+        if !publish(Clipboard.format(wide(EXCLUDE)), no) || !publish(Clipboard.format(wide(HISTORY)), no) { return false }
+        let _ = publish(Clipboard.format(wide("CanUploadToCloudClipboard")), no)
+    }
+    if item.b == "image" {
+        if !publish(Clipboard.format(wide("PNG")), item.bytes) { return false }
+        let p = Photo {}
+        p.open(item.c, item.bytes)
+        let bitmap = 0u64
+        if p.image != 0 && Pictures.bitmap(p.image, mut bitmap, 0xFFFFFFFF) == 0 && Clipboard.put(2, bitmap) == 0 {
+            let _ = Draw.delete(bitmap)
+        }
+        p.close()
+        return true
+    }
+    if item.b == "files" { return publish(15, clipboard_bytes(item.d, true)) }
+    publish(13, clipboard_bytes(if item.name == "copy" { item.a.clone() } else { item.d.clone() }, false))
+}
+
+pub fn WinUI.put(mut ui: WinUI, job: Effect) needs { Windows } {
+    ui.paste_at = 0
+    if !set_contents(ui.hwnd, job) { ui.open(); let _ = ui.l.send("failed", "Windows could not write the clipboard"); return }
+    // CloseClipboard can synthesize more formats and advance the sequence.
+    // Read it first, then reject anything another owner wrote in the gap.
+    ui.sequence = Clipboard.sequence()
+    if job.name != "put" || job.a != "paste" || Clipboard.owner() != ui.hwnd { return }
+    let front = win_before()
+    if front != 0 && job.target != 0 && front != job.target { return }
+    if WinJobs.foreground() == ui.hwnd && !ui.visible { win_switch(job.target) }
+    ui.paste_target = if job.target != 0 { job.target } else { front }
+    ui.paste_at = now_ms() + 35
+    ui.deadline = ui.paste_at + 1000
+}
+
+/// INPUT is 40 bytes on x64. dwExtraInfo distinguishes our own input from
+/// physical keys so snippet expansion can never trigger itself.
+pub fn input(mut data: std.bytes.Bytes, vk: u16, unit: u16, flags: u32) {
+    data.push_u64_le(1)
+    data.push_u16_le(vk)
+    data.push_u16_le(unit)
+    data.push_u32_le(flags)
+    data.push_u64_le(0)
+    data.push_u64_le(0x62626172)
+    data.push_u64_le(0)
+}
+
+pub fn WinUI.paste(mut ui: WinUI) needs { Windows } {
+    ui.paste_at = 0
+    if ui.l.shown || Clipboard.sequence() != ui.sequence || Clipboard.owner() != ui.hwnd || now_ms() >= ui.deadline { return }
+    let front = win_before()
+    if front != 0 && ui.paste_target != 0 && front != ui.paste_target { return }
+    if front == 0 { ui.paste_at = now_ms() + 15; return }
+    for key in [16i32, 17, 18, 91, 92] {
+        if Clipboard.held(key) < 0 { ui.paste_at = now_ms() + 15; return }
+    }
+    let keys = std.bytes.Bytes.new()
+    input(mut keys, 17, 0, 0)
+    input(mut keys, 86, 0, 0)
+    input(mut keys, 86, 0, 2)
+    input(mut keys, 17, 0, 2)
+    if front == win_before() && Clipboard.sequence() == ui.sequence && Clipboard.send(4, keys.view_of(), 40) != 4 {
+        ui.open()
+        let _ = ui.l.send("failed", "Windows blocked the paste. Press Ctrl+V in the other window")
+    }
+}

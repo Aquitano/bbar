@@ -1,0 +1,71 @@
+namespace bbar
+
+test "quitting waits for the last settings edit, even if a previous write was still pending" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Pictures } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: "" }
+        let file = std.path.join(dir.path(), "settings")
+        let jobs = Jobs.open(paths, 0)
+        for i in 0..15u64 { assert jobs.submit(Effect { name: "save", a: file.clone(), b: "edit $i" }) }
+        finish(move jobs)
+        assert (std.sys.Fs.read_text(file) ?? "") == "edit 14"
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "runner paths with spaces and quoted arguments reach the script unchanged" {
+    let args = runner_words("  \"C:\\My Software\\py.exe\" -X utf8  \"© hello\"")
+    assert args.len() == 4 && args[0] == "C:\\My Software\\py.exe" && args[3] == "© hello"
+}
+
+test "a command runs from its directory with its output and original paste destination" {
+    provide { std.Unsafe, WinJobs, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: std.path.join(std.sys.Env.var("SystemRoot") ?? "", "System32") }
+        paths.env = .Some(script_env(paths.home))
+        let file = std.path.join(dir.path(), platform_text("my script.sh", "my script.cmd"))
+        let runner = if std.os.windows() { "" } else { "/bin/sh" }
+        let source = if std.os.windows() { "@type sample.txt\r\n" } else { "cat sample.txt\n" }
+        assert (try std.sys.write_text(file, source)).is_ok()
+        assert (try std.sys.write_text(std.path.join(dir.path(), "sample.txt"), "hello\tworld\nsecond line\n")).is_ok()
+        let active = Vec.new_linear<RunningScript>()
+        let result = run_script(paths, Effect { name: "script", a: file, b: runner, c: "paste", d: "Test", target: 34 }, mut active)
+        std.Vec.drain_with(move active, { move item => let RunningScript { child, .. } = move item; child.abort() })
+        assert result.name == "wrote" && result.a == "paste\tTest\nhello\tworld\nsecond line" && result.target == 34
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a background command can run without output and still report why it failed" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Pictures } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: std.path.join(std.sys.Env.var("SystemRoot") ?? "", "System32") }
+        let file = std.path.join(dir.path(), platform_text("task.sh", "task.cmd"))
+        let runner = if std.os.windows() { "" } else { "/bin/sh" }
+        let source = if std.os.windows() { "@echo no paper 1>&2\r\n@exit /b 3\r\n" } else { "echo no paper >&2\nexit 3\n" }
+        assert (try std.sys.write_text(file, source)).is_ok()
+        let jobs = Jobs.open(paths, 0)
+        assert jobs.submit(Effect { name: "script", a: file, b: runner, d: "Print" })
+        let reply = jobs.replies.recv_timeout(5_000_000_000)
+        finish(move jobs)
+        std.test.TempDir.close_quiet(move dir)
+        assert reply is .Ok(r) && r.name == "failed" && r.a == "Print did not work. no paper"
+    }
+}
+
+@target(os: "windows")
+test "script output respects the console code page and Python uses UTF-8" {
+    provide { std.Unsafe, WinJobs, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let .Ok(dir) = try std.test.TempDir.new() else { assert false; return }
+        let paths = Paths { folder: dir.path(), home: dir.path(), program: "", system: "", env: .Some(script_env(dir.path())) }
+        let file = std.path.join(dir.path(), "word.ps1")
+        assert (try std.sys.write_text(file, "Write-Output ([char]0xFC)\r\nWrite-Output ([Environment]::GetEnvironmentVariable('PYTHONIOENCODING'))\r\n")).is_ok()
+        let active = Vec.new_linear<RunningScript>()
+        let result = run_script(paths, Effect { name: "script", a: file, b: "powershell -NoProfile -ExecutionPolicy Bypass -File", c: "copy", d: "Test" }, mut active)
+        std.Vec.drain_with(move active, { move item => let RunningScript { child, .. } = move item; child.abort() })
+        std.test.TempDir.close_quiet(move dir)
+        assert result.name == "wrote" && result.a.replace("\r", "") == "copy\tTest\nü\nutf-8"
+    }
+}

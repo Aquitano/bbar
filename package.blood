@@ -1,0 +1,19 @@
+Package {
+    name: "bbar"
+    version: "0.2.1"
+    toolchain: "0.0.28"
+    entry: "bbar.main"
+    caps: [.Env, .Fs, .Clock, .Random, .Process, .Stdio, .Scheduler]
+    windows: Windows { icon: "assets/icon.ico", product: "bbar", description: "bbar", company: "Thomas Breindl" }
+    ffi: Ffi {
+        symbols: ["*", "@indirect"]
+        windows: Link {
+            libs: ["user32", "gdi32", "shell32", "shlwapi", "shcore", "msimg32", "comctl32", "dwmapi", "ole32", "oleaut32", "advapi32", "crypt32", "psapi", "iphlpapi", "powrprof", "gdiplus"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+        macos: Link {
+            frameworks: ["AppKit", "Foundation", "CoreServices", "Carbon", "CoreGraphics", "ApplicationServices", "Security", "ServiceManagement", "QuartzCore", "ImageIO", "CoreText"]
+        }
+    }
+    deps: [Dep { name: "fuzzy", source: .Blood }, Dep { name: "lz4", source: .Blood }, Dep { name: "svg", source: .Blood }, Dep { name: "motion", source: .Blood }, Dep { name: "image", source: .Blood }]
+}

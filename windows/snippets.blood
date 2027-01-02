@@ -1,0 +1,79 @@
+namespace bbar
+
+pub const EXPAND: u32 = 0x8009
+
+priv struct Trigger {
+    keyboard: Typist
+    window: u64 = 0
+    expansion: Option<Expansion> = .None
+}
+
+pub fn WinUI.learn(mut ui: WinUI, active: bool) needs { Win } {
+    if ui.hook != 0 { let _ = Win.unhook(ui.hook); ui.hook = 0 }
+    let old = Win.set(ui.hwnd, 40, 0)
+    if old != 0 { let _ = std.hot.try_box_drop<Trigger>(old) }
+    if !active { return }
+    let id = std.hot.box_new<Trigger>(Trigger { keyboard: ui.l.keyboard.clone() })
+    let _ = Win.set(ui.hwnd, 40, id)
+    ui.hook = Win.hook(13, Win.typist().raw(), Win.module(0), 0)
+}
+
+priv fn typed_key(vk: u32, scan: u32, front: u64) -> str needs { Win, WinJobs, Clipboard } {
+    let ctrl = Clipboard.held(17) < 0
+    let alt = Clipboard.held(18) < 0
+    if ctrl != alt || Clipboard.held(91) < 0 || Clipboard.held(92) < 0 { return "" }
+    if vk == 8 { return "\x08" }
+    if vk == 32 { return " " }
+    let state = [0u8; 256]
+    if Clipboard.held(16) < 0 { state[16] = 128 }
+    if ctrl { state[17] = 128; state[18] = 128 }
+    if Win.down(20) & 1 != 0 { state[20] = 1 }
+    let text = [0u16; 8]
+    let pid = 0u32
+    let thread = WinJobs.owner(front, mut pid)
+    // Bit 2 keeps the active layout's dead-key state intact.
+    let n = Win.unicode(vk, scan, state, mut text, 8, 4, Win.layout(thread))
+    if n <= 0 { "" } else { std.utf16.utf16_to_utf8_lossy(text[0..n.to_u64()]) }
+}
+
+@target(os: "windows")
+@c_fn("bbar_typist")
+pub fn snippet_proc(code: i32, wp: u64, lp: u64) -> u64 {
+    provide { Win, WinJobs, Clipboard, Memory } {
+        if code == 0 && (wp == 0x100 || wp == 0x104) && should_expand(lp) { return 1 }
+        Win.pass(0, code, wp, lp)
+    }
+}
+
+priv fn should_expand(lp: u64) -> bool needs { Win, WinJobs, Clipboard, Memory } {
+    let info = copy_bytes(lp, 24)
+    if info.len() < 24 || std.bytes.load_u32_le(info, 8) & 16 != 0 { return false }
+    let vk = std.bytes.load_u32_le(info, 0)
+    if vk == 16 || vk == 17 || vk == 18 || vk == 20 || vk == 91 || vk == 92 || (vk >= 160 && vk <= 165) { return false }
+    let hwnd = Win.find(wide("dev.aquitano.bbar"), 0)
+    if hwnd == 0 { return false }
+    let handle = Win.get(hwnd, 40)
+    let front = WinJobs.foreground()
+    let clicked = Clipboard.held(1) != 0
+    let key = if front == hwnd || front == 0 { "" } else { typed_key(vk, std.bytes.load_u32_le(info, 4), front) }
+    let ready = std.hot.try_with_box_mut<Trigger, bool>(handle, { mut t =>
+        if t.window != front || clicked { let _ = t.keyboard.key(""); t.window = front }
+        if t.expansion.is_none() { t.expansion = t.keyboard.key(key) }
+        t.expansion.is_some() && key == " "
+    }) ?? false
+    ready && WinJobs.post(hwnd, EXPAND, front, 0) != 0
+}
+
+/// Unicode input leaves the clipboard and its history untouched.
+pub fn WinUI.expand(ui: WinUI, target: u64) needs { Windows } {
+    let id = Win.get(ui.hwnd, 40)
+    let .Some(item) = std.hot.try_with_box_mut<Trigger, Option<Expansion>>(id, { mut t => std.mem.take(mut t.expansion) }) else { return }
+    let .Some(expansion) = item else { return }
+    if target == 0 || WinJobs.foreground() != target { return }
+    let now = seconds()
+    let text = filled(expansion.text, now, offset(now)).replace("\r\n", "\n").replace("\n", "\r")
+    let data = std.bytes.Bytes.new()
+    for _i in 0..expansion.letters { input(mut data, 8, 0, 0); input(mut data, 8, 0, 2) }
+    for unit in std.utf16.utf8_to_utf16(text) { input(mut data, 0, unit, 4); input(mut data, 0, unit, 6) }
+    if WinJobs.foreground() == target { let _ = Clipboard.send((data.len() / 40).to_u32(), data.view_of(), 40) }
+}

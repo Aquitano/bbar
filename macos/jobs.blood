@@ -1,0 +1,186 @@
+namespace bbar
+
+@repr(transparent) @derive(Copy)
+pub struct Obj { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct MPoint { x: f64 = 0.0, y: f64 = 0.0 }
+
+@target(os: "macos")
+pub shareable extern service Cocoa {
+    @objc_class("NSBitmapImageRep") fn bitmap() -> Obj
+    @objc("representationUsingType:properties:") fn encode(o: Obj, kind: u64, settings: Obj) -> u64
+    @objc_class("NSMutableDictionary") fn dictionary_type() -> Obj
+    @objc("dictionary") fn dictionary(o: Obj) -> Obj
+    @objc("setObject:forKey:") fn set(o: Obj, value: Obj, key: Obj)
+    @objc("numberWithUnsignedLongLong:") fn handle(o: Obj, raw: u64) -> Obj
+    @objc("CGImageForProposedRect:context:hints:") fn cg_icon(o: Obj, mut area: MRect, context: u64, hints: u64) -> u64
+    fn icon_space() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn raster(data: u64, w: u64, h: u64, bits: u64, stride: u64, space: u64, flags: u32) -> u64 = "CGBitmapContextCreate"
+    fn raster_data(ctx: u64) -> u64 = "CGBitmapContextGetData"
+    fn draw_icon(ctx: u64, move area: MRect, image: u64) = "CGContextDrawImage"
+    fn image_source(data: Obj, options: u64) -> u64 = "CGImageSourceCreateWithData"
+    fn thumbnail(source: u64, index: u64, options: Obj) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    @objc("initWithCGImage:") fn from_cg(o: Obj, image: u64) -> u64
+    @objc("iconForFile:") fn icon(o: Obj, path: Obj) -> Obj
+    @objc("iconForFileType:") fn type_icon(o: Obj, kind: Obj) -> Obj
+    fn windows(options: u32, relative: u32) -> u64 = "CGWindowListCopyWindowInfo"
+    fn warp(move pt: MPoint) -> i32 = "CGWarpMouseCursorPosition"
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn application(pid: i32) -> u64 = "AXUIElementCreateApplication"
+    fn timeout(element: u64, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn read(element: u64, name: Obj, mut value: u64) -> i32 = "AXUIElementCopyAttributeValue"
+    fn change(element: u64, name: Obj, value: Obj) -> i32 = "AXUIElementSetAttributeValue"
+    fn action(element: u64, name: Obj) -> i32 = "AXUIElementPerformAction"
+    fn symbol(handle: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn number_of(method: u64, element: u64, mut number: u32) -> i32
+    @objc_class("NSNumber") fn number_type() -> Obj
+    @objc("numberWithBool:") fn boolean(o: Obj, value: bool) -> Obj
+    fn string(alloc: u64, bytes: [u8], encoding: u32, external: u8) -> Obj = "CFStringCreateWithBytes"
+    fn release(o: u64) = "CFRelease"
+    fn retain(o: u64) -> u64 = "CFRetain"
+    fn make_data(alloc: u64, bytes: [u8]) -> Obj = "CFDataCreate"
+    @objc("autorelease") fn later(o: Obj) -> Obj
+    @objc("retain") fn hold(o: Obj) -> Obj
+    @objc("release") fn drop(o: Obj)
+    @objc("UTF8String") fn utf8(o: Obj) -> u64
+    @objc("lengthOfBytesUsingEncoding:") fn size(o: Obj, encoding: u64) -> u64
+    @objc("length") fn length(o: Obj) -> u64
+    @objc("bytes") fn bytes(o: Obj) -> u64
+    @objc("count") fn count(o: Obj) -> u64
+    @objc("objectAtIndex:") fn at(o: Obj, index: u64) -> Obj
+    @objc("objectForKey:") fn get(o: Obj, key: Obj) -> u64
+    @objc("longLongValue") fn number(o: Obj) -> i64
+    @objc("doubleValue") fn decimal(o: Obj) -> f64
+    @objc("alloc") fn alloc(o: Obj) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+    @objc_class("NSArray") fn array() -> Obj
+    @objc("arrayWithObject:") fn one(o: Obj, item: Obj) -> Obj
+    @objc_class("NSMutableArray") fn mutable_array() -> Obj
+    @objc("array") fn empty(o: Obj) -> Obj
+    @objc("addObject:") fn add(o: Obj, item: Obj)
+    @objc_class("NSFileManager") fn manager() -> Obj
+    @objc("defaultManager") fn files(o: Obj) -> Obj
+    @objc("displayNameAtPath:") fn display_name(o: Obj, path: Obj) -> Obj
+    @objc("trashItemAtURL:resultingItemURL:error:") fn trash(o: Obj, url: Obj, result: u64, error: u64) -> bool
+    @objc_class("NSURL") fn url() -> Obj
+    @objc("fileURLWithPath:") fn file_url(o: Obj, path: Obj) -> Obj
+    @objc("path") fn path(o: Obj) -> u64
+    @objc_class("NSLocale") fn locale_type() -> Obj
+    @objc("currentLocale") fn locale(o: Obj) -> Obj
+    @objc("currencyCode") fn currency(o: Obj) -> u64
+    @objc("decimalSeparator") fn separator(o: Obj) -> u64
+    @objc_class("NSWorkspace") fn workspace_type() -> Obj
+    @objc("sharedWorkspace") fn workspace(o: Obj) -> Obj
+    @objc("runningApplications") fn running(o: Obj) -> Obj
+    @objc("frontmostApplication") fn front(o: Obj) -> u64
+    @objc("URLForApplicationWithBundleIdentifier:") fn locate(o: Obj, bundle: Obj) -> u64
+    @objc_class("NSRunningApplication") fn running_type() -> Obj
+    @objc("runningApplicationWithProcessIdentifier:") fn process(o: Obj, pid: i32) -> u64
+    @objc("processIdentifier") fn pid(o: Obj) -> i32
+    @objc("localizedName") fn name(o: Obj) -> u64
+    @objc("bundleIdentifier") fn identifier(o: Obj) -> u64
+    @objc("bundleURL") fn bundle(o: Obj) -> u64
+    @objc("activationPolicy") fn policy(o: Obj) -> i64
+    @objc("activateWithOptions:") fn activate(o: Obj, options: u64) -> bool
+    @objc("hide") fn hide(o: Obj) -> bool
+    @objc("isHidden") fn hidden(o: Obj) -> bool
+    @objc("terminate") fn terminate(o: Obj) -> bool
+    fn current() -> i32 = "getpid"
+    fn list_pids(@ptr mut ids: [i32], n: i32) -> i32 = "proc_listallpids"
+    fn file(pid: i32, @ptr mut path: [u8], n: u32) -> i32 = "proc_pidpath"
+    fn info(pid: i32, what: i32, arg: u64, @ptr mut bytes: [u8], n: i32) -> i32 = "proc_pidinfo"
+    fn signal_to(pid: i32, number: i32) -> i32 = "kill"
+    fn query(alloc: u64, expression: Obj, values: u64, order: Obj) -> u64 = "MDQueryCreate"
+    fn sort(query: u64, field: Obj, options: u32) -> u8 = "MDQuerySetSortOptionFlagsForAttribute"
+    fn limit(query: u64, count: i64) = "MDQuerySetMaxCount"
+    fn search(query: u64, flags: u64) -> u8 = "MDQueryExecute"
+    fn found(query: u64) -> i64 = "MDQueryGetResultCount"
+    fn result(query: u64, index: u64) -> u64 = "MDQueryGetResultAtIndex"
+    fn attribute(item: u64, key: Obj) -> u64 = "MDItemCopyAttribute"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn drain(token: u64) = "objc_autoreleasePoolPop"
+    @objc_class("NSEvent") fn event() -> Obj
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn message(o: Obj,
+        kind: u64, move point: MPoint, flags: u64, t: f64, number: i64, context: u64, subtype: i16, a: i64, b: i64) -> Obj
+    @objc("postEvent:atStart:") fn post(o: Obj, event: Obj, front: bool)
+}
+
+pub fn mac_wake(app: u64) needs { Cocoa } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    Cocoa.post(Obj { raw: app }, Cocoa.message(Cocoa.event(), 15, MPoint {}, 0, 0.0, 0, 0, 0, 0, 0), false)
+}
+
+/// Ask for a representation larger than the destination so even small
+/// list icons have clean edges on Retina screens.
+priv fn mac_artwork(icon: Obj, side: u32) -> Vec<u8> needs { Cocoa, Memory } {
+    if side == 0 || side > 256 { return [] }
+    let n = std.num.max(64u64, side.to_u64() * 2)
+    let area = MRect { w: n.to_f64(), h: n.to_f64() }
+    let rep = Cocoa.cg_icon(icon, mut area, 0, 0)
+    if rep == 0 { return [] }
+    let space = Cocoa.icon_space()
+    if space == 0 { return [] }
+    defer Cocoa.release(space)
+    let ctx = Cocoa.raster(0, n, n, 8, n * 4, space, 0x2002)
+    if ctx == 0 { return [] }
+    defer Cocoa.release(ctx)
+    Cocoa.draw_icon(ctx, MRect { w: n.to_f64(), h: n.to_f64() }, rep)
+    let pixels = copy_bytes(Cocoa.raster_data(ctx), n * n * 4)
+    app_pixels(image.Image { w: n.to_u32(), h: n.to_u32(), pixels: move pixels }, side)
+}
+
+pub fn mac_job(paths: Paths, job: Effect) -> Effect needs { Services } {
+    match job.name {
+        "apps" => Effect { name: "apps", a: mac_apps(paths.home) }
+        "find" => Effect { name: "files", a: mac_files(job.a), generation: job.generation }
+        "run" => mac_action(paths, job)
+        "icon" => {
+            let image = if job.a == "folder" { Cocoa.type_icon(workspace(), ns("public.folder")) }
+                else if job.a.starts_with(".") { Cocoa.type_icon(workspace(), ns(job.a[1..job.a.len()])) }
+                else { Cocoa.icon(workspace(), ns(app_around(job.a))) }
+            let bytes = mac_artwork(image, job.generation.to_u32())
+            let target = if bytes.is_empty() { Cocoa.hold(image).id() } else { 0u64 }
+            Effect { name: "icon", a: job.a.clone(), target, generation: job.generation, bytes: move bytes }
+        }
+        "workspace" => mac_workspace(paths, job)
+        "windows" => Effect { name: "windows", a: mac_windows() }
+        "window" => mac_window(job)
+        "processes" | "end" => mac_processes(job)
+        _ => Effect { name: "" }
+    }
+}
+
+pub fn obj(id: u64) -> Obj { Obj { raw: id } }
+pub fn Obj.id(o: Obj) -> u64 { o.raw }
+
+pub fn ns(s: str) -> Obj needs { Cocoa } {
+    Cocoa.later(Cocoa.string(0, std.bytes.of_str(s), 0x08000100, 0))
+}
+
+pub fn ns_text(ptr: u64) -> str needs { Cocoa, Memory } {
+    if ptr == 0 { return "" }
+    let size = Cocoa.size(obj(ptr), 4)
+    if size > 16_777_216 { return "" }
+    std.text.from_utf8_lossy(copy_bytes(Cocoa.utf8(obj(ptr)), size))
+}
+
+pub fn ns_data(bytes: [u8]) -> Obj needs { Cocoa } { Cocoa.later(Cocoa.make_data(0, bytes)) }
+
+pub fn workspace() -> Obj needs { Cocoa } { Cocoa.workspace(Cocoa.workspace_type()) }
+pub fn ns_file(path: str) -> Obj needs { Cocoa } { Cocoa.file_url(Cocoa.url(), ns(path)) }
+
+pub fn ns_path(url: u64) -> str needs { Cocoa, Memory } {
+    if url == 0 { "" } else { ns_text(Cocoa.path(obj(url))) }
+}
+
+pub fn mac_front() -> i32 needs { Cocoa } {
+    let a = Cocoa.front(workspace())
+    if a == 0 { 0 } else { Cocoa.pid(obj(a)) }
+}
+
+pub fn front_app_name() -> str needs { Cocoa, Memory } {
+    let a = Cocoa.front(workspace())
+    if a == 0 { "" } else { ns_text(Cocoa.name(obj(a))) }
+}

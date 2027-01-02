@@ -1,6 +1,6 @@
 /// Names and key labels that differ between the supported systems.
 ///
-/// Platform-specific behavior stays in `src/`. The core only asks for a user-facing name or a
+/// Platform-specific behavior stays in `macos/` and `windows/`. The core only asks for a user-facing name or a
 /// capability here, so plugins do not scatter operating-system checks and strings through their rows.
 namespace bbar
 
@@ -16,6 +16,7 @@ pub fn platform_text(mac: str, windows: str) -> str { if is_mac() { mac.clone() 
 pub fn reveal_title() -> str { platform_text("Show in Finder", "Show in Explorer") }
 pub fn properties_title() -> str { platform_text("Get Info", "Properties") }
 pub fn trash_title() -> str { platform_text("Move to Trash", "Move to Recycle Bin") }
+pub fn files_about() -> str { platform_text("through Spotlight", "through blood-tree") }
 pub fn login_title() -> str { platform_text("Start at Login", "Start with Windows") }
 
 pub fn system_title(id: str) -> str {

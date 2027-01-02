@@ -1,0 +1,198 @@
+namespace bbar
+
+/// A background launch need not have a working directory.
+pub struct Paths {
+    home: str
+    folder: str
+    program: str
+    system: str
+    tree: str = ""
+    index: str = ""
+    pipe: str = ""
+    workspace: str = ""
+    env: Option<Vec<str>> = .None
+}
+
+pub fn Paths.current() -> Paths needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.home_dir() ?? ""
+    let local = if is_mac() { std.path.join_in(std.path.host_flavor(), home, "Library/Application Support") }
+        else { std.sys.Env.var("LOCALAPPDATA") ?? std.path.join_in(std.path.host_flavor(), home, "AppData\\Local") }
+    let folder = std.sys.Env.var("BBAR_DATA") ?? std.path.join_in(std.path.host_flavor(), local, "bbar")
+    let _ = try std.sys.Fs.make_dir_all(std.path.join_in(std.path.host_flavor(), folder, "commands"))
+    let _ = try std.sys.Fs.make_dir_all(std.path.join_in(std.path.host_flavor(), folder, "clips"))
+    let program = std.sys.Process.self_path() ?? ""
+    let system = if is_mac() { "/usr/bin" } else { std.path.join_in(std.path.host_flavor(), std.sys.Env.var("SystemRoot") ?? "C:\\Windows", "System32") }
+    let paths = Paths { home: home.clone(), folder: folder.clone(), program: program.clone(), system }
+    match std.os.target() {
+        .Windows => {
+            paths.index = std.sys.Env.var("BLOOD_TREE_INDEX") ?? std.path.join_in(std.path.host_flavor(), local, "blood-tree\\live.index")
+            let user = std.sys.Env.var("USERNAME") ?? ""
+            let hash = std.enc.hex_32(std.hash.blake3(std.bytes.of_str("$user\0${paths.index}")))
+            paths.pipe = "\\\\.\\pipe\\blood-tree-search-$hash"
+            let dirs: Vec<str> = [std.path.parent_in(std.path.host_flavor(), program) ?? ""]
+            dirs.append_move((std.sys.Env.var("PATH") ?? "").split(";"))
+            for dir in dirs {
+                if dir.is_empty() { continue }
+                let exe = std.path.join_in(std.path.host_flavor(), dir, "blood-tree.exe")
+                if std.sys.Fs.exists(exe) ?? false { paths.tree = move exe; break }
+            }
+        }
+        .MacOs => paths.workspace = std.sys.Env.var("BBAR_WORKSPACE_CONFIG") ?? std.path.join_in(std.path.host_flavor(), folder, "workspace.json")
+        _ => ()
+    }
+    paths
+}
+
+/// The runner is argv, never shell source. Quotes group words such as a
+/// Python interpreter under Program Files. Append the script as one argument.
+pub fn runner_words(runner: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let quoted = false
+    let start = 0u64
+    for i in 0..runner.len() {
+        if runner.byte(i) == '"' { quoted = !quoted }
+        if !quoted && runner.byte(i) == ' ' {
+            if i > start { words.push(runner[start..i].clone().replace("\"", "")) }
+            start = i + 1
+        }
+    }
+    if start < runner.len() { words.push(runner[start..runner.len()].clone().replace("\"", "")) }
+    words
+}
+
+pub fn launch(command: std.sys.Command) -> bool needs { std.sys.Process } {
+    let .Ok(child) = try std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true,
+    }) else { return false }
+    detach(move child)
+}
+
+pub fn detach(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(std.sys.IoDetachError { child: running_child, error: _ }) => { running_child.abort(); false }
+    }
+}
+
+pub fn output(argv: Vec<str>, limit: u64 = 4_194_304, timeout: u64 = 5_000) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture
+    std.sys.timeout(mut cmd, timeout * 1_000_000)
+    let .Ok(result) = try std.sys.run_bytes(cmd, limit) else { return .None }
+    if result.timed_out || result.truncated || result.status != .Code(0) { return .None }
+    .Some(std.text.from_utf8_lossy(result.stdout))
+}
+
+pub fn exchange_rates(paths: Paths, job: Effect) -> Effect needs { std.sys.Process } {
+    if job.a != "rates" || job.b != RATES { return Effect { name: "" } }
+    let curl = std.path.join_in(std.path.host_flavor(), paths.system, platform_text("curl", "curl.exe"))
+    let xml = output([curl, "--disable", "--silent", "--fail", "--max-time", "10", RATES], 512_000, 11_000)
+    Effect { name: "rates", a: xml ?? "" }
+}
+
+/// Login items inherit a minimal PATH on macOS. A Windows Python process
+/// writing to a pipe otherwise uses an encoding that loses some characters.
+pub fn script_env(home: str) -> Vec<str> needs { std.sys.Env } {
+    let vars = std.sys.Env.vars()
+    let env: Vec<str> = []
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin"
+    for (key, value) in vars {
+        if key.is_empty() || key.contains("=") { continue }
+        if is_mac() && key == "PATH" { path = value.clone(); continue }
+        if std.os.windows() && std.text.eq_ignore_ascii_case(key, "PYTHONIOENCODING") { continue }
+        env.push("$key=$value")
+    }
+    if std.os.windows() { env.push("PYTHONIOENCODING=utf-8") }
+    if is_mac() { env.push("PATH=$home/.local/bin:$home/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$path") }
+    env
+}
+
+priv fn script_text(bytes: [u8]) -> str needs { WinJobs } {
+    if (try std.text.from_utf8_slice(bytes)) is .Ok(s) { return s.strip_prefix("\u{feff}") ?? s.clone() }
+    match std.os.target() {
+        .Windows => {
+            let buf = Vec.filled(bytes.len(), 0u16)
+            // Blood declares a UTF-8 activeCodePage in its manifest. Ask
+            // Windows for the system locale's OEM page explicitly, since
+            // CP_OEMCP can resolve to the launcher's UTF-8 page instead.
+            let page = 1u32
+            let _ = WinJobs.code_page(0x800, 0x2000000B, mut page, 2)
+            let n = WinJobs.decode(page, 0, bytes, bytes.len().to_i32(), mut buf, bytes.len().to_i32())
+            if n > 0 { return std.utf16.utf16_to_utf8_lossy(buf[0..n.to_u64()]) }
+        }
+        _ => ()
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn complaint(message: str, status: std.sys.Exit, error: [u8]) -> Effect needs { WinJobs } {
+    for line in script_text(error).lines() {
+        if !line.trim().is_empty() { return failed("$message ${line.trim()}") }
+    }
+    failed("$message $status")
+}
+
+pub linear struct RunningScript { child: std.sys.IoChild, message: str, error: std.bytes.Bytes }
+
+/// A command with no requested output has no deadline. Keep draining its
+/// stderr while other commands run. A grandchild can keep a pipe open long
+/// after the command exits, so finish on the exit status instead of EOF.
+pub fn poll_script(move script: RunningScript, mut active: Vec<RunningScript>) -> Effect needs { std.sys.Process, WinJobs } {
+    let RunningScript { child, message, error } = move script
+    let status = try child.try_wait()
+    let extra = std.bytes.Bytes.new()
+    for _i in 0..16u64 {
+        if error.len() < 4096 {
+            if (child.read_stderr_within(mut error, 100_000) ?? 0) == 0 { break }
+        } else {
+            extra.clear()
+            if (child.read_stderr_within(mut extra, 100_000) ?? 0) == 0 { break }
+        }
+    }
+    match status {
+        .Ok(.None) => active.push_linear(RunningScript { child: move child, message: move message, error: move error })
+        .Ok(.Some(exit)) => {
+            let _ = detach(move child)
+            if exit != .Code(0) { return complaint(message, exit, error.view_of()) }
+        }
+        .Err(_) => { let _ = detach(move child); return failed(message) }
+    }
+    Effect { name: "" }
+}
+
+pub fn run_script(paths: Paths, job: Effect, mut active: Vec<RunningScript>) -> Effect needs { std.sys.Process, WinJobs } {
+    let args = runner_words(job.b)
+    let file = if std.os.windows() { job.a.replace("/", "\\") } else { job.a.clone() }
+    let message = "${job.d} did not work."
+    let cmd = if args.is_empty() && std.os.windows() {
+        // cmd.exe expands %variables% even between double quotes.
+        if file.contains("%") || file.contains("\"") || file.contains("\n") || file.contains("\r") {
+            return failed("$message Rename the command or its folder")
+        }
+        std.sys.Command.win_shell(std.path.join_in(std.path.host_flavor(), paths.system, "cmd.exe"), "\"$file\"")
+    } else {
+        args.push(file.clone())
+        std.sys.argv_command(args)
+    }
+    if (try std.path.parent_in(std.path.host_flavor(), file)) is .Ok(dir) { std.sys.in_dir(mut cmd, dir) }
+    cmd.env = paths.env.clone()
+    if job.c.is_empty() {
+        let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: true, detached: true,
+        }) else { return failed(message) }
+        active.push_linear(RunningScript { child: move child, message: move message, error: std.bytes.Bytes.new() })
+        return Effect { name: "" }
+    }
+    cmd.stdout = .Capture
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    match try std.sys.run_bytes(cmd, 4_194_304) {
+        .Err(err) => failed("$message $err")
+        .Ok(result) => {
+            if result.timed_out { return failed("$message It took longer than 30 seconds") }
+            if result.truncated { return failed("$message It wrote more than 4 MB") }
+            if result.status != .Code(0) { return complaint(message, result.status, result.stderr) }
+            let written = script_text(result.stdout).trim_end()
+            Effect { name: "wrote", a: "${job.c}\t${job.d}\n$written", target: job.target }
+        }
+    }
+}

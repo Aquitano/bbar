@@ -1,0 +1,181 @@
+namespace bbar
+
+test "a click after a scroll acts on the visible result, and a second click cannot confirm a destructive action" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let apps = ""
+        for i in 0..30u64 { apps.push("editor$i\tEditor $i\tEditor.exe\n") }
+        let _ = l.send("apps", apps)
+        let _ = l.frame(true)
+        assert l.hit(64, 100) == .None
+        assert l.hit(64, 108) == .Row(0)
+        l.wheel(50, 7)
+        let _ = l.frame(true)
+        assert l.hit(64, 108) == .Row(7)
+        let _ = l.send("typed", "shut down")
+        let _ = l.frame(true)
+        l.pending.clear()
+        l.click(66, 122)
+        assert l.session.notice.contains("again")
+        l.click(66, 122)
+        assert l.pending.is_empty()
+    }
+}
+
+test "typing again or hiding cancels a late file answer, matching files can still arrive" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "note")
+        let old = l.generation
+        let _ = l.send("typed", "notes")
+        l.reply(Effect { name: "files", a: "/notes-old.md\n", generation: old })
+        for row in l.session.rows { assert row.kind != "file" }
+        l.reply(Effect { name: "files", a: "/notes-new.md\n", generation: l.generation })
+        assert l.session.rows[0].title == "notes-new.md"
+        let current = l.generation
+        l.hide()
+        l.reply(Effect { name: "files", a: "/notes-late.md\n", generation: current })
+        let _ = l.send("typed", "notes")
+        for row in l.session.rows { assert row.kind != "file" }
+    }
+}
+
+test "the actions popover takes input and a click on the dimmed results only dismisses it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("typed", "12*7+3")
+        assert l.frame(true).selected == "12 × 7 + 3"
+        assert l.hit(72, 254) == .Row(0)
+        assert l.key("ctrl+k", false)
+        let _ = l.send("typed-action", "paste")
+        let card = l.frame(false)
+        assert card.actions && card.query == "paste"
+        l.click(56, 125)
+        let back = l.frame(false)
+        assert !back.actions && back.query == "12*7+3" && l.pending.is_empty()
+        assert l.key("enter", false)
+        assert l.pending[0].name == "copy" && l.pending[0].a == "87"
+    }
+}
+
+test "generated passwords reach the private clipboard path with no history entry" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("typed", "password 20")
+        assert l.key("enter", false)
+        assert l.pending[1].name == "put" && l.pending[1].b == "private" && l.pending[1].d.len() == 20
+    }
+}
+
+test "deleting clipboard items from the bottom keeps the next paste target visible" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        for i in 0..24u64 { let _ = l.send("clip", "text\tEditor\nitem $i") }
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        for _i in 0..23u64 { let _ = l.key("down", false) }
+        assert l.top > 0
+        for _i in 0..20u64 { let _ = l.key("ctrl+shift+x", false) }
+        let f = l.frame(true)
+        assert f.selected == "item 20" && l.session.rows.len() == 4
+        assert l.hit(58, 232) == .Row(l.session.at)
+    }
+}
+
+test "wide clipboard lines wrap without losing text and the next item starts at its first line" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        let _ = l.send("clip", "text\tEditor\nshort")
+        let long = "W".repeat(900)
+        let _ = l.send("clip", "text\tEditor\n$long")
+        let _ = l.send("typed", "clipboard history")
+        assert l.key("enter", false)
+        l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
+        assert std.text.join(l.preview_lines, "") == long
+        for line in l.preview_lines { assert line.len() <= 29 }
+        l.wheel(501, 6)
+        assert l.preview_top == 6
+        assert l.key("ctrl+shift+x", false)
+        assert l.preview_top == 0
+        l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
+        assert l.preview_lines.len() == 1 && l.preview_lines[0] == "short"
+    }
+}
+
+test "a delayed accessibility press cannot open a different file with the same name" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("typed", "project.txt")
+        let _ = l.send("files", "/One/project.txt\n")
+        let _ = l.frame(true)
+        assert l.session.rows[0].id == "/One/project.txt"
+        let first = l.control_id(0)
+        let _ = l.send("files", "/Two/project.txt\n")
+        let _ = l.frame(true)
+        assert l.session.rows[0].id == "/Two/project.txt"
+        l.pending.clear()
+        l.press_control(first)
+        assert l.pending.is_empty()
+        l.press_control(l.control_id(0))
+        assert !l.pending.is_empty()
+    }
+}
+
+test "fast Enter launches the new selection while its highlight is still moving" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let _ = l.send("apps", "alpha\tAlpha\talpha.exe\nbeta\tBeta\tbeta.exe\n")
+        l.motion.enabled = true
+        assert l.key("down", false)
+        let f = l.frame_at(true, l.motion.focus.start + 20)
+        assert f.pose.focus < 0 && f.pose.focus > -LINE
+        assert f.selected == "Beta"
+        l.pending.clear()
+        assert l.key("enter", false)
+        assert l.pending[1].name == "run" && l.pending[1].c == "Beta"
+        l.hide()
+        assert l.motion.next == 0
+    }
+}
+
+test "a precision scroll follows the fingers and only the visible part of a row responds" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = Launcher.open("data", Place {})
+        l.show()
+        let apps = ""
+        for i in 0..30u64 { apps.push("editor$i\tEditor $i\tEditor.exe\n") }
+        let _ = l.send("apps", apps)
+        l.motion.enabled = true
+        l.wheel(50, 60, true)
+        let _ = l.frame(true)
+        assert l.hit(64, 64) == .None
+        assert l.hit(64, 65) == .Row(0)
+        assert l.hit(64, 85) == .Row(1)
+        assert l.hit(64, 424) == .Row(9)
+        assert l.hit(64, 425) == .None
+        assert l.motion.next == 0
+        l.wheel(50, 1)
+        let t = l.motion.scroll.start
+        let _ = l.frame_at(true, t)
+        assert l.hit(64, 80) == .Row(0)
+        let _ = l.frame_at(true, t + 200)
+        assert l.hit(64, 80) == .Row(1) && l.motion.next == 0
+        l.motion.enabled = false
+        l.wheel(50, 1)
+        let _ = l.frame(true)
+        assert l.hit(64, 80) == .Row(2) && l.motion.next == 0
+    }
+}
+
+test "files with a shared name and a long path still show the distinguishing folder" {
+    let path = "/Users/Sam/Documents/Client projects/Archived contracts/2026/Porto"
+    let op = Ink { kind: .Text, box: rect(52, 0, 620, 40), path: true, text: "W".repeat(90), detail: path }
+    let runs = op.runs { text, _size, _bold => std.text.grapheme_count(text).to_i32() * 8 }
+    assert runs.len() == 2 && runs[0].text.ends_with("…")
+    assert runs[1].text.starts_with("/Users") && runs[1].text.ends_with("/2026/Porto")
+    assert runs[1].box.x + runs[1].box.w <= op.box.x + op.box.w
+}

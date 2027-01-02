@@ -1,0 +1,136 @@
+namespace bbar
+
+/// Keep bbar's faces private to this process. Development builds are outside
+/// the app bundle, so mise supplies the same collection from the checkout.
+pub fn panel_font(program: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("BBAR_FONT") is .Some(path) { return path }
+    let flavor = std.path.host_flavor()
+    let bin = std.path.parent_in(flavor, program) ?? ""
+    if is_mac() { std.path.join_in(flavor, std.path.parent_in(flavor, bin) ?? bin, "Resources/Inter.ttc") }
+    else { std.path.join_in(flavor, bin, "Inter.ttc") }
+}
+
+/// The painter supplies widths from the exact font it will draw with. Keep
+/// highlights, aliases and details on the same baseline on both platforms.
+pub struct Run { text: str, box: Rect, size: i32, bold: bool, color: u32 }
+
+priv fn fit(text: str, width: i32, size: i32, bold: bool, path: bool,
+    measure: |str, i32, bool| -> i32 from { measure }) -> (str, i32) {
+    if width <= 0 || text.is_empty() { return ("", 0) }
+    let full = measure(text, size, bold)
+    if full <= width { return (text.clone(), full) }
+    let room = width - measure("…", size, bold)
+    if room < 1 { return ("", 0) }
+    let end = fitting_end(text, 0, text.len(), if path { room / 3 } else { room }, size, bold, measure)
+    let short = "${text[0..end]}…"
+    // The parent directory distinguishes files with the same name. Keep
+    // more of the end of the path, even if the home directory is long.
+    if path {
+        let start = end
+        let limit = text.len()
+        let left = width - measure(short, size, bold)
+        while start < limit {
+            let mid = (start + limit) / 2
+            let at = text.floor_char_boundary(mid)
+            if measure(text[at..text.len()].clone(), size, bold) <= left { limit = mid }
+            else { start = mid + 1 }
+        }
+        let at = text.len()
+        while at > start {
+            let prev = std.text.prev_grapheme(text, at)
+            if prev < start { break }
+            at = prev
+        }
+        short.push(text[at..text.len()])
+    }
+    let w = measure(short, size, bold)
+    (move short, w)
+}
+
+/// Find the last whole grapheme that fits, using the same measurement as
+/// the painter. Never put half a composed character on the next line.
+priv fn fitting_end(text: str, start: u64, limit: u64, room: i32, size: i32, bold: bool,
+    measure: |str, i32, bool| -> i32 from { measure }) -> u64 {
+    let a = start
+    let b = limit
+    while a < b {
+        let middle = (a + b + 1) / 2
+        let end = text.floor_char_boundary(middle)
+        if measure(text[start..end].clone(), size, bold) <= room { a = middle } else { b = middle - 1 }
+    }
+    let at = start
+    while at < a {
+        let next = std.text.next_grapheme(text, at)
+        if next > a { break }
+        at = next
+    }
+    at
+}
+
+/// Only the bounded preview is split. The clipboard payload is untouched.
+pub fn Launcher.wrap_preview(mut l: Launcher, measure: |str, i32, bool| -> i32 from { measure }) {
+    if !l.preview_lines.is_empty() { return }
+    let .Some(p) = l.preview else { return }
+    if p.kind != "text" { return }
+    let text = p.body.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    for line in text.split("\n") {
+        let at = 0u64
+        loop {
+            let limit = line.floor_char_boundary(std.num.min(at + 256, line.len()))
+            if measure(line[at..limit].clone(), 13, false) <= 416 && limit == line.len() {
+                l.preview_lines.push(line[at..limit].clone())
+                break
+            }
+            let end = fitting_end(line, at, limit, 416, 13, false, measure)
+            if end == at { end = std.text.next_grapheme(line, at) }
+            l.preview_lines.push(line[at..end].clone())
+            at = end
+            if at == line.len() { break }
+        }
+    }
+}
+
+pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> Vec<Run> {
+    let list: Vec<Run> = []
+    let r = op.box
+    let text = op.text.replace("\r", " ").replace("\n", " ").replace("\t", "    ")
+    let raw = text.replace("\x01", "")
+    let size = op.size
+    if r.h == 96 && op.align == .Center {
+        while size > 15 && measure(raw, size, op.bold) > r.w { size -= 2 }
+    }
+    let limit = if op.path { std.num.min(r.w, 420) } else { r.w }
+    let (title, w) = fit(raw, limit, size, op.bold, false, measure)
+    let x = r.x + match op.align { .Left => 0, .Center => (r.w - w) / 2, .Right => r.w - w }
+    if raw != text && raw == title && op.highlight != 0 {
+        let on = false
+        for part in text.split("\x01") {
+            if !part.is_empty() {
+                let width = measure(part, size, op.bold)
+                list.push(Run { text: part.clone(), box: rect(x, r.y, width, r.h), size, bold: op.bold, color: if on { op.highlight } else { op.color } })
+                x += width
+            }
+            on = !on
+        }
+    } else {
+        list.push(Run { text: title, box: rect(x, r.y, w, r.h), size, bold: op.bold, color: op.color })
+        x += w
+    }
+    for pair in [(op.tag.clone(), 12i32), (op.detail.clone(), 13i32)] {
+        let room = r.x + r.w - x - 12
+        if room < 16 || pair.0.is_empty() { continue }
+        let (sub, width) = fit(pair.0, room, pair.1, false, op.path && pair.1 == 13, measure)
+        x += 12
+        list.push(Run { text: sub, box: rect(x, r.y, width, r.h), size: pair.1, bold: false, color: op.secondary })
+        x += width
+    }
+    list
+}
+
+pub fn Rect.fit_image(box: Rect, width: i32, height: i32) -> Rect {
+    if width <= 0 || height <= 0 { return rect(0, 0, 0, 0) }
+    let k = std.num.min(box.w.to_f64() / width.to_f64(), box.h.to_f64() / height.to_f64())
+    let w = (width.to_f64() * k).to_i32()
+    let h = (height.to_f64() * k).to_i32()
+    rect(box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h)
+}

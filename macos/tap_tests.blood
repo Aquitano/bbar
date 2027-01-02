@@ -1,0 +1,36 @@
+namespace bbar
+
+test "right Command cycles assigned apps, passing ordinary shortcuts and releases" {
+    let t = MacTap { config: Workspaces { assignments: [("f", "Finder")] } }
+    assert !t.shortcut(12, 54, 0x100010, false, 1)
+    assert !t.shortcut(10, 8, 0x100010, false, 2)
+    assert !t.shortcut(11, 8, 0x100010, false, 3)
+    assert t.shortcut(10, 3, 0x100010, false, 4)
+    assert t.shortcut(10, 3, 0x100010, true, 5)
+    assert t.shortcut(11, 3, 0x100010, false, 6)
+    assert t.shortcut(10, 3, 0x100010, false, 7)
+    assert !t.shortcut(12, 54, 0, false, 8)
+    assert t.shortcut(11, 3, 0, false, 9)
+    assert !t.shortcut(10, 3, 0, false, 10)
+    assert t.pending.len() == 2 && t.pending[0].b == "f"
+    assert t.pending[0].generation == 0 && t.pending[1].generation == 1
+}
+
+test "a workspace leader times out, is single use and closes only the active stage" {
+    let t = MacTap { config: Workspaces { stages: [Stage { letter: "w", name: "Work" }], leader: "rightShift" } }
+    assert !t.shortcut(12, 57, 0x10000, false, 0)
+    assert t.shortcut(12, 60, 0x20000, false, 1)
+    assert t.shortcut(12, 60, 0, false, 2)
+    assert !t.shortcut(10, 13, 0, false, 3002)
+    assert t.shortcut(12, 60, 0x20000, false, 3010)
+    assert t.shortcut(10, 13, 0, false, 3011)
+    assert t.shortcut(11, 13, 0, false, 3012)
+    assert !t.shortcut(10, 27, 0, false, 3013)
+    assert t.shortcut(12, 60, 0x20000, false, 3014)
+    assert t.shortcut(10, 27, 0, false, 3015)
+    assert t.shortcut(11, 27, 0, false, 3016)
+    assert t.shortcut(12, 60, 0x20000, false, 3017)
+    assert !t.shortcut(10, 27, 0, false, 3018)
+    assert t.pending.len() == 2 && t.pending[0].a == "stage"
+    assert t.pending[1].a == "close" && t.pending[1].b == "w"
+}

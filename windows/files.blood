@@ -1,0 +1,83 @@
+/// blood-tree owns the index. Use its local, newline-delimited protocol
+/// directly so a query doesn't start another process or link an indexer.
+namespace bbar
+
+@derive(std.Json)
+priv struct FileMatch { path: str, flags: u16 }
+@derive(std.Json)
+priv struct FileList { rows: Vec<FileMatch> }
+@derive(std.Json)
+priv struct FileAnswer { Ok: FileList }
+
+pub fn tree_request(query: str) -> str {
+    "{\"Search\":{\"query\":${std.json.encode(query)},\"order\":{\"by\":\"modified\",\"is_descending\":true},\"limit\":300}}\n"
+}
+
+pub fn tree_results(data: [u8]) -> str {
+    let .Ok(answer) = try std.json.decode_bytes<FileAnswer>(data) else { return "" }
+    let list = ""
+    for row in answer.Ok.rows {
+        if row.path.is_empty() || !safe_field(row.path) { continue }
+        let n = row.path.len()
+        while n > 0 && row.path.byte(n - 1) == '\\' { n -= 1 }
+        list.push(row.path[0..n].clone())
+        if row.flags & 1 != 0 { list.push("\\") }
+        list.push("\n")
+    }
+    list
+}
+
+@target(os: "windows")
+pub shareable extern service Pipe {
+    fn open(@ptr name: [u16], access: u32, sharing: u32, security: u64, mode: u32, flags: u32, file: u64) -> u64 = "CreateFileW"
+    fn wait(@ptr name: [u16], ms: u32) -> i32 = "WaitNamedPipeW"
+    fn send(pipe: u64, @ptr data: [u8], count: u32, mut sent: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn peek(pipe: u64, buffer: u64, size: u32, read: u64, mut available: u32, left: u64) -> i32 = "PeekNamedPipe"
+    fn read(pipe: u64, @ptr mut data: [u8], size: u32, mut read: u32, overlapped: u64) -> i32 = "ReadFile"
+}
+
+pub fn win_files(paths: Paths, query: str) -> str needs { Pipe, WinJobs, std.sys.Clock } {
+    let request = std.bytes.of_str(tree_request(query))
+    if request.len() > 65536 { return "" }
+    let deadline = now_ms() + 2000
+    let name = wide(paths.pipe)
+    let pipe = std.u64.MAX
+    loop {
+        // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+        pipe = Pipe.open(name, 0xC0000000, 0, 0, 3, 0x110000, 0)
+        if pipe != std.u64.MAX { break }
+        if WinJobs.error() != 231 || now_ms() >= deadline {
+            return if paths.tree.is_empty() { "" } else { "?" }
+        }
+        let _ = Pipe.wait(name, 30)
+    }
+    defer { let _ = WinJobs.close(pipe) }
+    let sent = 0u32
+    if Pipe.send(pipe, request, request.len().to_u32(), mut sent, 0) == 0 || sent.to_u64() != request.len() { return "" }
+    let bytes: Vec<u8> = []
+    while now_ms() < deadline {
+        let available = 0u32
+        if Pipe.peek(pipe, 0, 0, 0, mut available, 0) == 0 { break }
+        if available == 0 { std.time.sleep(std.time.millis(1)); continue }
+        let start = bytes.len()
+        let end = start + available.to_u64()
+        if end > 8_388_608 { break }
+        bytes.resize_u8(end, 0)
+        let n = 0u32
+        if Pipe.read(pipe, mut bytes[start..end], available, mut n, 0) == 0 || n == 0 { break }
+        bytes.truncate(start + n.to_u64())
+        if bytes[bytes.len() - 1] == '\n' { return tree_results(bytes) }
+    }
+    ""
+}
+
+pub fn start_tree(paths: Paths, mode: str, folder: str) -> bool needs { Services } {
+    let indexed = std.sys.Fs.exists(paths.index) ?? false
+    if mode == "quiet" && (!indexed || Pipe.wait(wide(paths.pipe), 1) != 0 || WinJobs.error() == 121) { return true }
+    if paths.tree.is_empty() { return false }
+    let cmd = std.sys.command(paths.tree)
+    if mode == "usage" {
+        if !folder.is_empty() { std.sys.arg(mut cmd, folder) }
+    } else if indexed { std.sys.arg(mut cmd, "--background") }
+    launch(cmd)
+}

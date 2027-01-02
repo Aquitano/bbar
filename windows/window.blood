@@ -1,0 +1,227 @@
+/// Win32 owns focus, text editing, composition, the caret and the tray.
+/// The window procedure only paints a completed bitmap or posts messages.
+/// No mutable reference to the launcher crosses a reentrant Win32 call.
+namespace bbar
+
+pub layer Windows = { Desktop, Win, Draw, Registry, Clipboard }
+
+@repr(C) @derive(Copy)
+pub struct Point { x: i32 = 0, y: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Bounds { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct Monitor { size: u32 = 40, display: Bounds = Bounds {}, work: Bounds = Bounds {}, flags: u32 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct WindowClass {
+    size: u32 = 80
+    style: u32 = 0x20000
+    callback: u64
+    class_bytes: i32 = 0
+    window_bytes: i32 = 56
+    instance: u64
+    icon: u64
+    cursor: u64
+    background: u64 = 0
+    menu: u64 = 0
+    name: u64
+    small: u64 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Message {
+    window: u64 = 0
+    id: u32 = 0
+    wp: u64 = 0
+    lp: u64 = 0
+    time: u32 = 0
+    point: Point = Point {}
+    reserved: u32 = 0
+}
+
+@target(os: "windows")
+pub extern service Win {
+    @c_symbol("bbar_control") fn control() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
+    fn parent(hwnd: u64) -> u64 = "GetParent"
+    fn map(from_hwnd: u64, to_hwnd: u64, mut point: Point, count: u32) -> i32 = "MapWindowPoints"
+    fn add_label(hwnd: u64, id: u32, wp: u64, @ptr label: [u16]) -> i64 = "SendMessageW"
+    fn announce(event: u32, hwnd: u64, object: i32, child: i32) = "NotifyWinEvent"
+    @c_symbol("bbar_typist") fn typist() -> std.ffi.CFn<fn(i32, u64, u64) -> u64>
+    fn hook(kind: i32, callback: u64, module: u64, thread: u32) -> u64 = "SetWindowsHookExW"
+    fn unhook(hook: u64) -> i32 = "UnhookWindowsHookEx"
+    fn pass(hook: u64, code: i32, wp: u64, lp: u64) -> u64 = "CallNextHookEx"
+    fn layout(thread: u32) -> u64 = "GetKeyboardLayout"
+    fn unicode(vk: u32, scan: u32, @ptr state: [u8], @ptr mut text: [u16], count: i32, flags: u32, layout: u64) -> i32 = "ToUnicodeEx"
+    @c_symbol("bbar_editor") fn editor() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
+    fn subclass(hwnd: u64, callback: u64, id: u64, data: u64) -> i32 = "SetWindowSubclass"
+    fn original(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "DefSubclassProc"
+    fn bounds(hwnd: u64, mut r: Bounds) -> i32 = "GetClientRect"
+    @c_symbol("bbar_window") fn procedure() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn find(@ptr name: [u16], title: u64) -> u64 = "FindWindowW"
+    fn mutex(attributes: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn parameter(action: u32, param: u32, mut value: i32, flags: u32) -> i32 = "SystemParametersInfoW"
+    fn dpi_mode(mode: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn dpi(monitor: u64, kind: u32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor"
+    fn client(hwnd: u64, mut pt: Point) -> i32 = "ScreenToClient"
+    fn mouse(mut pt: Point) -> i32 = "GetCursorPos"
+    fn screen(move pt: Point, flags: u32) -> u64 = "MonitorFromPoint"
+    fn info(monitor: u64, mut data: Monitor) -> i32 = "GetMonitorInfoW"
+    fn cursor(instance: u64, id: u64) -> u64 = "LoadCursorW"
+    fn icon(instance: u64, id: u64) -> u64 = "LoadIconW"
+    fn register(cls: WindowClass) -> u16 = "RegisterClassExW"
+    fn window(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn set(hwnd: u64, slot: i32, value: u64) -> u64 = "SetWindowLongPtrW"
+    fn get(hwnd: u64, slot: i32) -> u64 = "GetWindowLongPtrW"
+    fn position(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn show(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn front(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn focus(hwnd: u64) -> u64 = "SetFocus"
+    fn focused() -> u64 = "GetFocus"
+    fn invalidate(hwnd: u64, area: u64, clear: i32) -> i32 = "InvalidateRect"
+    fn update(hwnd: u64) -> i32 = "UpdateWindow"
+    fn def(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "DefWindowProcW"
+    fn send(hwnd: u64, id: u32, wp: u64, lp: u64) -> u64 = "SendMessageW"
+    fn peek(mut msg: Message, window: u64, first: u32, last: u32, flags: u32) -> i32 = "PeekMessageW"
+    fn wait(count: u32, handles: u64, ms: u32, mask: u32, flags: u32) -> u32 = "MsgWaitForMultipleObjectsEx"
+    fn translate(msg: Message) -> i32 = "TranslateMessage"
+    fn dispatch(msg: Message) -> u64 = "DispatchMessageW"
+    fn begin(hwnd: u64, @ptr mut state: [u8]) -> u64 = "BeginPaint"
+    fn end(hwnd: u64, @ptr state: [u8]) -> i32 = "EndPaint"
+    fn set_text(hwnd: u64, @ptr text: [u16]) -> i32 = "SetWindowTextW"
+    fn text_len(hwnd: u64) -> i32 = "GetWindowTextLengthW"
+    fn hotkey(hwnd: u64, index: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey"
+    fn release(hwnd: u64, index: i32) -> i32 = "UnregisterHotKey"
+    fn down(vk: i32) -> i16 = "GetKeyState"
+    fn vk(c: u16) -> i16 = "VkKeyScanW"
+    fn letter(vk: u32, mode: u32) -> u32 = "MapVirtualKeyW"
+    fn menu() -> u64 = "CreatePopupMenu"
+    fn append(menu: u64, flags: u32, id: u64, @ptr title: [u16]) -> i32 = "AppendMenuW"
+    fn popup(menu: u64, flags: u32, x: i32, y: i32, n: i32, hwnd: u64, r: u64) -> u32 = "TrackPopupMenu"
+    fn close_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn tray(action: u32, @ptr data: [u8]) -> i32 = "Shell_NotifyIconW"
+    fn broadcast(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW"
+    fn attribute(hwnd: u64, id: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn corners(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> u64 = "CreateRoundRectRgn"
+    fn clip(hwnd: u64, shape: u64, redraw: i32) -> i32 = "SetWindowRgn"
+    fn locale(name: u64, what: u32, @ptr mut buf: [u16], size: i32) -> i32 = "GetLocaleInfoEx"
+}
+
+pub fn wide(text: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(text) }
+
+pub fn wide_text(chars: [u16]) -> str {
+    let n = 0u64
+    while n < chars.len() && chars[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_lossy(chars[0..n])
+}
+
+pub fn win_text(window: u64, size: u64 = 512) -> str needs { WinJobs } {
+    let chars = Vec.filled(size + 1, 0u16)
+    let n = WinJobs.text(window, mut chars, (size + 1).to_i32())
+    if n <= 0 { "" } else { std.utf16.utf16_to_utf8_lossy(chars[0..n.to_u64()]) }
+}
+
+pub fn locale(what: u32) -> str needs { Win } {
+    let buf = [0u16; 64]
+    if Win.locale(0, what, mut buf, 64) > 0 { wide_text(buf) } else { "" }
+}
+
+pub const WAKE: u32 = 0x8001
+pub const EDITED: u32 = 0x8002
+pub const HIDE: u32 = 0x8003
+pub const REOPEN: u32 = 0x8004
+pub const TRAY: u32 = 0x8005
+pub const REFRESH: u32 = 0x8006
+pub const QUIT: u32 = 0x8007
+pub const CLIPBOARD: u32 = 0x8008
+
+/// Extra bytes on our class, never on a stock EDIT window.
+pub const SURFACE: i32 = 0
+pub const FOREGROUND: i32 = 8
+pub const BACKGROUND: i32 = 16
+pub const BRUSH: i32 = 24
+pub const TASKBAR: i32 = 32
+pub const SAMPLES: i32 = 48
+
+/// Accessible controls are native children. Their visible portions have to
+/// sample the same pixels as the parent, including the scale and the origin.
+pub fn present(parent: u64, hwnd: u64, dc: u64) needs { Win, Draw } {
+    let buffer = Win.get(parent, SURFACE)
+    if dc == 0 || buffer == 0 { return }
+    let r = Bounds {}
+    let _ = Win.bounds(hwnd, mut r)
+    let p = Point {}
+    if parent != hwnd { let _ = Win.map(hwnd, parent, mut p, 1) }
+    if Win.get(parent, SAMPLES) == 2 {
+        let _ = Draw.filter(dc, 4)
+        let _ = Draw.origin(dc, 0, 0, 0)
+        let _ = Draw.stretch(dc, 0, 0, r.right, r.bottom, buffer, p.x * 2, p.y * 2, r.right * 2, r.bottom * 2, 0x00CC0020)
+    } else { let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, buffer, p.x, p.y, 0x00CC0020) }
+}
+
+@target(os: "windows")
+@c_fn("bbar_window")
+pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
+    provide { Win, WinJobs, Draw } {
+        if msg >= 0xC000 && msg.to_u64() == Win.get(hwnd, TASKBAR) {
+            let _ = WinJobs.post(hwnd, TRAY, 0, 0)
+            return 0
+        }
+        if msg == 0x3D { let _ = WinJobs.post(hwnd, ACCESS, 0, 0) }
+        let event: u32 = match msg {
+            0x000F => {
+                let state = [0u8; 80]
+                let dc = Win.begin(hwnd, mut state)
+                present(hwnd, hwnd, dc)
+                let _ = Win.end(hwnd, state)
+                return 0
+            }
+            0x0014 => return 1
+            0x0133 | 0x0138 => {
+                let _ = Draw.text_color(wp, Win.get(hwnd, FOREGROUND).to_u32())
+                let _ = Draw.back_color(wp, Win.get(hwnd, BACKGROUND).to_u32())
+                return Win.get(hwnd, BRUSH)
+            }
+            0x0111 if wp >> 16 == 0x300 => EDITED
+            0x0006 if (wp & 0xFFFF) == 0 => HIDE
+            0x0010 => { let _ = WinJobs.post(hwnd, HIDE, 1, 0); return 0 }
+            0x0016 if wp != 0 => QUIT
+            0x001A | 0x031A | 0x02E0 => REFRESH
+            0x031D => CLIPBOARD
+            REOPEN | TRAY => msg
+            _ => return Win.def(hwnd, msg, wp, lp)
+        }
+        let _ = WinJobs.post(hwnd, event, wp, lp)
+        0
+    }
+}
+
+/// A stock cue banner is missing without visual styles and is almost
+/// invisible in dark mode. Leave composition, selection and caret to EDIT.
+@target(os: "windows")
+@c_fn("bbar_editor")
+pub fn editor_proc(edit: u64, msg: u32, wp: u64, lp: u64, _id: u64, handle: u64) -> u64 {
+    provide { Win, WinJobs, Draw } {
+        if msg == 0x3D { let _ = WinJobs.post(Win.parent(edit), ACCESS, 0, 0) }
+        if msg == 0x82 { let _ = std.hot.try_box_drop<(str, u32)>(handle) }
+        let result = Win.original(edit, msg, wp, lp)
+        if msg != 15 || Win.text_len(edit) != 0 { return result }
+        let .Some(hint) = std.hot.try_with_box<(str, u32), (str, u32)>(handle, { item => item.clone() }) else { return result }
+        let dc = Draw.dc(edit)
+        let font = Win.send(edit, 0x31, 0, 0)
+        let old = Draw.select(dc, font)
+        let _ = Draw.back_mode(dc, 1)
+        let _ = Draw.text_color(dc, hint.1)
+        let r = Bounds {}
+        let _ = Win.bounds(edit, mut r)
+        r.left += 1
+        let _ = Draw.text(dc, wide(hint.0), -1, mut r, 0x820)
+        let _ = Draw.select(dc, old)
+        let _ = Draw.release(edit, dc)
+        result
+    }
+}

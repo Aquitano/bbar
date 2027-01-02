@@ -73,8 +73,9 @@ pub fn Snippets.rows(s: Snippets, typed: str) -> Vec<Row> {
     out
 }
 
-/// Follows what is typed in other programs, and only remembers the last word.
-pub struct Typist { priv snippets: Vec<Snippet>, priv word: str }
+/// Retain only a possible keyword. For ordinary words a length is enough to
+/// know whether Backspace has taken the user to the beginning of a word.
+pub struct Typist { priv snippets: Vec<Snippet>, priv word: str, priv other: u64 = 0 }
 
 pub struct Expansion {
     /// How many letters stand there and have to go.
@@ -84,31 +85,34 @@ pub struct Expansion {
 
 pub fn Typist.new() -> Typist { Typist { snippets: [], word: "" } }
 
-pub fn Typist.learn(mut t: Typist, text: str) { t.snippets = snippets_of(text); t.word = "" }
+pub fn Typist.learn(mut t: Typist, text: str) { t.snippets = snippets_of(text); t.word = ""; t.other = 0 }
 
 /// Takes in a letter, `\b` for Backspace, or nothing for whatever moves the caret.
 ///
 /// The keyword only counts once a space follows. `"name": 1` is something that programmers type all day.
 pub fn Typist.key(mut t: Typist, key: str) -> Option<Expansion> {
     if key == "\x08" {
+        if t.other != 0 { t.other -= 1; return .None }
         if !t.word.is_empty() { t.word = t.word[0..t.word.floor_char_boundary(t.word.len() - 1)].clone() }
         return .None
     }
     if key == " " {
-        let word = t.word.clone()
-        t.word = ""
+        let word = std.mem.take(mut t.word)
+        if t.other > 0 { t.other = 0; return .None }
         if !word.starts_with(TRIGGER) { return .None }
         for snippet in t.snippets {
             if word[1..word.len()] == snippet.keyword { return .Some(Expansion { letters: letters(word), text: snippet.text.clone() }) }
         }
         return .None
     }
-    if key.is_empty() || key.byte(0) < 32 { t.word = "" } else { t.word.push(key) }
+    if key.is_empty() || key.byte(0) < 32 { t.word = ""; t.other = 0 }
+    else if t.other != 0 || t.word.is_empty() && key != TRIGGER || t.word.len() + key.len() > 41 { t.other += 1 }
+    else { t.word.push(key) }
     .None
 }
 
 pub fn snippets() -> Plugin {
-    Plugin { name: "snippets", title: "Snippets", about: "Save text you type often and paste it with a keyword.", icon: "snippet", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
+    Plugin { name: "snippets", title: "Snippets", about: "write a text with $TRIGGER and a keyword anywhere", icon: "snippet", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
 }
 
 priv fn on_start(mut b: Bar, event: str, _: str, _: u64) { if event == "start" || event == "settings" { b.teach() } }

@@ -16,7 +16,7 @@ pub fn Bar.set_apps(mut b: Bar, list: str) {
     for line in list.lines() {
         let parts = line.split("\t")
         if parts.len() != 3 || is_clutter(parts[1], parts[2]) { continue }
-        b.apps.push(Item { kind: if parts[2].is_empty() { "store" } else { "app" }, id: parts[0].clone(), name: parts[1].clone(), detail: "", target: parts[2].clone(), words: "", icon: "" })
+        b.apps.push(Item { kind: if parts[2].is_empty() { "store" } else { "app" }, id: parts[0].clone(), name: parts[1].clone(), detail: "", words: "", icon: "" })
     }
     b.apps.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
 }

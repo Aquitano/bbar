@@ -18,7 +18,7 @@ pub struct Answer {
 }
 
 pub fn answers() -> Plugin {
-    Plugin { name: "answers", title: "Answers", about: "Calculate, convert units or check the time in another city.", icon: "text", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
+    Plugin { name: "answers", title: "Answers", about: "sums, units, money, dates, times, colours, passwords and tokens", icon: "text", rows: answer_rows, actions: answer_actions, act: act_on_answer, on: on_rates, ..idle() }
 }
 
 priv fn answer_rows(mut b: Bar, a: Ask) -> Vec<Row> {

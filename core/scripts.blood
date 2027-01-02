@@ -103,7 +103,7 @@ pub fn Scripts.find(m: Scripts, file: str) -> Option<Script> {
 pub fn Script.item(s: Script) -> Item { Item { kind: "script", id: s.file.clone(), name: s.title.clone(), detail: s.file.clone(), words: std.text.lower(s.file), icon: "terminal" } }
 
 pub fn scripts() -> Plugin {
-    Plugin { name: "scripts", title: "Your Own Commands", about: "Run your own scripts by name or with a hotkey.", icon: "terminal", hint: "What the command wrote", commands: script_commands, rows: script_rows, actions: script_actions, act: act_on_script, preview: script_preview, on: on_script, ..idle() }
+    Plugin { name: "scripts", title: "Your Own Commands", about: "scripts in the commands folder", icon: "terminal", hint: "What the command wrote", commands: script_commands, rows: script_rows, actions: script_actions, act: act_on_script, preview: script_preview, on: on_script, ..idle() }
 }
 
 priv fn script_commands() -> Vec<Item> { [command(FOLDER, "Open Commands Folder", "bbar", "folder", "scripts own add")] }

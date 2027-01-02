@@ -1,0 +1,187 @@
+namespace bbar
+
+pub fn mac_color(c: u32, opacity: f64 = 1.0) -> Obj needs { Kit } {
+    Kit.color(Kit.color_type(), ((c >> 16) & 255).to_f64() / 255.0, ((c >> 8) & 255).to_f64() / 255.0,
+        (c & 255).to_f64() / 255.0, opacity)
+}
+
+pub fn mac_font(size: i32, bold: bool) -> Obj needs { Kit, Cocoa } {
+    let name = if !bold { "Inter-Regular" } else if size >= 20 { "Inter-SemiBold" } else { "Inter-Medium" }
+    let font = Kit.named_font(Kit.font_type(), ns(name), size.to_f64())
+    if font != 0 { return obj(font) }
+    Kit.system_font(Kit.font_type(), size.to_f64(), if bold { 0.23 } else { 0.0 })
+}
+
+pub fn attributes(size: i32, bold: bool, color: u32) -> Obj needs { Kit, Cocoa } {
+    let attributes = Cocoa.dictionary(Cocoa.dictionary_type())
+    Cocoa.set(attributes, mac_font(size, bold), ns("NSFont"))
+    Cocoa.set(attributes, mac_color(color), ns("NSColor"))
+    attributes
+}
+
+pub fn mac_width(text: str, size: i32, bold: bool) -> i32 needs { Kit, Cocoa } {
+    (Kit.measure(ns(text), attributes(size, bold, 0)).w + 0.5).to_i32()
+}
+
+priv fn mac_label(op: Ink) needs { Kit, Cocoa } {
+    let runs = op.runs { text, size, bold => mac_width(text, size, bold) }
+    for run in runs {
+        let attr = attributes(run.size, run.bold, run.color)
+        let text = ns(run.text)
+        let height = Kit.measure(text, attr).h
+        let r = run.box
+        Kit.text_at(text, MPoint { x: r.x.to_f64(), y: r.y.to_f64() + (r.h.to_f64() - height) / 2.0 }, attr)
+    }
+}
+
+priv fn mac_fill(r: Rect, color: u32, radius: i32, opacity: f64 = 1.0) needs { Kit } {
+    Kit.fill(mac_color(color, opacity))
+    Kit.paint_path(Kit.rounded(Kit.path_type(), ns_rect(r), radius.to_f64(), radius.to_f64()))
+}
+
+/// Create one retained NSImage at the display's backing scale. The image
+/// keeps its provider, which owns a copy of the straight RGBA pixels.
+pub fn mac_glyph(name: str, color: u32, points: i32, scale: f64) -> u64 needs { Kit, Cocoa } {
+    let side = (points.to_f64() * scale).to_u64()
+    mac_raster(glyph_pixels(name, color, side), points, side)
+}
+
+priv fn mac_raster(pixels: [u8], points: i32, side: u64) -> u64 needs { Kit, Cocoa } {
+    if side == 0 || pixels.len() != side * side * 4 { return 0 }
+    let provider = Kit.provider(ns_data(pixels))
+    if provider == 0 { return 0 }
+    defer Cocoa.release(provider)
+    let space = Kit.rgb()
+    if space == 0 { return 0 }
+    defer Cocoa.release(space)
+    let image = Kit.cg_image(side, side, 8, 32, side * 4, space, 3, provider, 0, true, 0)
+    if image == 0 { return 0 }
+    defer Cocoa.release(image)
+    let size = MSize { w: points.to_f64(), h: points.to_f64() }
+    Kit.image_from_cg(Cocoa.alloc(Kit.image_type()), image, size).id()
+}
+
+pub struct MacIcon { name: str, image: u64, color: u32 = 0, side: i32 = 0 }
+
+pub struct MacCanvas {
+    frame: Option<Frame> = .None
+    icons: Vec<MacIcon> = []
+    scale: f64 = 2.0
+    preview: u64 = 0
+    shadow: u64 = 0
+    name: str = ""
+    width: i32 = 0
+    height: i32 = 0
+}
+
+pub fn MacCanvas.close(mut c: MacCanvas) needs { Cocoa } {
+    for icon in c.icons { if icon.image != 0 { Cocoa.drop(obj(icon.image)) } }
+    if c.preview != 0 { Cocoa.drop(obj(c.preview)) }
+    if c.shadow != 0 { Cocoa.drop(obj(c.shadow)) }
+    c = MacCanvas {}
+}
+
+pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Kit, Cocoa } {
+    for icon in mut c.icons {
+        if icon.side == 0 && icon.name == result.a && icon.image == 0 && result.generation == (24.0 * c.scale).to_u64() {
+            icon.image = if result.bytes.is_empty() { result.target } else { mac_raster(result.bytes, 24, result.generation) }
+            return true
+        }
+    }
+    if result.target != 0 { Cocoa.drop(obj(result.target)) }
+    false
+}
+
+pub fn MacCanvas.prepare(mut c: MacCanvas, move frame: Frame, scale: f64, l: Launcher, jobs: Jobs) needs { Kit, Cocoa } {
+    if scale != c.scale { c.close(); c.scale = scale }
+    if frame.actions && c.shadow == 0 { c.shadow = mac_raster(shadow_mask(), MASK, MASK.to_u64()) }
+    if c.icons.len() >= 192 {
+        let old = std.mem.take(mut c.icons)
+        std.Vec.drain_with(move old, { move icon =>
+            if icon.side != 0 || frame.shows_icon(icon.name) { c.icons.push(move icon) }
+            else if icon.image != 0 { Cocoa.drop(obj(icon.image)) }
+        })
+    }
+    for op in frame.ops {
+        if op.kind != .Icon && op.kind != .Glyph { continue }
+        let side = if op.kind == .Icon { 0 } else { op.box.w }
+        let known = false
+        for icon in c.icons {
+            if icon.name == op.text && icon.side == side && (side == 0 || icon.color == op.color) { known = true; break }
+        }
+        if known { continue }
+        if side > 0 {
+            let image = mac_glyph(op.text, op.color, side, c.scale)
+            c.icons.push(MacIcon { name: op.text.clone(), image, color: op.color, side })
+        } else {
+            c.icons.push(MacIcon { name: op.text.clone(), image: 0 })
+            let _ = jobs.submit(Effect { name: "icon", a: op.text.clone(), generation: (24.0 * scale).to_u64() })
+        }
+    }
+    if c.name != l.image && c.preview != 0 { Cocoa.drop(obj(c.preview)); c.preview = 0 }
+    if c.preview == 0 && png_size(l.picture) is .Some(size) {
+        c.preview = Kit.image_from_data(Cocoa.alloc(Kit.image_type()), ns_data(l.picture))
+        c.width = size.0
+        c.height = size.1
+        c.name = l.image.clone()
+    }
+    c.frame = .Some(move frame)
+}
+
+priv fn MacCanvas.draw(c: MacCanvas) needs { Kit, Cocoa } {
+    let .Some(frame) = c.frame else { return }
+    for op in frame.ops {
+        match op.kind {
+            .Clip => {
+                Kit.save_state(Kit.graphics_type())
+                Kit.clip_path(Kit.rounded(Kit.path_type(), ns_rect(op.box), 0.0, 0.0))
+            }
+            .Unclip => Kit.restore_state(Kit.graphics_type())
+            .Fill => mac_fill(op.box, op.color, op.radius, if op.box == rect(0, 0, WIDTH, HEIGHT) { 0.72 } else { 1.0 })
+            .Shadow => if c.shadow != 0 {
+                card_shadow(op.box, { source, dest =>
+                    let from_rect = rect(source.x, MASK - source.y - source.h, source.w, source.h)
+                    Kit.paint_image(obj(c.shadow), ns_rect(dest), ns_rect(from_rect), 2, 1.0, true, 0)
+                })
+            }
+            .Shade => mac_fill(op.box, 0, 0, op.color.to_f64() / 255.0)
+            .Text => mac_label(op)
+            .Icon | .Glyph => {
+                let found = false
+                for icon in c.icons {
+                    if icon.name != op.text || icon.image == 0 { continue }
+                    if op.kind == .Icon && icon.side != 0 { continue }
+                    if op.kind == .Glyph && (icon.side != op.box.w || icon.color != op.color) { continue }
+                    Kit.paint_image(obj(icon.image), ns_rect(op.box), MRect {}, 2, 1.0, true, 0)
+                    found = true
+                    break
+                }
+                if !found && op.kind == .Icon {
+                    mac_fill(op.box, op.secondary, 5)
+                    mac_label(Ink { kind: .Text, box: op.box, text: op.detail.clone(), bold: true, color: op.color, align: .Center })
+                }
+            }
+            .Image => if c.preview != 0 {
+                Kit.paint_image(obj(c.preview), ns_rect(op.box.fit_image(c.width, c.height)), MRect {}, 2, 1.0, true, 0)
+            }
+        }
+    }
+}
+
+pub fn associated(o: u64) -> u64 needs { Kit } {
+    let p = Kit.lookup(o, o)
+    if p == 0 { 0 } else { Kit.raw(obj(p)) }
+}
+
+pub fn attach(o: Obj, id: u64) needs { Kit, Cocoa } {
+    Kit.attach(o, o.id(), Cocoa.handle(Cocoa.number_type(), id), 1)
+}
+
+@target(os: "macos")
+@c_fn("bbar_draw")
+pub fn mac_draw(view: u64, _sel: u64, move _dirty: MRect) {
+    provide { std.Unsafe, Kit, Cocoa } {
+        let id = associated(view)
+        let _ = std.hot.try_with_box<MacCanvas, bool>(id, { c => c.draw(); true })
+    }
+}

@@ -50,10 +50,9 @@ test "a hotkey does not teach what stands in the field" {
 
 test "a cleared history is gone from its view, too" {
     let s = session()
-    let _ = play(mut s, [("typed", "clear clipboard")])
-    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
-    let _ = play(mut s, [("clip", "text\tEditor\nsecret"), ("typed", "clipboard history"), ("key", "enter"), ("fired", "ctrl+alt+x"), ("key", "enter")])
-    assert s.view_name == "clips" && s.rows.is_empty()
+    give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
+    let _ = play(mut s, [("clip", "text\tEditor\nsecret"), ("typed", "clipboard history"), ("key", "enter"), ("fired", "ctrl+alt+x")])
+    assert s.rows.is_empty()
 }
 
 test "after a week away the window opens without the old history" {

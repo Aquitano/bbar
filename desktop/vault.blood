@@ -1,0 +1,151 @@
+/// One worker owns the key and serializes history, image and settings writes.
+/// A failed read never authorizes replacing the file. Only an explicit clear
+/// can discard it. Timeouts on the worker retry a clear blocked by a file lock.
+namespace bbar
+
+pub struct Vault {
+    folder: str
+    cipher: Cipher = Cipher {}
+    removing: Vec<str> = []
+    unsaved: Option<Effect> = .None
+}
+
+pub fn image_name(name: str) -> bool {
+    if name.len() != 16 { return false }
+    for i in 0..16u64 { if !std.text.is_ascii_hexdigit(name.byte(i)) { return false } }
+    true
+}
+
+/// Interrupted writes from the old launcher and Fs.write_durable.
+priv fn staging_file(name: str) -> bool {
+    if name.ends_with(".new") {
+        return name == "history.new" || image_name(name[0..name.len() - 4].clone())
+    }
+    if !name.starts_with(".") { return false }
+    let parts = name.split(".blood-tmp-")
+    if parts.len() != 2 || parts[0].is_empty() { return false }
+    if parts[0] != ".history" && !image_name(parts[0][1..parts[0].len()].clone()) { return false }
+    let ids = parts[1].split("-")
+    if ids.len() != 2 { return false }
+    for id in ids {
+        if id.is_empty() { return false }
+        for i in 0..id.len() { if !std.text.is_ascii_digit(id.byte(i)) { return false } }
+    }
+    true
+}
+
+priv fn Vault.write(mut v: Vault, name: str, data: [u8]) -> bool needs { Secrets, std.sys.Fs } {
+    let .Some(sealed) = v.cipher.crypt(data, true) else { return false }
+    if !(try std.sys.Fs.write_durable(std.path.join(v.folder, name), sealed, .Stable)).is_ok() { return false }
+    // A replacement may have the same name as a previously locked file.
+    v.removing.retain({ old => old != name })
+    true
+}
+
+priv fn Vault.history(mut v: Vault) -> Option<str> needs { Secrets, std.sys.Fs } {
+    let path = std.path.join(v.folder, "history")
+    match try std.sys.Fs.read(path) {
+        .Err(e) => if e.kind == .NotFound { .Some("") } else { .None }
+        .Ok(bytes) => {
+            let .Some(plain) = v.cipher.crypt(bytes, false) else { return .None }
+            (try std.text.from_utf8(plain)).ok()
+        }
+    }
+}
+
+priv fn remove_if_present(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.remove(path) { .Ok(_) => true, .Err(e) => e.kind == .NotFound }
+}
+
+priv fn Vault.remove(mut v: Vault, name: str) needs { std.sys.Fs } {
+    if !remove_if_present(std.path.join(v.folder, name)) && !v.removing.contains(name) { v.removing.push(name.clone()) }
+}
+
+pub fn Vault.clear(mut v: Vault) needs { std.sys.Fs } {
+    v.unsaved = .None
+    v.remove("history")
+    v.remove("history.broken")
+    let .Ok(entries) = try std.sys.Fs.list(v.folder) else { return }
+    for entry in entries {
+        if image_name(entry.name) || staging_file(entry.name) { v.remove(entry.name) }
+    }
+}
+
+/// Report only the first failed write and the eventual recovery. A retry
+/// always uses the newest snapshot, including any pins or removals.
+priv fn Vault.persist(mut v: Vault, move job: Effect, waiting: bool) -> Effect needs { std.sys.Fs, Secrets } {
+    let generation = job.generation
+    if v.write("history", std.bytes.of_str(job.a)) {
+        v.unsaved = .None
+        if waiting { return Effect { name: "history-saved", generation } }
+    } else {
+        v.unsaved = .Some(move job)
+        if !waiting { return Effect { name: "history-unsaved", generation } }
+    }
+    Effect { name: "" }
+}
+
+pub fn Vault.retry(mut v: Vault) -> Effect needs { std.sys.Fs, Secrets } {
+    let names = std.mem.take(mut v.removing)
+    for name in names { v.remove(name) }
+    if std.mem.take(mut v.unsaved) is .Some(job) { return v.persist(move job, true) }
+    Effect { name: "" }
+}
+
+/// A crash can leave an image without a row. Never guess which files are
+/// pinned if history could not be decrypted.
+priv fn Vault.prune(v: Vault, history: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(entries) = try std.sys.Fs.list(v.folder) else { return }
+    let before = std.sys.Clock.wall().ns - 8 * 86400 * 1_000_000_000
+    for entry in entries {
+        let unused = image_name(entry.name) && !history.contains("\t${entry.name} ")
+        if !unused && entry.name != "history.broken" && !staging_file(entry.name) { continue }
+        let path = std.path.join(v.folder, entry.name)
+        let .Ok(info) = try std.sys.Fs.stat(path) else { continue }
+        if info.modified.ns < before { let _ = remove_if_present(path) }
+    }
+}
+
+pub fn Vault.run(mut v: Vault, move job: Effect) -> Effect needs { Secrets, std.sys.Fs, std.sys.Clock } {
+    match job.name {
+        "save" => {
+            if !save_text(job.a, job.b) { return failed("This could not be saved, so bbar forgets it when it ends") }
+        }
+        "load" => {
+            if v.removing.contains("history") { return Effect { name: "locked", generation: job.generation } }
+            let .Some(history) = v.history() else { return Effect { name: "locked", generation: job.generation } }
+            v.prune(history)
+            return Effect { name: "clips", a: move history, generation: job.generation }
+        }
+        "forget" => {
+            v.clear()
+            if !v.removing.is_empty() { return failed("A clipboard file is in use. bbar will retry the clear") }
+        }
+        "retry" => return v.retry()
+        "keep" => { let waiting = v.unsaved.is_some(); return v.persist(move job, waiting) }
+        "drop" => {
+            if image_name(job.a) { v.remove(job.a) }
+        }
+        "capture" => {
+            let hash = std.enc.hex_32(std.hash.blake3(job.bytes))
+            let name = hash[0..16].clone()
+            if v.write(name, job.bytes) {
+                return Effect { name: "clip", a: "image\t${job.a}\n$name ${job.b}", generation: job.generation }
+            }
+        }
+        "preview" | "put" => {
+            let name = if job.name == "put" { job.c.clone() } else { job.a.clone() }
+            if image_name(name) {
+                if (try std.sys.Fs.read(std.path.join(v.folder, name))) is .Ok(bytes) {
+                    if v.cipher.crypt(bytes, false) is .Some(plain) {
+                        job.bytes = move plain
+                        return move job
+                    }
+                }
+            }
+            if job.name == "put" { return failed("The clipboard image could not be read") }
+        }
+        _ => ()
+    }
+    Effect { name: "" }
+}

@@ -1,0 +1,24 @@
+/// Stable text snapshots for the core tests. The desktop reads Session directly.
+namespace bbar
+
+pub fn Session.model(s: Session) -> str {
+    let (is_open, chosen) = match s.panel { .Some(p) => ("1", p.at), .None => ("0", 0u64) }
+    let flag = if s.is_error { "1" } else { "0" }
+    let main = if s.rows.get_view(s.at) is .Some(r) { s.actions_for(r)[0].title.clone() } else { "" }
+    let back = if s.prompt.is_some() || !s.view_name.is_empty() { "1" } else { "0" }
+    let out = "${s.at}\t$is_open\t$chosen\t$flag\t${s.notice}\t${s.hint()}\t$main\t${s.bar.usage.hotkey}\t${if s.is_normal && s.prompt.is_none() { "NORMAL" } else { "" }}\t${s.nothing()}\t$back\n"
+    for r in s.rows { out.push("row\t${r.section}\t${r.kind}\t${r.icon}\t${r.id}\t${r.title}\t${r.detail}\t${r.left}\t${r.right}\t${r.tag}\n") }
+    if s.panel is .Some(p) {
+        for a in p.actions { out.push("action\t${a.title}\t${a.icon}\t${a.keys}\n") }
+    }
+    // Only a view of its own has room for it.
+    if !s.view_name.is_empty() && s.prompt.is_none() && s.rows.get_view(s.at) is .Some(r) {
+        if s.bar.preview_of(r) is .Some(p) {
+            // Nobody reads more than this beside a list.
+            let body = p.body[0..p.body.floor_char_boundary(std.num.min(p.body.len(), 6000))].clone()
+            out.push("preview\t${p.kind}\t${escape(body)}\n")
+            for f in p.facts { out.push("fact\t${f.0}\t${escape(f.1)}\n") }
+        }
+    }
+    out
+}

@@ -29,12 +29,6 @@ pub struct Name {
 /// Something that stays out of the list.
 pub struct Hidden { pub kind: str, pub id: str, pub title: str }
 
-/// What a short name or a hotkey opens.
-pub fn Usage.row_of_name(u: Usage, word: str, is_key: bool) -> Option<Row> {
-    for n in u.names { if n.word == word && n.is_key == is_key { return .Some(Row { section: "", kind: n.kind.clone(), icon: "", id: n.id.clone(), title: n.title.clone(), detail: "" }) } }
-    .None
-}
-
 pub fn Name.is_alias(n: Name) -> bool { !n.is_key }
 
 /// Raycast has Alt+Space, and both should run while someone compares them.

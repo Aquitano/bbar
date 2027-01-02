@@ -1,0 +1,37 @@
+namespace bbar
+
+test "saving a stage keeps an existing assignment, documents, settings and unknown fields" {
+    let source = r#"{"assignments":{"F":"Finder","bad":"bad","b":"Broken\nName"},"stages":[{"letter":"A","apps":[{"app":"Terminal","open":["~/notes"]}]}],"stagesLeader":"rightShift","mouseFollowsFocus":true,"launchIfNotRunning":false,"extra":42}"#
+    let updated = add_stage(source, ["/Applications/Code.app"]) ?? ""
+    let .Some(w) = workspaces_from(updated) else { assert false; return }
+    assert w.snapshot() == "app\tf\tFinder\nstage\ta\tStage A\nstage\tb\tSaved Workspace\n"
+    assert w.stages[0].apps[0].open[0] == "~/notes"
+    assert w.stages[1].apps[0].app == "/Applications/Code.app"
+    assert !w.launch && w.follows && w.leader == "rightShift"
+    assert updated.contains("42")
+    assert add_stage("not JSON", ["TextEdit"]).is_none()
+}
+
+test "the old workspace file migrates once and never replaces an existing bbar file" {
+    provide { std.sys.MemFs } {
+        let paths = Paths { home: "home", workspace: "workspace.json", folder: "", program: "", system: "" }
+        let _ = try std.sys.Fs.make_dir_all("home/.config/starboard")
+        let _ = try std.sys.write_text("home/.config/starboard/config.json", r#"{"assignments":{"E":"Editor"}}"#)
+        assert Workspaces.load(paths).snapshot() == "app\te\tEditor\n"
+        assert std.sys.Fs.exists("workspace.json") ?? false
+        let _ = try std.sys.write_text("workspace.json", "{}")
+        assert Workspaces.load(paths).snapshot().is_empty()
+    }
+}
+
+test "Spotlight metacharacters stay literal and application paths round trip" {
+    let q = spotlight_expression("my* \"file\"?")
+    assert q.contains("my\\**") && q.contains("\\\"file\\\"\\?*")
+    assert mac_named("/Users/me", "shell:AppsFolder\\/Applications/Notes.app") == "/Applications/Notes.app"
+    assert app_around("/Applications/Notes.app/Contents/MacOS/Notes") == "/Applications/Notes.app"
+}
+
+test "ports are disambiguated by process and duplicate IPv4 and IPv6 records collapse" {
+    let ports = listeners("p12\nn127.0.0.1:8080\nn[::1]:8080\np42\nn*:8080\nn*:65537\n")
+    assert ports.len() == 2 && ports[0] == (12, 8080) && ports[1] == (42, 8080)
+}

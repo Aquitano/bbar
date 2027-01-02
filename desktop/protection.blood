@@ -1,0 +1,101 @@
+/// Keep the same on-disk formats as 0.2. DPAPI owns the entire Windows blob.
+/// On macOS the login Keychain holds one 32-byte key. CommonCrypto writes
+/// AES-GCM with a 12-byte nonce before the ciphertext and a 16-byte tag after.
+namespace bbar
+
+pub layer Secrets = { Memory, DPAPI, Keychain, std.sys.Random }
+
+@repr(C) @derive(Copy)
+pub struct DataBlob { size: u32 = 0, data: u64 = 0 }
+
+@target(os: "windows")
+pub shareable extern service DPAPI {
+    fn alloc(flags: u32, n: u64) -> u64 = "LocalAlloc"
+    fn free(p: u64) -> u64 = "LocalFree"
+    fn seal(src: DataBlob, label: u64, extra: u64, reserved: u64, prompt: u64, flags: u32, mut dst: DataBlob) -> i32 = "CryptProtectData"
+    fn open(src: DataBlob, label: u64, extra: u64, reserved: u64, prompt: u64, flags: u32, mut dst: DataBlob) -> i32 = "CryptUnprotectData"
+}
+
+priv fn protect(data: [u8], seal: bool) -> Option<Vec<u8>> needs { Memory, DPAPI } {
+    if data.len() > std.u32.MAX.to_u64() { return .None }
+    let p = DPAPI.alloc(0, std.num.max(1u64, data.len()))
+    if p == 0 { return .None }
+    defer { let _ = DPAPI.free(p) }
+    if data.len() > 0 { let _ = Memory.write(p, data, data.len()) }
+    let from = DataBlob { size: data.len().to_u32(), data: p }
+    let to = DataBlob {}
+    let ok = if seal { DPAPI.seal(from, 0, 0, 0, 0, 1, mut to) } else { DPAPI.open(from, 0, 0, 0, 0, 1, mut to) }
+    if ok == 0 { return .None }
+    defer { let _ = DPAPI.free(to.data) }
+    .Some(copy_bytes(to.data, to.size.to_u64()))
+}
+
+@target(os: "macos")
+pub shareable extern service Keychain {
+    fn interaction(allowed: u8) -> i32 = "SecKeychainSetUserInteractionAllowed"
+    fn find(chain: u64, ns: u32, service_name: std.ffi.CStr, na: u32, account: std.ffi.CStr,
+        mut size: u32, mut data: u64, item: u64) -> i32 = "SecKeychainFindGenericPassword"
+    fn add(chain: u64, ns: u32, service_name: std.ffi.CStr, na: u32, account: std.ffi.CStr,
+        size: u32, @ptr bytes: [u8], item: u64) -> i32 = "SecKeychainAddGenericPassword"
+    fn free(attributes: u64, p: u64) -> i32 = "SecKeychainItemFreeContent"
+    fn seal(algorithm: u32, key: [u8], iv: [u8], aad: u64, n: u64, src: [u8], @ptr mut out: [u8], mut tag: [u8]) -> i32 = "CCCryptorGCMOneshotEncrypt"
+    fn open(algorithm: u32, key: [u8], iv: [u8], aad: u64, n: u64, src: [u8], @ptr mut out: [u8], tag: [u8]) -> i32 = "CCCryptorGCMOneshotDecrypt"
+}
+
+pub struct Cipher {
+    key: Vec<u8> = []
+    asked: bool = false
+}
+
+priv fn Cipher.unlock(mut c: Cipher, create: bool) -> bool needs { Memory, Keychain, std.sys.Random } {
+    if c.key.len() == 32 { return true }
+    let quiet = c.asked
+    c.asked = true
+    if quiet { let _ = Keychain.interaction(0) }
+    defer { if quiet { let _ = Keychain.interaction(1) } }
+    let service_name = c"dev.aquitano.bbar"
+    let account = c"clipboard"
+    let size = 0u32
+    let p = 0u64
+    let status = Keychain.find(0, 17, service_name, 9, account, mut size, mut p, 0)
+    if status == 0 {
+        if size == 32 { c.key = copy_bytes(p, 32) }
+        let _ = Keychain.free(0, p)
+    } else if status == -25300 && create {
+        let bytes = std.sys.Random.bytes(32) ?? []
+        if bytes.len() == 32 && Keychain.add(0, 17, service_name, 9, account, 32, bytes, 0) == 0 { c.key = move bytes }
+    }
+    c.key.len() == 32
+}
+
+priv fn Cipher.gcm(mut c: Cipher, data: [u8], seal: bool) -> Option<Vec<u8>> needs { Memory, Keychain, std.sys.Random } {
+    if !c.unlock(seal) { return .None }
+    if seal {
+        let nonce = std.sys.Random.bytes(12) ?? []
+        if nonce.len() != 12 { return .None }
+        let tag = Vec.zeroed_u8(16)
+        let out = Vec.zeroed_u8(data.len() + 1)
+        if Keychain.seal(0, c.key, nonce, 0, 0, data, mut out, mut tag) != 0 { return .None }
+        out.truncate(data.len())
+        nonce.append_move(move out)
+        nonce.append_move(move tag)
+        return .Some(move nonce)
+    }
+    if data.len() < 28 { return .None }
+    let end = data.len() - 16
+    let out = Vec.zeroed_u8(end - 12 + 1)
+    if Keychain.open(0, c.key, data[0..12], 0, 0, data[12..end], mut out, data[end..data.len()]) != 0 {
+        out.zeroize()
+        return .None
+    }
+    out.truncate(end - 12)
+    .Some(move out)
+}
+
+pub fn Cipher.crypt(mut c: Cipher, data: [u8], seal: bool) -> Option<Vec<u8>> needs { Secrets } {
+    match std.os.target() {
+        .Windows => protect(data, seal)
+        .MacOs => c.gcm(data, seal)
+        _ => .None
+    }
+}

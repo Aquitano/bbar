@@ -1,0 +1,69 @@
+namespace bbar
+
+pub const MAC_PRESS: i16 = 0x6206
+
+@target(os: "macos")
+@c_fn("bbar_press")
+pub fn mac_control_press(o: u64, _sel: u64) -> bool {
+    provide { std.Unsafe, Kit, Cocoa } {
+        let id = associated(o)
+        if id == 0 { return false }
+        post_event(MAC_PRESS, id.to_i64())
+        true
+    }
+}
+
+pub fn accessible_controls(view: Obj) -> Obj needs { Kit, Cocoa } {
+    let cls = Kit.subclass(Kit.ax_element(), c"BBControl", 0)
+    let _ = Kit.method(cls, Kit.selector(c"accessibilityPerformPress"), Kit.press().raw(), c"B@:")
+    Kit.register(cls)
+    Kit.ax_enabled(view, true)
+    Kit.ax_role(view, ns("AXGroup"))
+    Kit.ax_label(view, ns("bbar"))
+    cls
+}
+
+priv fn element(cls: Obj, parent: Obj, role: str, label: str, window: MRect, r: Rect) -> Obj needs { Kit, Cocoa } {
+    let child = Cocoa.later(Cocoa.init(Cocoa.alloc(cls)))
+    Kit.ax_role(child, ns(role))
+    Kit.ax_parent(child, parent)
+    Kit.ax_label(child, ns(label))
+    Kit.ax_frame(child, MRect { x: window.x + r.x.to_f64(), y: window.y + window.h - (r.y + r.h).to_f64(),
+        w: r.w.to_f64(), h: r.h.to_f64() })
+    child
+}
+
+/// The search field is already native. Give the painted controls their
+/// own labels, frames and press actions in the same order as the panel.
+pub fn MacUI.accessibility(mut ui: MacUI, actions: bool) needs { Kit, Cocoa } {
+    let window = Kit.frame(ui.panel)
+    if ui.controls == ui.l.controls && ui.ax_x == window.x && ui.ax_y == window.y { return }
+    ui.controls = ui.l.controls
+    ui.ax_x = window.x
+    ui.ax_y = window.y
+    Kit.ax_label(ui.field, ns(if actions { "Search for actions" } else { "Search" }))
+    let children = Cocoa.empty(Cocoa.mutable_array())
+    Cocoa.add(children, ui.field)
+    let name = if actions { "Actions" } else { "Results" }
+    let list = element(Kit.ax_element(), ui.view, "AXList", name, window, ui.l.list_bounds())
+    let rows = Cocoa.empty(Cocoa.mutable_array())
+    let selected = Cocoa.empty(Cocoa.mutable_array())
+    for i in 0..ui.l.hits.len() {
+        let a = ui.l.hits[i]
+        if a.label.is_empty() { continue }
+        let row = a.option()
+        let child = element(ui.control_type, if row { list } else { ui.view }, if row { "AXRow" } else { "AXButton" }, a.label, window, a.bounds)
+        attach(child, ui.l.control_id(i))
+        if row {
+            if Cocoa.count(rows) == 0 { Cocoa.add(children, list) }
+            Cocoa.add(rows, child)
+            Kit.ax_select(child, a.selected)
+            if a.selected { Cocoa.add(selected, child) }
+        } else { Cocoa.add(children, child) }
+    }
+    Kit.ax_children(list, rows)
+    Kit.ax_selection(list, selected)
+    Kit.ax_children(ui.view, children)
+    Kit.ax_changed(ui.view, ns("AXLayoutChanged"))
+    if Cocoa.count(selected) != 0 { Kit.ax_changed(list, ns("AXSelectedChildrenChanged")) }
+}

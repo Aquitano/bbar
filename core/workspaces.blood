@@ -1,12 +1,12 @@
 /// Native app shortcuts and saved workspaces.
 ///
-/// Rust supplies a small tab-separated snapshot of the workspace config. Keeping
+/// The macOS host supplies a snapshot of the workspace config. Keeping
 /// the rows in the core means they use the same search, usage and action panel
 /// as every other bbar command.
 namespace bbar
 
 pub fn workspaces() -> Plugin {
-    Plugin { name: "workspaces", title: if supports_workspaces() { "Workspaces" } else { "" }, about: "Switch apps and restore saved workspaces with a letter.", icon: "switch", hint: "Search app shortcuts and workspaces…", commands: workspace_commands, rows: workspace_rows, actions: workspace_actions, act: act_on_workspace, on: on_workspaces, ..idle() }
+    Plugin { name: "workspaces", title: if supports_workspaces() { "Workspaces" } else { "" }, about: "app shortcuts and saved workspaces", icon: "switch", hint: "Search app shortcuts and workspaces…", commands: workspace_commands, rows: workspace_rows, actions: workspace_actions, act: act_on_workspace, on: on_workspaces, ..idle() }
 }
 
 priv fn workspace_commands() -> Vec<Item> {
@@ -25,9 +25,9 @@ priv fn workspace_rows(mut b: Bar, a: Ask) -> Vec<Row> {
         if parts.len() != 3 || parts[1].is_empty() || parts[2].is_empty() { continue }
         let kind = parts[0].clone()
         if kind != "app" && kind != "stage" { continue }
-        let title = if kind == "app" { "${parts[2]} (${std.text.upper(parts[1])})" } else { "${parts[2]} (${std.text.upper(parts[1])})" }
+        let title = "${parts[2]} (${std.text.upper(parts[1])})"
         let words = "${parts[1]} ${parts[2]} ${if kind == "app" { "app application switch" } else { "workspace restore" }}"
-        if a.view.is_empty() {
+        if !a.typed.is_empty() {
             let .Some(_) = b.fit(std.text.split_whitespace(a.typed), title, words) else { continue }
         }
         out.push(Row { section: if kind == "app" { "App Shortcuts" } else { "Workspaces" }, kind: "workspace", icon: if kind == "app" { "switch" } else { "layers" }, id: "workspace:${kind}:${parts[1]}", title, detail: if kind == "app" { "Switch app" } else { "Restore workspace" } })

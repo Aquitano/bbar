@@ -2,48 +2,34 @@
 
 Things we know about and left alone on purpose.
 
-## Memory: Rune's window buffers are too large (28 December 2026)
+## Measuring startup and memory
 
-bbar takes 30.5 MB in the tray and 55 MB once it was open. 28 MB of that are two
-window buffers. Rune makes them as large as the display so that a window can grow,
-but ours never does.
+Each package job measures a fresh process after five seconds in the tray
+and another with the panel open. On macOS, compare the physical footprint
+from `vmmap`. On Windows, working set includes shared pages. Private bytes
+measure committed memory. The numbers cover bbar alone.
 
-**Decision:** keep it. 55 MB is fine, and a changed copy of Rune is one more thing
-to look after.
+The launch test waits for the operating system to report a visible panel
+at least 500 by 300 pixels. Set `BBAR_MAIN` to an older executable to time
+the two in alternating order. On Windows run `tools/measure.ps1` after
+packaging. On a Mac, quit bbar and run the test after `mise run dist:mac`.
 
-**Look at it again if** the memory becomes a problem, or when we update Rune anyway:
-it may be fixed there by then.
-
-**The fix**, for Rune `fe9b5cf`, in `crates/rune-host/src/window/win32/cpu_frame.rs`:
-
-```diff
-         let size = drawable_size(None, (phys.width, phys.height), max_surface_dim(None));
-+        // A window that keeps its size needs no room to grow.
-         let display = window
-             .current_monitor()
-+            .filter(|_| self.options.resizable)
-             .map_or((0, 0), |m| (m.size().width, m.size().height));
+```sh
+BBAR_DATA="$(mktemp -d)" BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar" \
+  BLOOD_NO_VERDICT_CACHE=1 mise exec -- blood test tools/launch_tests.blood --tag packaged --show-output --timeout 120
 ```
 
-Measured: 18.5 MB in the tray, 32 MB once it was open, and it opens as fast. Not
-checked: whether every picture stays the same.
-
-Rune takes no pull requests, only [issues](https://github.com/anomalyco/rune/issues).
-Until it is fixed there, bbar would need a local copy of Rune as a path dependency,
-as it has for blood-tree.
+The Windows backing bitmap is the size of the panel at the current DPI.
+Hiding the panel frees that bitmap. Both platforms drop cached icons and
+the clipboard preview when the panel closes.
 
 ## Small limits
 
-- **Long snippets:** they are pasted, so the clipboard is given back afterwards. Formats
-  that Rune does not read are lost then, such as "cut" for files.
-- **File search:** if blood-tree hangs, four searches block bbar's other background work.
-  A time limit belongs into blood-tree's pipe.
 - **Clock changes:** on these two days a year a time without a city, such as
   `9am in tokyo`, can be an hour off shortly after midnight. In the week after, so can
   the copy times in the history.
 - **Timers:** they do not wake the computer, and need bbar to run. What ended meanwhile is
-  told as soon as both are back, with how late it is. If the user turned notifications off
-  for bbar, its window opens instead, without a sound.
+  told as soon as both are back, with how late it is. Notification settings can mute the alert.
 - **Changing copied text:** the commands use the last text in the history, so they do not see
   what a password manager copied.
 - **Hotkeys on Restart, Shut Down and the like** act at once. Only Enter asks twice.

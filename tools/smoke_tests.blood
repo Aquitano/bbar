@@ -1,0 +1,419 @@
+/// Separate CI entry point. Run the real native event loops on an empty
+/// profile and capture only the views they own. Never types into other apps.
+namespace bbar
+
+@tag("gui")
+@target(os: "macos", os: "windows")
+test "the native editor accepts a calculation and the action panel returns focus" {
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemProcess, std.sys.Threads.Live,
+        Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Kit, Win, Draw, Registry, Clipboard, Pictures, Snapshot } {
+        let dir = std.test.TempDir.new()?
+        let root = dir.path()
+        defer std.test.TempDir.close_quiet(move dir)
+        let folder = std.sys.Env.var_non_empty("BBAR_SMOKE_DIR") ?? root.clone()
+        let paths = Paths { folder: root.clone(), home: root.clone(), program: "", system: "", workspace: std.path.join(root, "workspace.json") }
+        std.sys.Fs.make_dir_all(std.path.join(root, "clips"))?
+        std.sys.Fs.make_dir_all(folder)?
+        let result = match std.os.target() {
+            .Windows => with_windows(paths, false, { mut ui, jobs => check_windows(mut ui, jobs, folder) })
+            .MacOs => with_mac(paths, false, { mut ui, jobs => check_mac(mut ui, jobs, folder) })
+            _ => 1u8
+        }
+        let captured = std.sys.Fs.exists(std.path.join(folder, "actions.png")) ?? false
+        if result != 0 { std.sys.Stdio.eprintln("Desktop check failed at step $result") }
+        assert result == 0
+        assert captured
+    }
+}
+
+priv fn save_panel(folder: str, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs, Pictures, Shell, Memory, Cocoa } {
+    let .Some((w, h)) = png_size(bytes) else { return false }
+    if w < WIDTH || h < HEIGHT { return false }
+    if name == "actions" {
+        let .Some((tw, th)) = png_size(preview_png(bytes.clone(), 300)) else { return false }
+        if tw != 300 || th < 189 || th > 191 { return false }
+    }
+    (try std.sys.Fs.write(std.path.join(folder, "$name.png"), bytes)).is_ok()
+}
+
+priv fn calculated(l: Launcher) -> bool {
+    l.shown && l.session.query == "12*7+3" && !l.session.rows.is_empty() && l.session.rows[0].detail == "87"
+}
+
+/// Only disposable Actions machines may replace the system clipboard or
+/// launch a system application. Local GUI tests just use their own windows.
+priv fn hosted_desktop() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("BBAR_TEST_DESKTOP") == .Some("github-hosted") && std.sys.Env.var("GITHUB_ACTIONS") == .Some("true")
+}
+
+@target(os: "macos")
+priv extern service Snapshot {
+    @objc("fontName") fn font_name(o: Obj) -> u64
+    @objc("accessibilityChildren") fn children(o: Obj) -> u64
+    @objc("accessibilityLabel") fn label(o: Obj) -> u64
+    @objc("isAccessibilitySelected") fn selected(o: Obj) -> bool
+    @objc_class("NSAppearance") fn appearance_type() -> Obj
+    @objc("appearanceNamed:") fn appearance(o: Obj, name: Obj) -> Obj
+    @objc("setAppearance:") fn set_appearance(o: Obj, appearance: Obj)
+    @objc("contentView") fn content_view(o: Obj) -> Obj
+    @objc("bitmapImageRepForCachingDisplayInRect:") fn bitmap(o: Obj, move r: MRect) -> u64
+    @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache(o: Obj, move r: MRect, image: Obj)
+    @objc("windowNumber") fn number(o: Obj) -> i64
+    @objc("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+    fn mouse(o: Obj, kind: u64, move point: MPoint, flags: u64, time: f64, window: i64, context: u64,
+        number: i64, clicks: i64, pressure: f32) -> Obj
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn key(o: Obj, kind: u64, move point: MPoint, flags: u64, time: f64, window: i64, context: u64,
+        chars: Obj, plain: Obj, repeat: bool, code: u16) -> Obj
+}
+
+priv fn capture_mac(ui: MacUI, folder: str, name: str) -> bool needs { Mac, Snapshot } {
+    let bounds = ns_rect(rect(0, 0, WIDTH, HEIGHT))
+    let content = Snapshot.content_view(ui.panel)
+    let rep = Snapshot.bitmap(content, bounds)
+    if rep == 0 { return false }
+    Snapshot.cache(content, bounds, obj(rep))
+    let image = Cocoa.encode(obj(rep), 4, Cocoa.dictionary(Cocoa.dictionary_type()))
+    if image == 0 { return false }
+    save_panel(folder, name, copy_bytes(Cocoa.bytes(obj(image)), Cocoa.length(obj(image))))
+}
+
+priv fn type_mac(mut ui: MacUI, jobs: Jobs, text: str, code: u16, flags: u64 = 0) needs { Mac, Snapshot } {
+    let event = Snapshot.key(Cocoa.event(), 10, MPoint {}, flags, 0.0, Snapshot.number(ui.panel), 0, ns(text), ns(text), false, code)
+    Cocoa.post(ui.app, event, true)
+    ui.iteration(jobs)
+}
+
+priv fn mouse_mac(mut ui: MacUI, jobs: Jobs, kind: u64, x: i32, y: i32) needs { Mac, Snapshot } {
+    let point = MPoint { x: x.to_f64(), y: (HEIGHT - y).to_f64() }
+    let event = Snapshot.mouse(Cocoa.event(), kind, point, 0, 0.0, Snapshot.number(ui.panel), 0, 1, 1, 1.0)
+    Cocoa.post(ui.app, event, true)
+    ui.iteration(jobs)
+}
+
+/// Exercise the catalogues on the actual runner, with the same mix of
+/// sample paths as the screenshot in the README.
+priv fn notes(mut l: Launcher, apps: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = l.send("apps", apps)
+    if l.session.bar.apps.is_empty() { return false }
+    let _ = l.send("typed", "note")
+    l.search_at = 0
+    let files = "/Users/Sam/Documents/Studio/notes.html\n/Users/Sam/Documents/Notes/\n/Users/Sam/Documents/Meeting notes.md\n/Users/Sam/Documents/Trip to Lisbon/packing notes.txt\n/Users/Sam/Documents/Studio/release notes.txt\n/Users/Sam/Music/Blue notes.mp3\n"
+    let _ = l.send("files", if is_mac() { files.clone() } else { files.replace("/Users/Sam/Music", "D:/Music").replace("/Users", "C:/Users").replace("/", "\\") })
+    l.session.rows.len() >= 6
+}
+
+/// Two near-identical names, a path much wider than its column, a compact
+/// name and accents exercise the same file search and layout as real hits.
+priv fn decks(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let root = "/Users/Sam/Documents/Studio/Board meetings/2026/September/International/Approved"
+    let deck = "Q3 Board Deck — International Expansion and Acquisition Strategy [approved by legal]"
+    let files = "$root/$deck v12.pdf\n$root/$deck v13.pdf\n$root/$deck sources.tar.gz\n$root/Board minutes — Đặng Thị Ngọc Hân.md\n/Users/Sam/Documents/Board/\n"
+    let _ = l.send("typed", "board")
+    l.search_at = 0
+    let _ = l.send("files", if is_mac() { files.clone() } else { files.replace("/Users", "C:/Users").replace("/", "\\") })
+}
+
+priv fn encoding(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = l.send("typed", "base64 Saturday in Lisbon, morning train to Cascais.")
+    l.search_at = 0
+}
+
+/// A nested search exercises the back button, alternate placeholder, split
+/// view and keyboard selection. Use only sample text on the disposable desktop.
+priv fn history(mut l: Launcher) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    for text in ["sam@example.com", "#FFB252", "Book the train to Porto", "https://github.com/anomalyco/switchblade",
+            "Studio notes", "#497FFF", "https://github.com/anomalyco/blood", "Lisbon → Porto",
+            "Weekend in Lisbon\n\nSaturday\n09:30   Coffee in Alfama\n11:00   Feira da Ladra\n17:00   Miradouro da Graça\n\nSunday\n10:30   Train to Cascais\n13:00   Lunch by the water",
+            "https://github.com/Aquitano/bbar"] {
+        let _ = l.send("clip", "text\tNotes\n$text")
+    }
+    let _ = l.send("typed", "clipboard history")
+    if !l.key("enter", false) { return false }
+    l.session.view_name == "clips" && l.session.rows.len() >= 10 && l.session.at == 0
+}
+
+priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Snapshot } {
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if !Kit.visible(ui.panel) || Kit.editor(ui.field) == 0 { return 10 }
+    if hosted_desktop() && ns_text(Snapshot.font_name(mac_font(14, true))) != "Inter-Medium" { return 51 }
+    for (text, code) in [("1", 18u16), ("2", 19), ("*", 28), ("7", 26), ("+", 24), ("3", 20)] {
+        type_mac(mut ui, jobs, text, code)
+    }
+    if !calculated(ui.l) { std.sys.Stdio.eprintln("Typed '${ui.l.session.query}'"); return 11 }
+    post_event(0, 0)
+    ui.iteration(jobs)
+    if !capture_mac(ui, folder, "answer") { return 12 }
+    ui.l.motion.enabled = true
+    type_mac(mut ui, jobs, "k", 40, 0x100000)
+    if ui.l.session.panel.is_none() { return 13 }
+    let settle = now_ms() + 2000
+    loop {
+        ui.iteration(jobs)
+        if ui.l.motion.next == 0 { break }
+        if now_ms() >= settle { return 52 }
+    }
+    if !capture_mac(ui, folder, "actions") { return 14 }
+    let children = Snapshot.children(ui.view)
+    if children == 0 || Cocoa.count(obj(children)) < 2 { return 17 }
+    let list = Cocoa.at(obj(children), 1)
+    if ns_text(Snapshot.label(list)) != "Actions" { return 18 }
+    let rows = Snapshot.children(list)
+    if rows == 0 || Cocoa.count(obj(rows)) == 0 || !Snapshot.selected(Cocoa.at(obj(rows), 0)) { return 19 }
+    type_mac(mut ui, jobs, "\x1b", 53)
+    if ui.l.session.panel.is_some() { return 15 }
+    type_mac(mut ui, jobs, "4", 21)
+    if ui.l.session.query != "12*7+34" { return 38 }
+    Snapshot.set_appearance(ui.panel, Snapshot.appearance(Snapshot.appearance_type(), ns("NSAppearanceNameDarkAqua")))
+    let apps = mac_apps(ui.paths.home)
+    if !notes(mut ui.l, apps) { return 31 }
+    // Let the catalogue worker deliver the system icons before capturing.
+    let deadline = now_ms() + 5000
+    loop {
+        ui.iteration(jobs)
+        if std.hot.with_box<MacCanvas, bool>(ui.canvas, { c =>
+            for icon in c.icons { if icon.side == 0 && icon.name == "folder" && icon.image != 0 { return true } }
+            false
+        }) { break }
+        if now_ms() >= deadline { return 39 }
+    }
+    if !capture_mac(ui, folder, "results") { return 32 }
+    if hosted_desktop() {
+        ui.l.motion.enabled = false
+        mouse_mac(mut ui, jobs, 1, 650, 455)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "press") { return 56 }
+        mouse_mac(mut ui, jobs, 6, 2, 120)
+        mouse_mac(mut ui, jobs, 2, 2, 120)
+        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        decks(mut ui.l)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "names") { return 57 }
+        encoding(mut ui.l)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "encoding") { return 58 }
+        ui.l.motion.enabled = true
+        if !history(mut ui.l) { return 53 }
+        type_mac(mut ui, jobs, "\u{f701}", 125)
+        post_event(0, 0)
+        ui.iteration(jobs)
+        if !capture_mac(ui, folder, "selection") { return 59 }
+        let settled = now_ms() + 2000
+        loop {
+            ui.iteration(jobs)
+            if ui.l.motion.next == 0 { break }
+            if now_ms() >= settled { return 54 }
+        }
+        if ui.l.session.at != 1 || Kit.editor(ui.field) == 0 || !capture_mac(ui, folder, "history") { return 55 }
+    }
+    let reopen: Vec<u64> = []
+    for _i in 0..9u64 {
+        post_event(MAC_KEY, 0)
+        let closing = now_ms() + 5000
+        while ui.l.shown && now_ms() < closing { ui.iteration(jobs) }
+        if ui.l.shown || Kit.visible(ui.panel) { return 16 }
+        let t = std.perf.now_ns()
+        post_event(MAC_KEY, 0)
+        post_event(0, 0)
+        let opening = now_ms() + 5000
+        while !ui.visible && now_ms() < opening { ui.iteration(jobs) }
+        if !Kit.visible(ui.panel) || Kit.editor(ui.field) == 0 || !ui.l.session.query.is_empty() { return 43 }
+        reopen.push((std.perf.now_ns() - t) / 1000)
+    }
+    reopen.sort()
+    std.sys.Stdio.eprintln("Hotkey event to active editor in µs $reopen")
+    type_mac(mut ui, jobs, "2", 19)
+    if ui.l.session.query != "2" { return 44 }
+    if hosted_desktop() {
+        type_mac(mut ui, jobs, "\x7f", 51)
+        for (text, code) in [("c", 8u16), ("a", 0), ("l", 37), ("c", 8), ("u", 32), ("l", 37), ("a", 0), ("t", 17), ("o", 31), ("r", 15)] {
+            type_mac(mut ui, jobs, text, code)
+        }
+        if ui.l.session.rows.is_empty() || ui.l.session.rows[0].id != "/System/Applications/Calculator.app" { return 47 }
+        type_mac(mut ui, jobs, "\r", 36)
+        let until = now_ms() + 10_000
+        loop {
+            ui.iteration(jobs)
+            for win in on_screen() {
+                if !ui.l.shown && win.file.contains("/Calculator.app/") {
+                    std.sys.Stdio.eprintln("Opened Calculator from the Mac search field")
+                    return 0
+                }
+            }
+            if now_ms() >= until { return 48 }
+        }
+    }
+    0
+}
+
+priv fn capture_windows(ui: WinUI, folder: str, name: str) -> bool needs { Windows } {
+    let r = Bounds {}
+    let _ = Win.bounds(ui.hwnd, mut r)
+    let src = Draw.dc(ui.hwnd)
+    defer { let _ = Draw.release(ui.hwnd, src) }
+    let dc = Draw.compatible(src)
+    defer { let _ = Draw.dispose(dc) }
+    let bmp = Draw.bitmap(src, r.right, r.bottom)
+    defer { let _ = Draw.delete(bmp) }
+    let old = Draw.select(dc, bmp)
+    let _ = Draw.blit(dc, 0, 0, r.right, r.bottom, src, 0, 0, 0x00CC0020)
+    // A native accessibility child used to repaint the list from an
+    // unscaled offset. Inspect the visible highlight, after composition.
+    let color = Draw.pixel(dc, px(410, ui.canvas.dpi), px(125, ui.canvas.dpi))
+    let _ = Draw.select(dc, old)
+    let saved = save_panel(folder, name, bitmap_png(bmp))
+    if name == "results" && hosted_desktop() && color != bgr(theme(true).selected) { return false }
+    saved
+}
+
+priv fn pump_windows(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    let _ = WinJobs.post(ui.hwnd, 0x12, 0, 0)
+    ui.loop_messages(jobs)
+}
+
+priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
+    pump_windows(mut ui, jobs)
+    if WinJobs.visible(ui.hwnd) == 0 { return 20 }
+    if hosted_desktop() {
+        let font = [0u16; 64]
+        let previous = Draw.select(ui.canvas.dc, ui.canvas.face(14, true))
+        let _ = Draw.font_name(ui.canvas.dc, 64, mut font)
+        let _ = Draw.select(ui.canvas.dc, previous)
+        if !wide_text(font).starts_with("Inter") { return 51 }
+    }
+    // WM_GETOBJECT prompts the window to expose its native accessibility controls.
+    let _ = Win.send(ui.hwnd, 0x3D, 0, 0xFFFFFFFC)
+    for c in std.utf16.utf8_to_utf16("12*7+3") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }
+    pump_windows(mut ui, jobs)
+    if !calculated(ui.l) { return 21 }
+    if !capture_windows(ui, folder, "answer") { return 22 }
+    ui.l.motion.enabled = true
+    let _ = ui.l.key("ctrl+k", false)
+    let settle = now_ms() + 2000
+    loop {
+        pump_windows(mut ui, jobs)
+        if ui.l.motion.next == 0 { break }
+        if now_ms() >= settle { return 52 }
+        std.time.sleep(std.time.millis(5))
+    }
+    if ui.l.session.panel.is_none() { return 23 }
+    if !capture_windows(ui, folder, "actions") { return 24 }
+    let list = ui.controls.list
+    if list == 0 || Win.send(list, 0x18B, 0, 0) < 2 || Win.send(list, 0x188, 0, 0) != 0 { return 27 }
+    let _ = Win.send(list, 0x186, 1, 0)
+    pump_windows(mut ui, jobs)
+    if !(ui.l.session.panel is .Some(p) && p.at == 1) { return 28 }
+    let _ = WinJobs.post(ui.edit, 0x100, 27, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.panel.is_some() { return 25 }
+    let _ = WinJobs.post(ui.edit, 0x102, 52, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.query != "12*7+34" { return 40 }
+    ui.dark = true
+    let apps = win_apps()
+    if !notes(mut ui.l, apps) { return 33 }
+    if hosted_desktop() {
+        for line in apps.lines() {
+            if line.contains("\tNotepad\t") { std.sys.Stdio.eprintln("Notepad from the Windows app catalogue: $line") }
+        }
+    }
+    let deadline = now_ms() + 5000
+    loop {
+        pump_windows(mut ui, jobs)
+        let ready = false
+        for item in ui.canvas.icons { if item.path == "folder" && item.handle != 0 { ready = true } }
+        if ready { break }
+        if now_ms() >= deadline { return 41 }
+        std.time.sleep(std.time.millis(10))
+    }
+    if hosted_desktop() {
+        for item in ui.canvas.icons {
+            if item.path.starts_with("shell:AppsFolder") {
+                std.sys.Stdio.eprintln("AppsFolder full-resolution image: ${item.bitmap}")
+            }
+        }
+    }
+    if !capture_windows(ui, folder, "results") { return 34 }
+    // Windows has a single system clipboard. Only use it on a disposable runner.
+    if hosted_desktop() {
+        ui.l.motion.enabled = false
+        let dpi = ui.canvas.dpi
+        let button = (px(455, dpi).to_u64() << 16) | px(650, dpi).to_u64()
+        let outside = (px(120, dpi).to_u64() << 16) | px(2, dpi).to_u64()
+        let _ = WinJobs.post(ui.hwnd, 0x201, 1, button)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "press") { return 56 }
+        let _ = WinJobs.post(ui.hwnd, 0x200, 1, outside)
+        let _ = WinJobs.post(ui.hwnd, 0x202, 0, outside)
+        pump_windows(mut ui, jobs)
+        if ui.l.session.panel.is_some() { let _ = ui.l.send("panel") }
+        decks(mut ui.l)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "names") { return 57 }
+        encoding(mut ui.l)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "encoding") { return 58 }
+        ui.l.motion.enabled = true
+        if !history(mut ui.l) { return 53 }
+        pump_windows(mut ui, jobs)
+        let _ = WinJobs.post(ui.edit, 0x100, 40, 1)
+        pump_windows(mut ui, jobs)
+        if !capture_windows(ui, folder, "selection") { return 59 }
+        let settled = now_ms() + 2000
+        loop {
+            pump_windows(mut ui, jobs)
+            if ui.l.motion.next == 0 { break }
+            if now_ms() >= settled { return 54 }
+            std.time.sleep(std.time.millis(5))
+        }
+        if ui.l.session.at != 1 || Win.focused() != ui.edit || !capture_windows(ui, folder, "history") { return 55 }
+        let before = ui.l.session.bar.clips.list.len()
+        ui.put(Effect { name: "put", a: "copy", b: "private", d: "never in history" })
+        if ui.sequence != Clipboard.sequence() || Clipboard.owner() != ui.hwnd { return 35 }
+        ui.read_clipboard()
+        if ui.l.session.bar.clips.list.len() != before { return 36 }
+        let sample = "κείμενο\nß"
+        ui.put(Effect { name: "put", a: "copy", b: "text", d: sample.clone() })
+        if ui.sequence != Clipboard.sequence() || Clipboard.owner() != ui.hwnd { return 37 }
+        ui.read_clipboard()
+        let clips = ui.l.session.bar.clips.list
+        if clips.is_empty() || clips[0].text != sample { return 42 }
+    }
+    let reopen: Vec<u64> = []
+    for _i in 0..9u64 {
+        let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+        pump_windows(mut ui, jobs)
+        if WinJobs.visible(ui.hwnd) != 0 { return 26 }
+        let t = std.perf.now_ns()
+        let _ = WinJobs.post(ui.hwnd, 0x312, 1, 0)
+        pump_windows(mut ui, jobs)
+        if WinJobs.visible(ui.hwnd) == 0 || Win.focused() != ui.edit || Win.text_len(ui.edit) != 0 { return 45 }
+        reopen.push((std.perf.now_ns() - t) / 1000)
+    }
+    reopen.sort()
+    std.sys.Stdio.eprintln("Hotkey event to active editor in µs $reopen")
+    let _ = WinJobs.post(ui.edit, 0x102, 50, 1)
+    pump_windows(mut ui, jobs)
+    if ui.l.session.query != "2" { return 46 }
+    if hosted_desktop() {
+        for c in std.utf16.utf8_to_utf16("\x08notepad") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }
+        pump_windows(mut ui, jobs)
+        if ui.l.session.rows.is_empty() || ui.l.session.rows[0].title != "Notepad" { return 49 }
+        let _ = WinJobs.post(ui.edit, 0x100, 13, 1)
+        let until = now_ms() + 10_000
+        loop {
+            pump_windows(mut ui, jobs)
+            if !ui.l.shown && std.text.lower(win_windows()).contains("\\notepad.exe\n") {
+                std.sys.Stdio.eprintln("Opened Notepad from the Windows search field")
+                return 0
+            }
+            if now_ms() >= until { return 50 }
+            std.time.sleep(std.time.millis(50))
+        }
+    }
+    0
+}

@@ -1,0 +1,141 @@
+/// bbar's original 24-point paths, rasterized at the screen scale on first use.
+namespace bbar
+
+priv const SLATE: u32 = 0x5B6472
+priv const BLUE: u32 = 0x2F7BF0
+priv const RED: u32 = 0xD8453B
+priv const AMBER: u32 = 0xE08A1E
+priv const GREEN: u32 = 0x2E9E62
+priv const VIOLET: u32 = 0x7B5BE0
+
+priv fn glyph_color(name: str) -> u32 {
+    match name {
+        "display" | "sound" | "bluetooth" | "network" | "apps" | "globe" | "clip-link" | "windows" => BLUE
+        "power" | "tree" | "search" | "video" | "bookmark" => RED
+        "logout" | "folder" | "clipboard" | "clip-files" | "clock" | "emoji" => AMBER
+        "restart" | "pulse" | "update" | "clip-image" => GREEN
+        "moon" | "keyboard" | "clip-color" | "snippet" => VIOLET
+        _ => SLATE
+    }
+}
+
+priv fn path_of_glyph(name: str) -> str {
+    match name {
+        "lock" => r#"<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#
+        "moon" => r#"<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>"#
+        "restart" => r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5L19.5 9"/><path d="M19.5 4.5V9H15"/>"#
+        "power" => r#"<path d="M12 4v8"/><path d="M7.2 7a7.2 7.2 0 1 0 9.6 0"/>"#
+        "logout" => r#"<path d="M10 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/><path d="M15 8l4 4-4 4M19 12H10"/>"#
+        "trash" => r#"<path d="M5 7h14M10 7V5h4v2M7 7l.8 11a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7"/>"#
+        "pulse" => r#"<path d="M4 12h3.5l2.5-6 4 12 2.5-6H20"/>"#
+        "gear" => r#"<circle cx="12" cy="12" r="3"/><path d="M12 4v2.2M12 17.8V20M4 12h2.2M17.8 12H20M6.3 6.3l1.6 1.6M16.1 16.1l1.6 1.6M6.3 17.7l1.6-1.6M16.1 7.9l1.6-1.6"/>"#
+        "display" => r#"<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6M12 16v4"/>"#
+        "sound" => r#"<path d="M5 10v4h3l4 3.5v-11L8 10Z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>"#
+        "bluetooth" => r#"<path d="M7.5 8l9 8-4.5 4V4l4.5 4-9 8"/>"#
+        "network" => r#"<path d="M4.5 10a11 11 0 0 1 15 0M7.5 13.4a6.6 6.6 0 0 1 9 0"/><path d="M12 17.5v.01"/>"#
+        "apps" => r#"<rect x="5" y="5" width="5.5" height="5.5" rx="1.2"/><rect x="13.5" y="5" width="5.5" height="5.5" rx="1.2"/><rect x="5" y="13.5" width="5.5" height="5.5" rx="1.2"/><rect x="13.5" y="13.5" width="5.5" height="5.5" rx="1.2"/>"#
+        "update" => r#"<path d="M12 4.5V15M7.5 10.5L12 15l4.5-4.5M5.5 19h13"/>"#
+        "tree" => r#"<path d="M12 20v-7M12 16l-3-2.5M12 14.5l3-2.5"/><path d="M8.5 15.5A4.2 4.2 0 0 1 7.3 7.5a4.8 4.8 0 0 1 9.4 0 4.2 4.2 0 0 1-1.2 8"/>"#
+        "keyboard" => r#"<rect x="3.5" y="7" width="17" height="10.5" rx="2"/><path d="M7 10.6v.01M10.3 10.6v.01M13.7 10.6v.01M17 10.6v.01M8.5 14.2h7"/>"#
+        "search" => r#"<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>"#
+        "globe" => r#"<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.4 2.3 3.4 5 3.4 8s-1 5.7-3.4 8c-2.4-2.3-3.4-5-3.4-8s1-5.7 3.4-8Z"/>"#
+        "folder" => r#"<path d="M4 7.500A1.5 1.5 0 0 1 5.5 6h4l2 2.500h7A1.5 1.5 0 0 1 20 10v7a1.5 1.5 0 0 1-1.5 1.500h-13A1.5 1.5 0 0 1 4 17Z"/>"#
+        "open" => r#"<path d="M13.5 5H19v5.500M19 5l-8 8M17 14v3.500A1.5 1.5 0 0 1 15.5 19h-9A1.5 1.5 0 0 1 5 17.500v-9A1.5 1.5 0 0 1 6.5 7H10"/>"#
+        "copy" => r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>"#
+        "shield" => r#"<path d="M12 4l7 2.500v5c0 4.2-2.9 7-7 8.5-4.1-1.5-7-4.3-7-8.500v-5Z"/>"#
+        "video" => r#"<rect x="3.500" y="6" width="17" height="12" rx="3"/><path d="M10.500 9.500v5l4-2.500Z"/>"#
+        "bookmark" => r#"<path d="M7 5.500A1.500 1.500 0 0 1 8.500 4h7A1.500 1.500 0 0 1 17 5.500V20l-5-3.800L7 20Z"/>"#
+        "clipboard" => r#"<rect x="6" y="5.500" width="12" height="14.500" rx="2"/><path d="M9.500 5.500V4h5v1.500M9.500 11h5M9.500 14.500h3"/>"#
+        "clip-text" => r#"<path d="M6 7h12M6 11h12M6 15h7"/>"#
+        "clip-link" => r#"<path d="M10 14a3.500 3.500 0 0 0 5 0l3-3a3.500 3.500 0 0 0-5-5l-1 1M14 10a3.500 3.500 0 0 0-5 0l-3 3a3.500 3.500 0 0 0 5 5l1-1"/>"#
+        "clip-color" => r#"<path d="M12 4.500c2.800 3.300 5 5.900 5 8.800a5 5 0 0 1-10 0c0-2.900 2.200-5.500 5-8.800Z"/>"#
+        "clip-image" => r#"<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="M5 17l4.500-4 3 2.500L16 12l4 4"/>"#
+        "clip-files" => r#"<path d="M7 4h6.500L18 8.500V18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M13 4.500V9h4.500"/>"#
+        "snippet" => r#"<path d="M9 6c-2.500.5-4 2.500-4 5.500V17h5v-5H7.500M18 6c-2.500.5-4 2.500-4 5.500V17h5v-5h-2.500"/>"#
+        "windows" => r#"<rect x="4" y="8" width="12" height="11" rx="2"/><path d="M8 8V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2"/>"#
+        "close" => r#"<path d="M7 7l10 10M17 7L7 17"/>"#
+        "clock" => r#"<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>"#
+        "code" => r#"<path d="M8.5 7.500L4 12l4.5 4.500M15.5 7.500L20 12l-4.500 4.500M13.300 5.500l-2.600 13"/>"#
+        "emoji" => r#"<circle cx="12" cy="12" r="8"/><path d="M8.500 14a4 4 0 0 0 7 0M9.300 9.500v.5M14.700 9.500v.5"/>"#
+        "music" => r#"<path d="M10 17V6.5l8-2V15M10 10l8-2"/><ellipse cx="7.5" cy="17.5" rx="2.5" ry="2" fill="currentColor" stroke="none"/><ellipse cx="15.5" cy="15.5" rx="2.5" ry="2" fill="currentColor" stroke="none"/>"#
+        "text" => r#"<path d="M5 7h14M5 12h14M5 17h8"/>"#
+        "terminal" => r#"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 9.500l3 2.5-3 2.500M13 15h3.5"/>"#
+        "drop" => r#"<path d="M12 2.500c3.6 4.3 6.5 7.7 6.5 11.700a6.5 6.5 0 0 1-13 0C5.5 10.2 8.4 6.8 12 2.500Z" fill="currentColor"/>"#
+        "find" => r#"<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M15.900 15.900L20.5 20.500"/></g>"#
+        "back" => r#"<path d="m14.5 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>"#
+        "return" => r#"<path d="M19 6v5a3 3 0 0 1-3 3H6M10 9.500L5.5 14l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
+        "arrow" => r#"<path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#
+        _ => ""
+    }
+}
+
+pub fn Rgb.value(c: Rgb) -> u32 { (c.r.to_u32() << 16) | (c.g.to_u32() << 8) | c.b.to_u32() }
+
+pub fn glyph_pixels(name: str, color: u32, side: u64) -> Vec<u8> {
+    let tile = name.starts_with("tile:")
+    let path = path_of_glyph(if tile { name[5..name.len()].clone() } else { name.clone() })
+    if path.is_empty() || side == 0 { return [] }
+    let hex = Rgb { r: ((color >> 16) & 255).to_u8(), g: ((color >> 8) & 255).to_u8(), b: (color & 255).to_u8() }.hex()
+    let content = path.replace("currentColor", if tile { "#FFFFFF" } else { hex.clone() })
+    if tile {
+        // One cached square, including the highlight and antialiased corners.
+        let base = "<rect width='24' height='24' rx='6' fill='$hex' stroke='none'/>"
+        let light = "<defs><linearGradient id='shine' x1='0' x2='0' y1='0' y2='1'><stop stop-color='white' stop-opacity='0.16'/><stop offset='1' stop-color='white' stop-opacity='0'/></linearGradient></defs>"
+        let top = "<rect width='24' height='24' rx='6' fill='url(#shine)' stroke='none'/>"
+        content = "$base$light$top<g transform='translate(4 4) scale(0.666667)' stroke='white'>$content</g>"
+    }
+    let doc = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"$hex\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">$content</svg>"
+    let .Ok(surface) = try svg.render(doc, side, side) else { return [] }
+    surface.pixels
+}
+
+priv fn file_glyph(ext: str) -> (str, u32) {
+    match ext {
+        "js" | "mjs" | "cjs" | "jsx" | "java" | "kt" => ("code", AMBER)
+        "ts" | "tsx" | "c" | "h" | "cpp" | "hpp" | "go" | "py" => ("code", BLUE)
+        "css" | "scss" | "less" | "cs" | "php" => ("code", VIOLET)
+        "html" | "htm" | "xml" | "vue" | "svelte" | "rs" | "rb" | "blood" => ("code", RED)
+        "json" | "jsonc" | "toml" | "yaml" | "yml" | "ini" | "sql" | "lua" => ("code", SLATE)
+        "sh" | "ps1" | "bat" | "cmd" => ("terminal", GREEN)
+        "md" | "txt" | "log" | "csv" => ("text", SLATE)
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "aiff" => ("music", VIOLET)
+        "mp4" | "mov" | "avi" | "mkv" | "webm" => ("video", RED)
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "avif" => ("clip-image", BLUE)
+        _ => ("", 0)
+    }
+}
+
+pub fn Frame.picture(mut f: Frame, r: Row, y: i32) {
+    let box = rect(16, y + 8, 24, 24)
+    if r.icon == "clip-color" && color_of(r.left) is .Some(c) { f.fill(box, c.value(), 6); return }
+    if r.kind == "emoji" { f.text(box, r.id, f.theme.text, 18, .Center); return }
+    let ext = if r.kind == "file" { std.text.lower(std.path.extension(r.id) ?? "") } else { "" }
+    let (glyph, hue) = if r.kind == "file" { file_glyph(ext) } else { (r.icon.clone(), glyph_color(r.icon)) }
+    let source = match r.kind {
+        "app" | "store" => if is_mac() { r.id.clone() } else { "shell:AppsFolder\\${r.id}" }
+        "program" | "window" | "port" => r.left.clone()
+        // Ask the OS once per file type, without opening each search result.
+        "folder" => "folder"
+        "file" if glyph.is_empty() => match ext {
+            "exe" | "lnk" | "ico" | "url" | "msi" | "appref-ms" | "app" => r.id.clone()
+            _ => ".$ext"
+        }
+        _ => ""
+    }
+    let initial = ""
+    for c in (if ext.is_empty() { r.title.clone() } else { ext.clone() }).chars() { initial.push_char(c); break }
+    if !source.is_empty() {
+        f.ops.push(Ink { kind: .Icon, box, text: source, detail: std.text.upper(initial), color: f.theme.weak, secondary: f.theme.cap })
+    } else if !glyph.is_empty() && !path_of_glyph(glyph).is_empty() {
+        f.glyph(box, "tile:$glyph", hue)
+    } else {
+        f.fill(box, f.theme.cap, 6)
+        f.text(box, std.text.upper(initial), f.theme.weak, 12, .Center, true)
+    }
+}
+
+/// Crossing the cache limit must never leave a visible icon as a placeholder.
+pub fn Frame.shows_icon(f: Frame, name: str) -> bool {
+    for op in f.ops { if op.kind == .Icon && op.text == name { return true } }
+    false
+}

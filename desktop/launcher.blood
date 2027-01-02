@@ -1,0 +1,346 @@
+/// The native loop owns the session. A window callback may run inside another
+/// window callback, so it only queues input or paints the last complete frame.
+namespace bbar
+
+pub struct Effect {
+    name: str
+    a: str = ""
+    b: str = ""
+    c: str = ""
+    d: str = ""
+    generation: u64 = 0
+    bytes: Vec<u8> = []
+    target: u64 = 0
+}
+
+pub fn failed(message: str) -> Effect { Effect { name: "failed", a: message.clone() } }
+
+pub struct Launcher {
+    session: Session
+    pending: Vec<Effect> = []
+    shown: bool = false
+    quit: bool = false
+    dirty: bool = true
+    follows: bool = false
+    loaded: bool = false
+    loading: bool = false
+    history_warning: str = ""
+    cleared: u64 = 0
+    image: str = ""
+    picture: Vec<u8> = []
+    before: u64 = 0
+    numbers: bool = false
+    numbers_at: u64 = 0
+    pressed_at: u64 = 0
+    alarm: u64 = 0
+    apps_at: u64 = 0
+    search_at: u64 = 0
+    search: str = ""
+    generation: u64 = 0
+    action_query: str = ""
+    // Scroll target in points. Trackpads can stop between two rows.
+    top: i32 = 0
+    wheel_remainder: i32 = 0
+    motion: Motion = Motion {}
+    action_top: i32 = 0
+    preview_top: i32 = 0
+    preview_lines: Vec<str> = []
+    hover: Target = .None
+    hits: Vec<Area> = []
+    controls: u64 = 1
+    preview: Option<Preview> = .None
+    keyboard: Typist = Typist.new()
+}
+
+pub fn now_ms() -> u64 { std.perf.now_ns() / 1_000_000 }
+
+pub fn seconds() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+}
+
+pub fn offset(at: u64) -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.zone_offset(std.time.Timestamp { ns: at.to_i64() * 1_000_000_000 }) ?? 0
+}
+
+pub fn Launcher.open(folder: str, move place: Place) -> Launcher needs { std.sys.Fs, std.sys.Clock } {
+    let now = seconds()
+    place.zone = offset(now)
+    place.next_zone = offset(now + 86400)
+    Launcher { session: Session.new(Bar.open(folder, move place), now) }
+}
+
+priv fn Session.preview(s: Session) -> Option<Preview> {
+    if s.view_name.is_empty() || s.prompt.is_some() || s.at >= s.rows.len() { return .None }
+    let .Some(p) = s.bar.preview_of(s.rows[s.at]) else { return .None }
+    if p.body.len() > 6000 { p.body = p.body[0..p.body.floor_char_boundary(6000)].clone() }
+    .Some(move p)
+}
+
+pub fn Launcher.request(mut l: Launcher, move job: Effect) {
+    match job.name {
+        "forget" => {
+            l.cleared += 1
+            l.loaded = true
+            l.loading = false
+            l.history_warning = ""
+        }
+        "drop" => if !l.loaded { return }
+        "keep" | "load" => {
+            if !l.loaded {
+                if l.loading { return }
+                l.loading = true
+                job = Effect { name: "load" }
+            }
+            job.generation = l.cleared
+        }
+        "capture" | "preview" => job.generation = l.cleared
+        "put" | "script" => job.target = l.before
+        _ => ()
+    }
+    l.pending.push(move job)
+}
+
+pub fn Launcher.start(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.request(Effect { name: "load" })
+    l.refresh_apps()
+    let _ = l.send("start")
+}
+
+/// Send native events straight to the plugins. Only effects, never result rows,
+/// have a wire format. In particular a scroll doesn't copy the app catalogue.
+pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let now = seconds()
+    if now != l.session.bar.place.now {
+        l.session.bar.place.zone = offset(now)
+        l.session.bar.place.next_zone = offset(now + 86400)
+    }
+    if event == "typed" {
+        let q = std.text.lower(text.trim())
+        l.session.bar.place.random = if q == "uuid" || q.starts_with("password ") || q.starts_with("passwort ") {
+            std.sys.Random.bytes(1024) ?? []
+        } else { [] }
+    }
+    let previous = l.session.at
+    let old_top = l.top
+    let old_action_top = l.action_top
+    let old_action: Option<u64> = if l.session.panel is .Some(p) { .Some(p.at) } else { .None }
+    let rows = l.session.rows.len()
+    let actions = old_action.is_some()
+    let effects = l.session.on(event, text, now)
+    if event == "typed-action" { l.action_query = text.clone() }
+    if event == "typed" || event == "hidden" {
+        l.top = 0
+        l.wheel_remainder = 0
+        l.motion = Motion { enabled: l.motion.enabled }
+    }
+    if actions != l.session.panel.is_some() {
+        l.wheel_remainder = 0
+        l.motion.focus = Shift {}
+        l.motion.card = if l.motion.enabled && !actions { Shift { by: 6, start: now_ms(), duration: 145 } } else { Shift {} }
+    }
+    if event == "typed-action" || previous != l.session.at { l.wheel_remainder = 0 }
+    if event == "typed-action" || rows != l.session.rows.len() {
+        l.motion.focus = Shift {}
+        l.motion.scroll = Shift {}
+    }
+    if actions != l.session.panel.is_some() || event == "typed-action" { l.action_top = 0 }
+    if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
+    let next = l.session.preview()
+    let unchanged = next is .Some(p) && l.preview is .Some(old) && p.body == old.body && p.kind == old.kind
+    if !unchanged { l.preview_lines.clear() }
+    if !unchanged || previous != l.session.at || event == "typed" { l.preview_top = 0 }
+    l.preview = move next
+    let image = if l.preview is .Some(p) && p.kind == "image" { p.body.clone() } else { "" }
+    if image != l.image {
+        l.picture = []
+        l.image = image.clone()
+        if !image.is_empty() { l.request(Effect { name: "preview", a: image }) }
+    }
+    l.dirty = true
+    let used = false
+    for line in effects.lines() {
+        let fields = line.split("\t")
+        let name = fields[0].clone()
+        let field = fields.get_cloned(1) ?? ""
+        match name {
+            "used" => used = true
+            "find" | "stop" => {
+                l.generation += 1
+                l.search = field.clone()
+                l.search_at = if name == "find" { now_ms() + 10 } else { 0 }
+            }
+            "scroll" => l.reveal_row()
+            "clear" => { l.top = 0; l.motion.scroll = Shift {} }
+            "focus" => l.action_query = ""
+            "wake" => l.alarm = std.num.parse_u64(field) ?? 0
+            "follow" => l.follows = field == "on"
+            "learn" => {
+                l.keyboard.learn(unescape(field))
+                l.request(Effect { name: "snippets", a: if field.is_empty() { "off" } else { "on" } })
+            }
+            "quit" => l.quit = true
+            "" => ()
+            _ => {
+                if name == "put" || name == "save" || name == "keep" {
+                    let end = fields.len() - 1
+                    fields[end] = unescape(fields[end])
+                }
+                l.request(Effect { name, a: fields.get_cloned(1) ?? "", b: fields.get_cloned(2) ?? "",
+                    c: fields.get_cloned(3) ?? "", d: fields.get_cloned(4) ?? "" })
+            }
+        }
+    }
+    if event == "key" || event == "held" || event == "typed-action" {
+        if l.session.panel is .Some(p) {
+            let at = p.at.to_i32()
+            l.action_top = std.num.clamp(l.action_top, std.num.max(0, at - 8), at)
+        }
+    }
+    if old_action_top != l.action_top { l.motion.focus = Shift {} }
+    else if (event == "key" || event == "held") && rows == l.session.rows.len() && actions == l.session.panel.is_some() {
+        l.navigate(previous, old_top, old_action)
+    } else if previous != l.session.at || event == "select" { l.motion.focus = Shift {} }
+    used
+}
+
+pub fn Launcher.show(mut l: Launcher) {
+    if !l.shown {
+        l.shown = true
+        l.dirty = true
+        l.hover = .None
+        l.request(Effect { name: "windows" })
+        l.request(Effect { name: "login" })
+        if now_ms() >= l.apps_at { l.refresh_apps() }
+    }
+}
+
+pub fn Launcher.refresh_apps(mut l: Launcher) {
+    l.apps_at = now_ms() + 60_000
+    l.request(Effect { name: "apps" })
+}
+
+pub fn Launcher.hide(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.shown = false
+    l.numbers = false
+    l.numbers_at = 0
+    l.search_at = 0
+    l.search = ""
+    l.action_query = ""
+    l.generation += 1
+    l.hits.clear()
+    l.controls += 1
+    let _ = l.keyboard.key("")
+    let _ = l.send("hidden")
+}
+
+pub fn Launcher.key(mut l: Launcher, keys: str, repeated: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if l.numbers { l.numbers = false; l.dirty = true }
+    l.numbers_at = if keys == "ctrl" && l.session.panel.is_none() { now_ms() + 300 } else { 0 }
+    if keys.is_empty() || keys == "ctrl" { return false }
+    // Let the platform's text editor handle ordinary characters and composition.
+    if !l.session.is_recording() && !l.session.is_normal && (keys.len() == 1 || keys == "space") { return false }
+    l.send(if repeated { "held" } else { "key" }, keys)
+}
+
+pub fn Launcher.tick(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let t = now_ms()
+    if l.motion.next != 0 && t >= l.motion.next { l.dirty = true }
+    if l.numbers_at != 0 && t >= l.numbers_at {
+        l.numbers_at = 0
+        l.numbers = true
+        l.dirty = true
+    }
+    if l.search_at != 0 && t >= l.search_at {
+        l.search_at = 0
+        l.request(Effect { name: "find", a: std.mem.take(mut l.search), generation: l.generation })
+    }
+    if l.alarm != 0 && seconds() >= l.alarm {
+        l.alarm = 0
+        let _ = l.send("due")
+    }
+}
+
+/// Motion only schedules another frame while there is something left to draw.
+pub fn Launcher.delay(l: Launcher, maximum: u64) -> u64 {
+    let t = now_ms()
+    let wait = if l.alarm != 0 { std.num.min(maximum, 500u64) } else { maximum }
+    for deadline in [l.search_at, l.numbers_at, l.motion.next] {
+        if deadline != 0 { wait = std.num.min(wait, std.num.max(t, deadline) - t) }
+    }
+    wait
+}
+
+pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if result.name == "history-unsaved" || result.name == "history-saved" {
+        if result.generation != l.cleared { return }
+        l.history_warning = if result.name == "history-unsaved" { "History not saved. bbar will retry." } else { "" }
+        l.dirty = true
+        return
+    }
+    if result.name == "ended" {
+        if l.shown { l.request(Effect { name: "processes" }); let _ = l.send(result.a, result.b) }
+        return
+    }
+    if result.name == "clips" || result.name == "locked" || result.name == "clip" || result.name == "preview" {
+        if result.generation != l.cleared { return }
+        if result.name == "preview" {
+            if result.a == l.image { l.picture = std.mem.take(mut result.bytes); l.dirty = true }
+            return
+        }
+        if result.name != "clip" {
+            l.loading = false
+            l.loaded = result.name == "clips"
+            l.history_warning = if l.loaded { "" } else { "History locked. New copies stay in memory." }
+            if !l.loaded { l.dirty = true; return }
+        }
+    }
+    if result.name == "wrote" { l.before = result.target }
+    if result.name == "files" && (result.generation != l.generation || !l.shown) { return }
+    if result.name == "apps" && result.a.is_empty() { l.apps_at = 0; return }
+    if result.name == "failed" && !l.shown { l.request(Effect { name: "show" }) }
+    if !result.name.is_empty() { let _ = l.send(result.name, result.a) }
+}
+
+pub fn Launcher.click(mut l: Launcher, x: i32, y: i32) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let target = l.hit(x, y)
+    if target is .Row(_) | .Action(_) {
+        let t = now_ms()
+        if l.pressed_at != 0 && t < l.pressed_at + 500 { return }
+        l.pressed_at = t
+    }
+    match target {
+        .Row(i) => { let _ = l.send("press", "$i") }
+        .Action(i) => { let _ = l.send("press-action", "$i") }
+        .Panel => { let _ = l.send("panel") }
+        .Back => { let _ = l.send("back") }
+        .None => ()
+    }
+}
+
+/// An assistive app can retain a control after a new search has replaced
+/// its row. Never let a delayed press open the replacement.
+pub fn Launcher.control_id(l: Launcher, i: u64) -> u64 { l.controls * 32 + i }
+
+pub fn Launcher.press_control(mut l: Launcher, id: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let i = id % 32
+    if !l.shown || id / 32 != l.controls || i >= l.hits.len() { return }
+    let r = l.hits[i].bounds
+    l.click(r.x + r.w / 2, r.y + r.h / 2)
+}
+
+pub fn Launcher.point(mut l: Launcher, x: i32, y: i32) {
+    let target = l.hit(x, y)
+    if l.hover != target { l.hover = target; l.dirty = true }
+}
+
+pub fn chord(key: str, ctrl: bool, alt: bool, shift: bool, meta: bool = false, control: bool = false) -> str {
+    if key.is_empty() || key == "ctrl" { return key.clone() }
+    let keys = ""
+    if control { keys.push("control+") }
+    if ctrl { keys.push("ctrl+") }
+    if alt { keys.push("alt+") }
+    if meta { keys.push("super+") }
+    if shift { keys.push("shift+") }
+    keys.push(key)
+    keys
+}

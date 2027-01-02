@@ -1,0 +1,40 @@
+namespace bbar
+
+pub const MAX_IMAGE: u64 = 64 * 1024 * 1024
+
+/// Check the dimensions before handing an external PNG to the system decoder.
+pub fn png_size(bytes: [u8]) -> Option<(i32, i32)> {
+    if bytes.len() < 33 || bytes.len() > MAX_IMAGE { return .None }
+    if std.bytes.load_u64_be(bytes, 0) != 0x89504E470D0A1A0A || std.bytes.load_u32_be(bytes, 12) != 0x49484452 { return .None }
+    let w = std.bytes.load_u32_be(bytes, 16).to_u64()
+    let h = std.bytes.load_u32_be(bytes, 20).to_u64()
+    if w == 0 || h == 0 || w > 32768 || h > 32768 || w * h > 64_000_000 { return .None }
+    .Some((w.to_i32(), h.to_i32()))
+}
+
+pub fn Launcher.copied_image(mut l: Launcher, from_app: str, move bytes: Vec<u8>) {
+    if png_size(bytes) is .Some(size) {
+        l.request(Effect { name: "capture", a: clean_field(from_app), b: "${size.0} × ${size.1}", bytes: move bytes })
+    }
+}
+
+/// Ignore protected content even if the app omitted the platform's privacy flag.
+pub fn password_app(name: str) -> bool {
+    let lower = std.text.lower(name)
+    for prefix in ["1password", "bitwarden", "keepass", "dashlane", "keeper password", "proton pass", "enpass"] {
+        if lower.starts_with(prefix) { return true }
+    }
+    false
+}
+
+/// Only previews cross back to the UI at this size. Pasting always reads
+/// the original encrypted PNG, even if a preview is currently on screen.
+pub fn preview_png(move bytes: Vec<u8>, side: i32 = 900) -> Vec<u8> needs { Pictures, Shell, Memory, Cocoa } {
+    let .Some(dim) = png_size(bytes) else { return [] }
+    if dim.0 <= side && dim.1 <= side { return move bytes }
+    match std.os.target() {
+        .Windows => windows_thumbnail(bytes, side)
+        .MacOs => mac_thumbnail(bytes, side)
+        _ => []
+    }
+}

@@ -1,0 +1,332 @@
+namespace bbar
+
+pub struct WinUI {
+    hwnd: u64
+    edit: u64
+    icon: u64
+    l: Launcher
+    paths: Paths
+    shortcuts: Vec<str> = []
+    canvas: Canvas = Canvas {}
+    controls: Controls = Controls {}
+    dark: bool = false
+    visible: bool = false
+    hint: str = ""
+    placeholder: u64 = 0
+    panel: bool = false
+    hook: u64 = 0
+    clip_at: u64 = 0
+    tree_at: u64 = 0
+    attempts: u32 = 0
+    paste_at: u64 = 0
+    paste_target: u64 = 0
+    deadline: u64 = 0
+    sequence: u32 = 0
+}
+
+pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
+    with_windows(paths, background, { mut ui, jobs => ui.loop_messages(jobs); 0u8 })
+}
+
+pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8 from { run }) -> u8 needs { Windows } {
+    let _ = Win.dpi_mode(-4)
+    let id = wide("dev.aquitano.bbar")
+    let lock = Win.mutex(0, 0, id)
+    let running = WinJobs.error() == 183
+    defer { if lock != 0 { let _ = WinJobs.close(lock) } }
+    if running {
+        let other = Win.find(id, 0)
+        if other != 0 && !background { let _ = WinJobs.post(other, REOPEN, 0, 0) }
+        return 0
+    }
+    let instance = Win.module(0)
+    let com = WinJobs.initialize(0, 6) >= 0
+    defer { if com { WinJobs.uninitialize() } }
+    let token = 0u64
+    let started = Pictures.start(mut token, GdiOptions {}, 0) == 0
+    defer { if started { Pictures.stop(token) } }
+    let resource = Win.icon(instance, 1)
+    let icon = if resource == 0 { Win.icon(0, 32512) } else { resource }
+    let name = WinJobs.string(id)
+    defer WinJobs.free_string(name)
+    let cls = WindowClass { callback: Win.procedure().raw(), instance, icon, cursor: Win.cursor(0, 32512), name }
+    if Win.register(cls) == 0 { return 1 }
+    let hwnd = Win.window(0x88, id, wide("bbar"), 0x82000000, 0, 0, WIDTH, HEIGHT, 0, 0, instance, 0)
+    if hwnd == 0 { return 1 }
+    defer { let _ = Win.destroy(hwnd) }
+    let edit = Win.window(0, wide("EDIT"), wide(""), 0x50000080, 52, 18, 660, 28, hwnd, 1, instance, 0)
+    if edit == 0 { return 1 }
+    let _ = Win.send(edit, 0xC5, 200_000, 0)
+    let _ = Clipboard.listen(hwnd)
+    defer { let _ = Clipboard.stop(hwnd) }
+    let _ = Win.set(hwnd, TASKBAR, Win.broadcast(wide("TaskbarCreated")).to_u64())
+    let on = 1u32
+    let _ = Win.attribute(hwnd, 3, mut on, 4)
+    let money = locale(0x15)
+    let place = Place { home: paths.home.clone(), has_comma: locale(14) == ",", money: if money.is_empty() { "EUR" } else { money } }
+    let ui = WinUI { hwnd, edit, icon, l: Launcher.open(paths.folder, place), paths: paths.clone() }
+    if (try std.sys.Fs.read(panel_font(paths.program))) is .Ok(data) {
+        let count = 0u32
+        ui.canvas.inter = !data.is_empty() && data.len() < 2_000_000 &&
+            Draw.private_font(data, data.len().to_u32(), 0, mut count) != 0 && count >= 3
+    }
+    let jobs = Jobs.open(paths, hwnd)
+    let keys = ui.l.session.bar.usage.hotkey.clone()
+    let registered = register_key(hwnd, 1, keys)
+    ui.l.start()
+    if !background || !registered { ui.open() }
+    if !registered { let _ = ui.l.send("hotkey-taken", keys) }
+    // The notification area can take a while to respond at sign-in.
+    if ui.l.shown { ui.redraw(jobs) }
+    let _ = ui.tray(0)
+    let result = run(mut ui, jobs)
+    ui.learn(false)
+    let _ = ui.tray(2)
+    let _ = Win.release(hwnd, 1)
+    for i in 0..ui.shortcuts.len() { let _ = Win.release(hwnd, i.to_i32() + 2) }
+    ui.hide()
+    finish(move jobs)
+    result
+}
+
+pub fn WinUI.open(mut ui: WinUI) needs { Windows } {
+    if !ui.l.shown {
+        let before = win_before()
+        if before != ui.hwnd { ui.l.before = before }
+        ui.l.show()
+        ui.place()
+    } else { let _ = Win.front(ui.hwnd); let _ = Win.focus(ui.edit) }
+}
+
+priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
+    let animate = 0i32
+    ui.l.motion.enabled = Win.parameter(0x1042, 0, mut animate, 0) != 0 && animate != 0
+    let mouse = Point {}
+    let _ = Win.mouse(mut mouse)
+    let monitor = Win.screen(mouse, 2)
+    let info = Monitor {}
+    let _ = Win.info(monitor, mut info)
+    let area = info.work
+    let dx = 96u32
+    let dy = 96u32
+    let _ = Win.dpi(monitor, 0, mut dx, mut dy)
+    let dpi = std.num.clamp(dx.to_i32(), 96, 768)
+    let w = px(WIDTH, dpi)
+    let h = px(HEIGHT, dpi)
+    let x = area.left + (area.right - area.left - w) / 2
+    let y = area.top + std.num.clamp(area.bottom - area.top - h - px(8, dpi), 0, px(170, dpi))
+    ui.dark = dark_windows()
+    let dark = if ui.dark { 1u32 } else { 0u32 }
+    let _ = Win.attribute(ui.hwnd, 20, mut dark, 4)
+    let corners = 2u32
+    if Win.attribute(ui.hwnd, 33, mut corners, 4) != 0 {
+        let diameter = px(26, dpi)
+        let shape = Win.corners(0, 0, w + 1, h + 1, diameter, diameter)
+        if Win.clip(ui.hwnd, shape, 0) == 0 { let _ = Draw.delete(shape) }
+    }
+    let _ = Win.position(ui.hwnd, -1, x, y, w, h, 0x10)
+    let _ = Win.set(ui.hwnd, BRUSH, 0)
+    let _ = Win.send(ui.edit, 0x30, Draw.stock(17), 0)
+    ui.canvas.open(ui.hwnd, dpi)
+    ui.l.preview_lines.clear()
+    ui.hint = ""
+    ui.l.dirty = true
+}
+
+pub fn WinUI.hide(mut ui: WinUI) needs { Windows } {
+    if !ui.l.shown { return }
+    ui.visible = false
+    ui.l.hide()
+    ui.controls.clear()
+    let _ = Win.show(ui.hwnd, 0)
+    let _ = Win.set_text(ui.edit, wide(""))
+    let _ = Win.set(ui.hwnd, SURFACE, 0)
+    let _ = Win.set(ui.hwnd, BRUSH, 0)
+    let _ = Win.send(ui.edit, 0x30, Draw.stock(17), 0)
+    ui.canvas.close()
+}
+
+priv fn WinUI.redraw(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    ui.canvas.wrap(mut ui.l)
+    let frame = ui.l.frame(ui.dark)
+    ui.canvas.paint(frame, ui.l.picture, jobs)
+    let dpi = ui.canvas.dpi
+    let _ = Win.set(ui.hwnd, SURFACE, ui.canvas.dc)
+    let bg = bgr(if frame.actions { frame.theme.panel } else { frame.theme.background })
+    if ui.canvas.bg == 0 || ui.canvas.bg_color != bg {
+        if ui.canvas.bg != 0 { let _ = Draw.delete(ui.canvas.bg) }
+        ui.canvas.bg = Draw.brush(bg)
+        ui.canvas.bg_color = bg
+        let _ = Win.set(ui.hwnd, BACKGROUND, bg.to_u64())
+        let _ = Win.set(ui.hwnd, FOREGROUND, bgr(frame.theme.text).to_u64())
+        let _ = Win.set(ui.hwnd, BRUSH, ui.canvas.bg)
+    }
+    if !ui.visible || ui.panel != frame.actions || ui.hint != frame.hint {
+        let font = ui.canvas.face(if frame.actions { 14 } else { 18 }, false, true)
+        let _ = Win.send(ui.edit, 0x30, font, 0)
+        let _ = Win.send(ui.edit, 0xD3, 3, 0)
+        let r = frame.field
+        let y = r.y + if frame.actions { 2 } else { 1 }
+        let _ = Win.position(ui.edit, 0, px(r.x, dpi), px(y, dpi), px(r.w, dpi), px(r.h, dpi), 0x14)
+        let next = std.hot.box_new<(str, u32)>((frame.hint.clone(), bgr(frame.theme.weak)))
+        if Win.subclass(ui.edit, Win.editor().raw(), 1, next) != 0 {
+            let _ = std.hot.try_box_drop<(str, u32)>(ui.placeholder)
+            ui.placeholder = next
+        } else { std.hot.box_drop<(str, u32)>(next) }
+        ui.hint = frame.hint.clone()
+        ui.panel = frame.actions
+        let _ = Win.invalidate(ui.edit, 0, 1)
+    }
+    if ui.current_text() != frame.query {
+        let _ = Win.set_text(ui.edit, wide(frame.query))
+        let end = Win.text_len(ui.edit).to_u64()
+        let _ = Win.send(ui.edit, 0xB1, end, end)
+    }
+    ui.controls.update(ui.l, dpi)
+    let _ = Win.invalidate(ui.hwnd, 0, 0)
+    if !ui.visible {
+        ui.visible = true
+        let _ = Win.show(ui.hwnd, 5)
+        let _ = Win.front(ui.hwnd)
+        let _ = Win.focus(ui.edit)
+    }
+    let _ = Win.update(ui.hwnd)
+}
+
+priv fn WinUI.current_text(ui: WinUI) -> str needs { Win, WinJobs } {
+    let size = Win.text_len(ui.edit)
+    if size <= 0 { "" } else { win_text(ui.edit, size.to_u64()) }
+}
+
+priv fn WinUI.edited(mut ui: WinUI) needs { Windows } {
+    if !ui.l.shown || ui.panel != ui.l.session.panel.is_some() { return }
+    let text = ui.current_text()
+    if ui.panel {
+        if text != ui.l.action_query { let _ = ui.l.send("typed-action", text) }
+    } else if text != ui.l.session.query { let _ = ui.l.send("typed", text) }
+}
+
+pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    loop {
+        ui.l.tick()
+        if ui.tree_at != 0 && now_ms() >= ui.tree_at {
+            ui.tree_at = 0
+            let _ = jobs.submit(Effect { name: "blood-tree", a: "quiet" })
+        }
+        if ui.clip_at != 0 && now_ms() >= ui.clip_at { ui.clip_at = 0; ui.read_clipboard() }
+        if ui.paste_at != 0 && now_ms() >= ui.paste_at { ui.paste() }
+        loop {
+            let .Ok(reply) = jobs.replies.try_recv() else { break }
+            if reply.name == "icon" {
+                if ui.canvas.received(move reply) { ui.l.dirty = true }
+            } else if reply.name == "put" { ui.l.pending.push(move reply) }
+            else { ui.l.reply(move reply) }
+        }
+        while !ui.l.pending.is_empty() {
+            let list = std.mem.take(mut ui.l.pending)
+            std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
+        }
+        if ui.l.quit { break }
+        if ui.l.shown && ui.l.dirty { ui.redraw(jobs) }
+        let msg = Message {}
+        if Win.peek(mut msg, 0, 0, 0, 1) == 0 {
+            let wait = ui.l.delay(0xFFFFFFFF)
+            let now = now_ms()
+            for time in [ui.paste_at, ui.clip_at, ui.tree_at] { if time != 0 { wait = std.num.min(wait, std.num.max(time, now) - now) } }
+            let _ = Win.wait(0, 0, wait.to_u32(), 0x04FF, 4)
+            continue
+        }
+        if msg.id == 0x12 { break }
+        if !ui.consume(msg) {
+            let _ = Win.translate(msg)
+            let _ = Win.dispatch(msg)
+            if msg.window == ui.edit && (msg.id == 0x0102 || msg.id == 0x0302) { ui.edited() }
+        }
+    }
+}
+
+priv fn signed_word(x: u64) -> i32 {
+    let v = (x & 65535).to_i32()
+    if v > 32767 { v - 65536 } else { v }
+}
+
+priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
+    let x = points(signed_word(msg.lp), ui.canvas.dpi)
+    let y = points(signed_word(msg.lp >> 16), ui.canvas.dpi)
+    match msg.id {
+        WAKE => ()
+        ACCESS => if ui.controls.list == 0 {
+            ui.controls.open(ui.hwnd)
+            ui.l.dirty = true
+        }
+        PRESS => ui.l.press_control(msg.wp)
+        SELECT => if ui.l.shown && msg.wp / 32 == ui.l.controls && msg.wp % 32 < ui.l.hits.len() {
+            let target = ui.l.hits[msg.wp % 32].target
+            match target {
+                .Row(i) | .Action(i) => { let _ = ui.l.send("select", "$i") }
+                _ => ()
+            }
+        }
+        QUIT => ui.l.quit = true
+        REOPEN => ui.open()
+        HIDE => if WinJobs.foreground() != ui.hwnd || msg.wp != 0 { ui.hide() }
+        EDITED => ui.edited()
+        CLIPBOARD => { ui.attempts = 0; ui.clip_at = 0; ui.read_clipboard() }
+        EXPAND => ui.expand(msg.wp)
+        TRAY => ui.menu(msg.lp)
+        REFRESH => if ui.l.shown { ui.place() }
+        0x312 => {
+            if msg.wp == 1 { if ui.l.shown { ui.hide() } else { ui.open() } }
+            else if msg.wp >= 2 && msg.wp - 2 < ui.shortcuts.len() {
+                if !ui.l.shown { ui.l.before = win_before() }
+                let _ = ui.l.send("fired", ui.shortcuts[msg.wp - 2])
+            }
+        }
+        0x100 | 0x104 if ui.l.shown => {
+            let keys = keys_of((msg.wp & 255).to_u32())
+            if ui.l.key(keys, (msg.lp & 0x40000000) != 0) { return true }
+            if keys == "ctrl+a" { let _ = Win.send(ui.edit, 0xB1, 0, std.u64.MAX); return true }
+            return false
+        }
+        0x101 | 0x105 if ui.l.shown => { let _ = ui.l.key("", false); return false }
+        0x200 if msg.window == ui.hwnd => ui.l.point(x, y)
+        0x201 if msg.window == ui.hwnd => ui.l.click(x, y)
+        0x20A if ui.l.shown => {
+            let delta = -signed_word(msg.wp >> 16)
+            let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
+            let _ = Win.client(ui.hwnd, mut pt)
+            let x = points(pt.x, ui.canvas.dpi)
+            if delta % 120 == 0 { ui.l.wheel(x, delta / 120 * 3) }
+            else { ui.l.wheel(x, delta, true) }
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows } {
+    match job.name {
+        "show" => ui.open()
+        // Starting a second copy brings the disk map to the front. Let
+        // Windows finish launching its login items before testing the pipe.
+        "blood-tree" if job.a == "quiet" => {
+            if starts_with_windows("blood-tree") { ui.tree_at = now_ms() + 30_000 }
+            else { let _ = jobs.submit(move job) }
+        }
+        "window" => {
+            let target = std.num.parse_u64(job.b) ?? 0
+            if target != 0 {
+                if job.a == "close" { let _ = WinJobs.post(target, 0x10, 0, 0) } else { win_switch(target) }
+            }
+        }
+        "run" if job.a == "properties" => ui.l.reply(windows_action(ui.paths, job))
+        "hide" => ui.hide()
+        "snippets" => ui.learn(job.a == "on")
+        "put" if job.b == "image" && job.bytes.is_empty() => { let _ = jobs.submit(move job) }
+        "copy" | "put" => ui.put(job)
+        "login" | "autostart" => ui.login(job.name == "autostart")
+        "hotkey" | "listen" | "unlisten" => ui.shortcut(job)
+        "notify" => if !ui.tray(1, job.a, job.b) { ui.open(); let _ = ui.l.send("say", "${job.a} ${job.b}") }
+        _ => if !jobs.submit(move job) { let _ = ui.l.send("failed", "A background task could not start") }
+    }
+}

@@ -1,33 +1,36 @@
 namespace bbar
 
-/// What the settings window shows for this id: its value, or nothing when it is not there.
-priv fn shown_value(s: Session, id: str) -> str {
-    for line in s.settings_model().lines() {
-        let parts = line.split("\t")
-        if parts.len() == 10 && parts[3] == id { return if parts[7].is_empty() { "-" } else { parts[7].clone() } }
-    }
-    ""
+/// The settings with the row of this id chosen.
+priv fn at_setting(id: str) -> Session {
+    let s = session()
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, id)
+    s
 }
 
-priv fn turn(mut s: Session, id: str) -> str { play(mut s, [("set", "change\t$id\t")]) }
+priv fn go_to(mut s: Session, id: str) { for i in 0..s.rows.len() { if s.rows[i].id == id { s.at = i } } }
 
-test "a setting changes in its window, and it is there after a restart" {
-    let s = session()
-    assert play(mut s, [("key", "ctrl+,")]) == "used\nhide\nsettings\tgeneral\n" && shown_value(s, "vim") == "Off"
-    let _ = turn(mut s, "vim")
-    assert shown_value(s, "vim") == "On"
-    let _ = play(mut s, [("set", "change\ttheme\tdark"), ("set", "change\tmatching\ttypos"), ("set", "change\tletters-key\tcaps"), ("set", "change\tplugin:web\t")])
+test "Enter switches a setting, stays there, and it is there after a restart" {
+    let s = at_setting("vim")
+    assert s.rows[s.at].right == "Off"
+    let _ = play(mut s, [("key", "enter")])
+    assert s.rows[s.at].id == "vim" && s.rows[s.at].right == "On"
+    go_to(mut s, "matching")
+    let _ = play(mut s, [("key", "enter")])
+    go_to(mut s, "plugin:web")
+    let _ = play(mut s, [("key", "enter")])
     let again = Settings.new()
     again.read(s.bar.settings.text())
-    assert again.theme == "dark" && s.model().contains("theme\tdark\n")
-    assert again.is_vim && again.letters_key == "caps" && again.is_set_up && again.matching == .Typos && again.learns && !again.is_on("web") && again.is_on("clips")
+    assert again.is_vim && again.matching == .Typos && again.learns && !again.is_on("web") && again.is_on("clips")
     assert again.text() == s.bar.settings.text()
 }
 
 test "a plugin that is off adds nothing, keeps nothing, and can be turned on where it was" {
     let s = session()
     give(mut s, "clipboard history", "hotkey", "ctrl+alt+v")
-    let _ = turn(mut s, "plugin:clips")
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "plugin:clips")
+    let _ = play(mut s, [("key", "enter")])
     assert play(mut s, [("clip", "text\tEditor\nsecret")]).is_empty() && s.bar.clips.list.is_empty()
     let _ = play(mut s, [("hidden", ""), ("typed", "clipboard history")])
     for r in s.rows { assert r.id != "show:clips" }
@@ -40,10 +43,12 @@ test "a plugin that is off adds nothing, keeps nothing, and can be turned on whe
 test "without the plugin no keyword is followed and no file is looked for" {
     let s = session()
     s.bar.snippets.set("mail", "me@example.com")
-    assert turn(mut s, "plugin:snippets").contains("learn\t\n")
-    assert turn(mut s, "plugin:snippets").contains("learn\tmail")
-    let _ = turn(mut s, "plugin:files")
-    assert !play(mut s, [("typed", "report")]).contains("find")
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "plugin:snippets")
+    assert play(mut s, [("key", "enter")]).contains("learn\t\n")
+    assert play(mut s, [("key", "enter")]).contains("learn\tmail")
+    go_to(mut s, "plugin:files")
+    assert !play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "report")]).contains("find")
 }
 
 priv fn finds(mut b: Bar, matching: Matching, typed: str, id: str) -> bool {
@@ -65,8 +70,9 @@ test "what was learned neither counts nor grows while that is off" {
     let s = session()
     let _ = play(mut s, [("typed", "note"), ("key", "down"), ("key", "enter"), ("hidden", ""), ("typed", "note")])
     assert s.rows[0].id == "note"
-    let _ = turn(mut s, "learn")
-    let _ = play(mut s, [("hidden", ""), ("typed", "note")])
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "learn")
+    let _ = play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "note")])
     assert s.rows[0].id == "pad"
 }
 
@@ -74,19 +80,14 @@ test "hotkeys and short names are together, and can be changed and removed" {
     let s = session()
     give(mut s, "onenote", "hotkey", "ctrl+alt+o")
     give(mut s, "notepad", "short", "np")
-    assert shown_value(s, "ctrl+alt+o") == "ctrl+alt+o" && shown_value(s, "np") == "np"
-    let _ = play(mut s, [("set", "record\tctrl+alt+o\t"), ("set", "key\t\ta")])
-    assert s.records == "ctrl+alt+o"
-    give(mut s, "lock", "hotkey", "ctrl+alt+l")
-    let _ = play(mut s, [("set", "record\thotkey\t")])
-    assert play(mut s, [("fired", "ctrl+alt+l")]).is_empty() && s.notice.ends_with("already opens Lock Screen")
-    let _ = play(mut s, [("set", "remove\tctrl+alt+l\tkeys"), ("set", "record\tctrl+alt+o\t")])
-    assert play(mut s, [("set", "key\t\tctrl+alt+p")]) == "unlisten\tctrl+alt+o\nlisten\tctrl+alt+p\n" && s.records.is_empty()
-    assert play(mut s, [("set", "remove\tctrl+alt+p\tkeys")]).contains("unlisten\tctrl+alt+p\n")
-    assert play(mut s, [("set", "alias\tnp\t")]).starts_with("show\n")
-    let _ = play(mut s, [("typed", "pad"), ("key", "enter")])
-    assert shown_value(s, "np").is_empty() && shown_value(s, "pad") == "pad"
-    let _ = play(mut s, [("set", "remove\tpad\talias")])
+    let _ = play(mut s, [("key", "ctrl+,")])
+    go_to(mut s, "ctrl+alt+o")
+    assert s.rows[s.at].title == "OneNote" && s.rows[s.at].right == key_label("ctrl+alt+o")
+    assert play(mut s, [("key", "enter"), ("key", "ctrl+alt+p")]) == "used\nunlisten\tctrl+alt+o\nlisten\tctrl+alt+p\n" && s.view_name == "settings"
+    go_to(mut s, "ctrl+alt+p")
+    assert play(mut s, [("key", "ctrl+shift+x")]).contains("unlisten\tctrl+alt+p\n")
+    go_to(mut s, "np")
+    let _ = play(mut s, [("key", "ctrl+shift+x")])
     assert s.bar.usage.names.is_empty()
 }
 
@@ -127,8 +128,7 @@ priv fn swallows(mut s: Session, keys: str) { assert play(mut s, [("key", keys.c
 test "a hotkey of a plugin that is off offers to turn it on" {
     let s = session()
     give(mut s, "create snippet", "hotkey", "ctrl+alt+n")
-    let _ = play(mut s, [("typed", "clear clipboard")])
-    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
+    give(mut s, "clear clipboard", "hotkey", "ctrl+alt+x")
     if !is_mac() { give(mut s, "disk", "hotkey", "ctrl+alt+d") }
     let all = s.bar.settings.clone()
     all.off = ["snippets", "clips", "files"]
@@ -139,9 +139,9 @@ test "a hotkey of a plugin that is off offers to turn it on" {
 }
 
 test "nothing that is copied is read while the history is off" {
-    let s = session()
-    assert turn(mut s, "plugin:clips").contains("follow\toff\n") && play(mut s, [("start", "")]).contains("follow\toff\n")
-    assert turn(mut s, "plugin:clips").contains("follow\ton\n")
+    let s = at_setting("plugin:clips")
+    assert play(mut s, [("key", "enter")]).contains("follow\toff\n") && play(mut s, [("start", "")]).contains("follow\toff\n")
+    assert play(mut s, [("key", "enter")]).contains("follow\ton\n")
 }
 
 test "moving in Vim mode takes back the first Enter" {
@@ -155,22 +155,23 @@ test "moving in Vim mode takes back the first Enter" {
 
 test "in Vim mode no key changes the text, and the sign for it is there only then" {
     let s = session()
+    let _ = play(mut s, [("key", "ctrl+,")])
     s.bar.settings.is_vim = true
     let _ = play(mut s, [("key", "escape")])
     for keys in ["ctrl+v", "ctrl+z", "ctrl+x", "delete", "ctrl+alt+q", "shift+space", "shift+backspace", "ctrl+backspace", "7", "shift+7", "a"] { swallows(mut s, keys) }
     assert s.model().contains("NORMAL")
-    let _ = turn(mut s, "vim")
+    go_to(mut s, "vim")
+    let _ = play(mut s, [("key", "l")])
     assert !s.model().contains("NORMAL") && play(mut s, [("key", "a")]).is_empty()
 }
 
 test "a new hotkey shows at once, and what has no switch cannot be turned off" {
-    let s = session()
-    assert play(mut s, [("set", "record\thotkey\t"), ("set", "key\t\talt+shift+b")]) == "hotkey\talt+shift+b\n"
+    let s = at_setting("hotkey")
     let _ = play(mut s, [("hotkey-set", "alt+shift+b")])
-    assert shown_value(s, "hotkey") == "alt+shift+b"
+    assert s.rows[s.at].right == key_label("alt+shift+b")
     let again = Settings.new()
     again.read("off\tsettings\noff\tapps\noff\tweb\n")
-    assert again.off == ["letters", "web"]
+    assert again.off == ["web"]
 }
 
 test "an umlaut without its dots is no second mistake" {
@@ -190,151 +191,19 @@ test "a hidden app keeps its hotkey and short name, and the settings show it aga
     assert play(mut s, [("fired", "ctrl+alt+n")]).contains("run\topen\tshell:AppsFolder\\pad")
     let _ = play(mut s, [("hidden", ""), ("typed", "np")])
     assert s.rows[0].id == "pad"
-    assert shown_value(s, "pad") == "store"
-    let _ = play(mut s, [("set", "show\tpad\tstore"), ("hidden", ""), ("typed", "notepad")])
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "hidden")])
+    assert s.rows.len() == 1 && s.rows[0].title == "Notepad"
+    let _ = play(mut s, [("key", "enter"), ("hidden", ""), ("typed", "notepad")])
     assert s.bar.usage.hidden.is_empty() && s.rows[0].id == "pad"
 }
 
 test "file search that was hidden can be shown again" {
     let s = session()
     let _ = play(mut s, [("typed", "report"), ("files", "?")])
-    for i in 0..s.rows.len() { if s.rows[i].id == "bbar:files" { s.at = i } }
+    go_to(mut s, "bbar:files")
     let _ = play(mut s, [("key", "ctrl+k"), ("typed-action", "hide"), ("key", "enter")])
     for r in s.rows { assert r.id != "bbar:files" }
-    assert play(mut s, [("set", "show\tbbar:files\t${s.bar.usage.hidden[0].kind}")]).is_empty()
+    let _ = play(mut s, [("key", "ctrl+,"), ("typed", "hidden")])
+    assert s.rows.len() == 1 && !play(mut s, [("key", "enter")]).contains("blood-tree")
     assert s.bar.usage.hidden.is_empty()
-}
-
-test "the first steps come once, and only for someone new" {
-    provide { std.sys.MemFs } {
-        let s = Session.new(Bar.open("bbar", Place {}), NOW)
-        assert s.on("start", "", NOW).contains("settings\tgeneral\n") && s.settings_model().starts_with("1\t0\t")
-        let _ = s.on("set", "tried\t\t", NOW)
-        assert s.settings_model().starts_with("1\t1\t")
-        for line in s.on("set", "step\t\t0", NOW).lines() {
-            let parts = line.split("\t")
-            if parts[0] == "save" { std.sys.Fs.make_dir_all("bbar")?; std.sys.Fs.write(parts[1], std.bytes.of_str(unescape(parts[2])))? }
-        }
-        let again = Session.new(Bar.open("bbar", Place {}), NOW)
-        assert !again.on("start", "", NOW).contains("settings\t") && again.settings_model().starts_with("0\t")
-    }
-}
-
-test "a letter is given, taken away and given back in the settings" {
-    let s = session()
-    let _ = play(mut s, [("windows", "1\tNews\tBrave\tC:\\brave.exe\n")])
-    assert shown_value(s, "letter:Brave") == "B"
-    let _ = play(mut s, [("set", "record\tletter:Brave\t"), ("set", "key\t\tw")])
-    assert shown_value(s, "letter:Brave") == "W" && s.bar.settings.pins[0].file == "C:\\brave.exe"
-    let _ = play(mut s, [("set", "record\tletter:Brave\t"), ("set", "key\t\tbackspace")])
-    assert shown_value(s, "letter:Brave") == "B" && s.bar.settings.pins.is_empty()
-    let _ = play(mut s, [("windows", "1\tNews\tBrave\tb\n2\ta\tBlender\tc\n3\tb\tMail\tm\n")])
-    assert s.settings_model().contains("\tBrave\tShared with Blender\tB\t") && s.settings_model().contains("\tMail\t\tM\t")
-}
-
-test "a command shares its hotkey and alias with the launcher and the shortcuts page" {
-    let s = session()
-    give(mut s, "onenote", "hotkey", "ctrl+alt+o")
-    let _ = play(mut s, [("settings-page", "clips"), ("set", "record\tcommand:show:clips\t"), ("set", "key\t\tctrl+c")])
-    assert s.records == "command:show:clips" && s.is_error
-    let events = play(mut s, [("set", "key\t\tctrl+alt+o")])
-    assert s.notice.contains("OneNote") && s.notice.contains("Clipboard History")
-    let _ = play(mut s, [("set", "command-alias\tcommand:show:clips\tCC")])
-    assert events.contains("unlisten\tctrl+alt+o\nlisten\tctrl+alt+o\n")
-    assert s.settings_model().contains("\tctrl+alt+o\tcc\t") && shown_value(s, "command:show:timers").is_empty()
-    let _ = play(mut s, [("settings-page", "shortcuts"), ("typed", "cc")])
-    assert shown_value(s, "cc") == "cc" && shown_value(s, "ctrl+alt+o") == "ctrl+alt+o" && s.rows[0].id == "show:clips"
-    let _ = play(mut s, [("set", "remove\tctrl+alt+o\tkeys"), ("settings-page", "")])
-    assert shown_value(s, "command:show:clips") == "-" && shown_value(s, "command:show:timers") == "-"
-}
-
-test "editing a keyword keeps other entries and all the lines of the text" {
-    let s = session()
-    s.bar.snippets.set("one", "First")
-    s.bar.snippets.set("two", "Second")
-    let _ = play(mut s, [("set", "edit-snippet\tone\ttwo\nNew")])
-    assert s.is_error && s.bar.snippets.list.len() == 2 && s.bar.snippets.list[1].text == "Second"
-    let _ = play(mut s, [("set", "edit-snippet\tone\tthree\nLine 1\\nLine 2\\tC:\\\\Users")])
-    assert s.bar.snippets.find("three") is .Some(body) && body == "Line 1\nLine 2\tC:\\Users"
-    let _ = play(mut s, [("set", "remove-snippet\tthree\t")])
-    assert s.bar.snippets.list.len() == 1 && s.bar.snippets.list[0].text == "Second"
-    s.bar.set_link("old", "https://example.com")
-    let _ = play(mut s, [("set", "edit-link\told\tnew\nnot an address")])
-    assert s.is_error && s.bar.links.list[0].keyword == "old"
-    let _ = play(mut s, [("set", "edit-link\told\tNEW\nexample.org/?q={query}")])
-    assert s.bar.links.list.len() == 1 && s.bar.links.list[0].address == "https://example.org/?q={query}" && s.bar.links.list[0].keyword == "new"
-}
-
-test "only confirming clear history forgets the pinned copies too" {
-    let s = session()
-    let _ = play(mut s, [("clip", "text\tEditor\nhello")])
-    s.bar.clips.list[0].is_pinned = true
-    let _ = play(mut s, [("set", "clear-history\t\t")])
-    assert !s.bar.clips.list.is_empty()
-    assert play(mut s, [("set", "clear-history\t\tconfirmed")]).contains("forget\n") && s.bar.clips.list.is_empty()
-}
-
-test "examples open the search that understands what is typed" {
-    let s = session()
-    let _ = play(mut s, [("settings-page", "emoji"), ("example", "rocket")])
-    assert s.view_name == "emoji" && s.query == "rocket" && !s.rows.is_empty()
-    let _ = play(mut s, [("settings-page", "answers"), ("example", "20% off 150")])
-    assert s.view_name.is_empty() && s.rows[0].kind == "answer"
-    let _ = play(mut s, [("settings-page", "timers"), ("example", "10 min tea"), ("key", "enter")])
-    assert s.settings_model().contains("Until ")
-}
-
-test "a short name cannot be taken from another result by settings or the action panel" {
-    let s = session()
-    give(mut s, "onenote", "short", "on")
-    let _ = play(mut s, [("set", "command-alias\tcommand:show:clips\tON")])
-    assert s.is_error && s.notice.contains("OneNote")
-    give(mut s, "notepad", "short", "on")
-    assert s.is_error && s.notice.contains("OneNote")
-    assert s.bar.usage.row_of_name("on", false) is .Some(row) && row.id == "note"
-}
-
-test "a rejected replacement restores the last working hotkey on disk and in the launcher" {
-    let s = session()
-    let _ = play(mut s, [("set", "record\tcommand:show:clips\t"), ("set", "key\t\tctrl+alt+v"), ("set", "record\tcommand:show:clips\t")])
-    provide { std.sys.MemFs } {
-        let _ = send(mut s, "set", "key\t\tctrl+alt+f", NOW)
-        let effects = send(mut s, "hotkey-taken", "ctrl+alt+f", NOW)
-        assert s.is_error && effects.contains("listen\tctrl+alt+v\n")
-        let path = "bbar.txt"
-        let again = Usage.parse(path.clone(), open_text(mut path))
-        assert again.row_of_name("ctrl+alt+v", true) is .Some(old) && old.id == "show:clips"
-        assert again.row_of_name("ctrl+alt+f", true).is_none()
-    }
-    let _ = play(mut s, [("fired", "ctrl+alt+v")])
-    assert s.view_name == "clips"
-}
-
-test "clear history cannot get a new hotkey in the action panel or replace an old one" {
-    let s = session()
-    let _ = play(mut s, [("typed", "clear clipboard"), ("key", "ctrl+k"), ("typed-action", "hotkey")])
-    assert s.rows[0].id == "bbar:clear-clips" && !s.model().contains("Set Hotkey")
-    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
-    let _ = play(mut s, [("set", "record\tctrl+alt+x\t"), ("set", "key\t\tctrl+alt+y")])
-    assert s.bar.usage.row_of_name("ctrl+alt+y", true).is_none()
-}
-
-test "a saved clear history hotkey waits for Enter even after a refresh" {
-    let s = session()
-    let _ = play(mut s, [("clip", "text\tEditor\nkeep"), ("typed", "clear clipboard")])
-    s.bar.clips.list[0].is_pinned = true
-    s.bar.usage.name("ctrl+alt+x", true, s.rows[0])
-    let effects = play(mut s, [("hidden", ""), ("fired", "ctrl+alt+x")])
-    assert effects.contains("show\n") && !effects.contains("forget\n") && s.notice.contains("Enter")
-    let _ = play(mut s, [("key", "escape")])
-    assert s.notice.is_empty() && !s.bar.clips.list.is_empty()
-    let _ = play(mut s, [("fired", "ctrl+alt+x"), ("fired", "ctrl+alt+x"), ("windows", "")])
-    assert !s.bar.clips.list.is_empty()
-    assert play(mut s, [("key", "enter")]).contains("forget\n") && s.bar.clips.list.is_empty()
-}
-
-test "settings do not send the body of every snippet when searching" {
-    let s = session()
-    s.bar.snippets.set("sig", "Regards,\nSecond line\twith a tab")
-    assert s.settings_model().contains("Regards,") && !s.settings_model().contains("Second line")
 }
