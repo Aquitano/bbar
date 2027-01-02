@@ -158,19 +158,30 @@ test "deleting clipboard items from the bottom keeps the next paste target visib
     }
 }
 
-test "wide clipboard lines wrap without losing text and the next item starts at its first line" {
+test "wide clipboard lines wrap, scroll with the trackpad and reset on the next item" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = Launcher.open("data", Place {})
         let _ = l.send("clip", "text\tEditor\nshort")
         let long = "W".repeat(900)
+        long.push("!")
         let _ = l.send("clip", "text\tEditor\n$long")
         let _ = l.send("typed", "clipboard history")
         assert l.key("enter", false)
         l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
         assert std.text.join(l.preview_lines, "") == long
         for line in l.preview_lines { assert line.len() <= 29 }
+        l.wheel(501, 9, true)
+        let frame = l.frame(true)
+        let rows = [op.box for op in frame.ops if op.text == l.preview_lines[0]]
+        assert rows[0].y == BODY_TOP + 12 - 9
         l.wheel(501, 6)
-        assert l.preview_top == 6
+        assert l.preview_top == 9 + 6 * rows[0].h
+        l.wheel(501, 1000, true)
+        let end = l.frame(true)
+        let clips = [op.box for op in end.ops if op.kind == .Clip && op.box.x == rows[0].x]
+        let last = [op.box for op in end.ops if op.box.x == rows[0].x && op.text.ends_with("!")]
+        assert clips.len() == 1 && last.len() == 1
+        assert last[0].y + last[0].h == clips[0].y + clips[0].h
         assert l.key("ctrl+shift+x", false)
         assert l.preview_top == 0
         l.wrap_preview { text, _size, _bold => text.len().to_i32() * 14 }
