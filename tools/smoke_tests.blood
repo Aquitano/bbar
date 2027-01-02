@@ -289,6 +289,14 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
         let _ = Draw.select(ui.canvas.dc, previous)
         if !wide_text(font).starts_with("Inter") { return 51 }
     }
+    // Sample the rightmost pixel on a 125% surface, even on a 100% runner.
+    let scaled = Canvas {}
+    scaled.open(ui.hwnd, 120)
+    scaled.fill(rect(0, 0, WIDTH, HEIGHT), theme(false).background, 0)
+    let edge = Draw.pixel(scaled.surface(), px(WIDTH, 120) - 1, 200)
+    scaled.close()
+    let _ = Win.set(ui.hwnd, SURFACE, ui.canvas.surface())
+    if edge != bgr(theme(false).background) { return 61 }
     // WM_GETOBJECT prompts the window to expose its native accessibility controls.
     let _ = Win.send(ui.hwnd, 0x3D, 0, 0xFFFFFFFC)
     for c in std.utf16.utf8_to_utf16("12*7+3") { let _ = WinJobs.post(ui.edit, 0x102, c.to_u64(), 1) }

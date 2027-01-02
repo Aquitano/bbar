@@ -62,8 +62,16 @@ pub fn bgr(rgb: u32) -> u32 { (rgb & 0xFF00) | ((rgb & 255) << 16) | ((rgb >> 16
 pub fn px(n: i32, dpi: i32) -> i32 { (n * dpi + 48) / 96 }
 pub fn points(n: i32, dpi: i32) -> i32 { (n * 96 + dpi / 2) / dpi }
 
-priv fn Rect.device(r: Rect, dpi: i32) -> Bounds {
-    Bounds { left: px(r.x, dpi), top: px(r.y, dpi), right: px(r.x + r.w, dpi), bottom: px(r.y + r.h, dpi) }
+priv fn Canvas.device(c: Canvas, r: Rect) -> Bounds {
+    let edge = Bounds { left: px(r.x, c.density), top: px(r.y, c.density),
+        right: px(r.x + r.w, c.density), bottom: px(r.y + r.h, c.density) }
+    // At 125% the panel is 937.5 px wide. The surface doubles the rounded
+    // width to 1876, so extend edge fills through the last source pixel.
+    if c.density != c.dpi {
+        if r.x + r.w == WIDTH { edge.right = 2 * px(WIDTH, c.dpi) }
+        if r.y + r.h == HEIGHT { edge.bottom = 2 * px(HEIGHT, c.dpi) }
+    }
+    edge
 }
 
 pub struct Face { size: i32, weight: i32, handle: u64 }
@@ -196,13 +204,13 @@ pub fn Canvas.label(mut c: Canvas, op: Ink) needs { Draw } {
         let font = c.face(run.size, run.bold)
         let _ = Draw.select(c.dc, font)
         let _ = Draw.text_color(c.dc, bgr(run.color))
-        let r = run.box.device(c.density)
+        let r = c.device(run.box)
         let _ = Draw.text(c.dc, wide(run.text), -1, mut r, 0x924)
     }
 }
 
 pub fn Canvas.fill(c: Canvas, box: Rect, color: u32, radius: i32) needs { Draw } {
-    let r = box.device(c.density)
+    let r = c.device(box)
     let _ = Draw.color(c.dc, bgr(color))
     if radius > 0 {
         let d = px(radius * 2, c.density)
@@ -271,7 +279,7 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
         })
     }
     for op in frame.ops {
-        let r = op.box.device(c.density)
+        let r = c.device(op.box)
         let w = r.right - r.left
         let h = r.bottom - r.top
         match op.kind {
@@ -288,7 +296,7 @@ pub fn Canvas.paint(mut c: Canvas, frame: Frame, picture: Vec<u8>, jobs: Jobs) n
                 if c.shadow == 0 { continue }
                 let old = Draw.select(c.scratch, c.shadow)
                 card_shadow(op.box, { source, dest =>
-                    let d = dest.device(c.density)
+                    let d = c.device(dest)
                     let _ = Draw.blend(c.dc, d.left, d.top, d.right - d.left, d.bottom - d.top,
                         c.scratch, source.x, source.y, source.w, source.h, 0x01FF0000)
                 })
