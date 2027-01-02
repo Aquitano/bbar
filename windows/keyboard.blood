@@ -1,0 +1,339 @@
+/// The keyboard of the whole computer, for snippets and App Letters. Windows asks here before any program gets
+/// a key and waits for the answer, so this has a thread of its own that never does anything slow.
+namespace bbar
+
+/// Marks the keys that bbar sends itself. Programs that remap keys send some too, and those count.
+pub const OURS: u64 = 0x62626172
+/// A key that no keyboard has and Windows gives no meaning.
+priv const UNUSED: u32 = 0xE8
+/// A key that is down repeats sooner than this.
+priv const LONGEST_REPEAT: u64 = 1200
+
+pub struct Ears {
+    holding: Holding = Holding {}
+    typist: Typist = Typist.new()
+    snippets: bool = false
+    /// The window that gets the letters of a snippet's keyword.
+    window: u64 = 0
+    /// When each letter that no program got was last down. Nobody gets its release either.
+    taken: Vec<u64> = Vec.filled(26, 0u64)
+    /// Keys to press and let go, for the programs.
+    strokes: Vec<(u32, bool)> = []
+    texts: Vec<Effect> = []
+}
+
+priv fn is_modifier(vk: u32) -> bool { (vk >= 16 && vk <= 18) || vk == 91 || vk == 92 || (vk >= 160 && vk <= 165) }
+
+/// Windows only changes what is down once the hook has answered.
+priv fn modifiers_after(vk: u32, is_down: bool, before: Vec<u32>) -> u32 {
+    let mask: u32 = 0
+    for (bit, both, left, right) in [(CTRL, 17u32, 162u32, 163u32), (ALT, 18, 164, 165), (SHIFT, 16, 160, 161), (LOGO, 0, 91, 92)] {
+        let down = if vk == both { is_down } else { (if vk == left { is_down } else { before.contains(left) }) || (if vk == right { is_down } else { before.contains(right) }) }
+        if down { mask |= bit }
+    }
+    mask
+}
+
+priv fn Ears.hide_tap(mut e: Ears, first: bool) {
+    // Alt alone opens a menu, and Win alone opens Start. Not with another key in between.
+    if first && !(e.holding.key is .Main | .Caps | .Key(_)) { e.strokes.push((UNUSED, true)); e.strokes.push((UNUSED, false)) }
+}
+
+/// Takes in a key, with what was down before it. Returns whether no program may get it.
+pub fn Ears.key(mut e: Ears, vk: u32, is_down: bool, at: u64, before: Vec<u32>) -> bool {
+    let active = false
+    let pin = before.contains(160) || before.contains(161)
+    match e.holding.key {
+        .Set(required) => {
+            let down = modifiers_after(vk, is_down, before)
+            active = matches_set(required, down)
+            if active { e.holding.down(at) } else { let _ = e.holding.up() }
+            if is_modifier(vk) { return false }
+            pin = required & SHIFT == 0 && down & SHIFT != 0
+        }
+        .Key(k) if k == vk => {
+            // F5 or Insert does nothing until it is clear that this was a tap.
+            if is_down { e.holding.down(at) }
+            else if e.holding.up() == .Some(false) { e.strokes.push((vk, true)); e.strokes.push((vk, false)) }
+            return true
+        }
+        _ => {
+            let key = match e.holding.key { .Alt => 165u32, .Caps => 20, .Key(k) => k, _ => 163 }
+            let native = !(e.holding.key is .Key(_))
+            // No hook hears that a key goes up in an administrator's window.
+            if native && !before.contains(key) && (vk != key || is_down) { let _ = e.holding.up() }
+            if vk == key {
+                // AltGr is this key together with Left Ctrl, and types.
+                if is_down && key == 165 && before.contains(162) { return false }
+                if is_down {
+                    let repeats = e.holding.is_down()
+                    e.holding.down(at)
+                    return repeats
+                }
+                if e.holding.up() == .Some(true) && key == 20 {
+                    // Takes the capitals back. For Windows the key is still down here.
+                    for down in [false, true, false] { e.strokes.push((20, down)) }
+                    return true
+                }
+                return false
+            }
+            if key == 165 && vk == 162 { return false }
+            active = e.holding.is_down()
+            for other in [162u32, 163, 164, 165, 91, 92] { if other != key && before.contains(other) { active = false } }
+        }
+    }
+    let is_letter = vk >= 65 && vk <= 90
+    let i = if is_letter { (vk - 65).to_u64() } else { 0 }
+    if is_letter && e.taken[i] != 0 && at < e.taken[i] + LONGEST_REPEAT {
+        e.taken[i] = if is_down { at } else { 0 }
+        return true
+    }
+    if !is_down { return false }
+    if !active || !is_letter {
+        // A key that was down before is not news, and a remapper may send Caps Lock along.
+        if vk != 20 && !before.contains(vk) { e.holding.other() }
+        return false
+    }
+    e.taken[i] = at
+    // What comes next is typed somewhere else.
+    let _ = e.typist.key("")
+    let first = e.holding.press(std.text.from_scalar(vk + 32), pin)
+    e.hide_tap(first)
+    true
+}
+
+pub fn Ears.order(mut e: Ears, order: Effect, at: u64) {
+    match order.name {
+        "snippets" => { e.snippets = order.a == "on"; e.typist.learn(order.b) }
+        "letters" => if order.a == "peek" { e.holding.peek(at) } else { e.holding.turn(order.a == "on", order.b) }
+        "pause" => e.holding.pause(order.a == "on")
+        _ => ()
+    }
+}
+
+priv fn Ears.needed(e: Ears) -> bool { e.snippets || e.holding.listens() }
+
+// The thread
+
+priv const EARS: str = "bbar keyboard"
+/// The place in every window that belongs to its program.
+priv const OWN: i32 = -21
+
+priv linear struct EarsInbox { orders: std.sync.Channel<Effect>, news: std.sync.Sink<Effect>, event: u64, window: u64 }
+
+pub linear struct Keys { orders: std.sync.Sink<Effect>, event: u64, thread: Option<std.sys.Thread<()>> }
+
+pub fn Keys.open(window: u64, replies: std.sync.Channel<Effect>) -> Keys needs { WinJobs, Win, Clipboard, Memory, std.sys.Clock, std.sys.Threads } {
+    let orders = std.sync.Channel.unbounded<Effect>()
+    let sender = orders.sink()
+    let event = WinJobs.event(0, 0, 0, 0)
+    let inbox = EarsInbox { orders: move orders, news: replies.sink(), event, window }
+    let options = std.sys.Thread.Options { name: .Some("bbar keyboard"), stack_bytes: .Some(2_097_152) }
+    match std.sys.Thread.spawn(move inbox, options, { move box => listen(move box) }) {
+        .Ok(t) => Keys { orders: move sender, event, thread: .Some(move t) }
+        .Err(err) => {
+            let std.sys.Thread.SpawnError { arg, error: _ } = move err
+            let EarsInbox { orders: rx, news, .. } = move arg
+            std.sync.Channel.release(move rx)
+            std.sync.Sink.release(move news)
+            Keys { orders: move sender, event, thread: .None }
+        }
+    }
+}
+
+pub fn Jobs.listen(mut jobs: Jobs, window: u64) needs { WinJobs, Win, Clipboard, Memory, std.sys.Clock, std.sys.Threads } {
+    let keys = Keys.open(window, jobs.replies)
+    match std.mem.replace(mut jobs.keys, .Some(move keys)) { .Some(old) => Keys.close(move old), .None => () }
+}
+
+pub fn Keys.tell(k: Keys, move order: Effect) needs { WinJobs } {
+    if k.thread.is_some() && k.orders.send(move order).is_ok() { let _ = WinJobs.signal(k.event) }
+}
+
+pub fn Keys.close(move k: Keys) needs { WinJobs } {
+    let Keys { orders, event, thread } = move k
+    std.sync.Sink.release(move orders)
+    let _ = WinJobs.signal(event)
+    match move thread { .Some(t) => std.sys.Thread.join(move t), .None => () }
+    let _ = WinJobs.close(event)
+}
+
+priv fn listen(move box: EarsInbox) needs { WinJobs, Win, Clipboard, Memory, std.sys.Clock } {
+    let EarsInbox { orders, news, event, window } = move box
+    let state = std.hot.box_new<Ears>(Ears {})
+    // The hook gets nothing but the key. It finds the rest in this window, which nobody sees.
+    let own = Win.window(0, wide("STATIC"), wide(EARS), 0, 0, 0, 0, 0, 0xFFFFFFFFFFFFFFFD, 0, Win.module(0), 0)
+    let _ = Win.set(own, OWN, state)
+    let hook: u64 = 0
+    loop {
+        let changed = false
+        loop {
+            let .Ok(order) = orders.try_recv() else { break }
+            changed = changed || order.a != "peek"
+            std.hot.with_box_mut<Ears, ()>(state, { mut e => e.order(order, now_ms()) })
+        }
+        if orders.is_closed() { break }
+        if changed {
+            // Windows takes a hook away, without a word, if it once had to wait for it. So this is a new one each time.
+            if hook != 0 { let _ = Win.unhook(hook); hook = 0 }
+            if std.hot.with_box<Ears, bool>(state, { e => e.needed() }) { hook = Win.hook(13, Win.typist().raw(), Win.module(0), 0) }
+        }
+        let follows = std.hot.with_box<Ears, bool>(state, { e => e.holding.is_down() && e.holding.key is .Key(_) })
+        let lost = follows && !can_follow_keys()
+        let now = now_ms()
+        let (heard, strokes, texts, peek_at) = std.hot.with_box_mut<Ears, (Vec<Effect>, Vec<(u32, bool)>, Vec<Effect>, u64)>(state, { mut e =>
+            if lost { let _ = e.holding.up() }
+            let first = e.holding.due(now)
+            e.hide_tap(first)
+            (std.mem.take(mut e.holding.pending), std.mem.take(mut e.strokes), std.mem.take(mut e.texts), e.holding.peek_at)
+        })
+        send_keys(strokes)
+        for text in texts { expand(text) }
+        for job in heard {
+            if news.send(Effect { name: "hear", a: job.name.clone(), b: job.a.clone() }).is_ok() { let _ = WinJobs.post(window, WAKE, 0, 0) }
+        }
+        let wait = if peek_at != 0 { (std.num.max(peek_at, now) - now).to_u32() } else { 0xFFFFFFFFu32 }
+        if follows && !lost { wait = std.num.min(wait, 100) }
+        let _ = Win.wait_for(1, [event], wait, 0x04FF, 4)
+        let msg = Message {}
+        while Win.peek(mut msg, 0, 0, 0, 1) != 0 { let _ = Win.dispatch(msg) }
+    }
+    if hook != 0 { let _ = Win.unhook(hook) }
+    let _ = Win.destroy(own)
+    std.hot.box_drop<Ears>(state)
+    std.sync.Channel.release(move orders)
+    std.sync.Sink.release(move news)
+}
+
+@target(os: "windows")
+@c_fn("bbar_typist")
+pub fn keyboard_proc(code: i32, wp: u64, lp: u64) -> u64 {
+    provide { Win, WinJobs, Clipboard, Memory } {
+        if code == 0 && hears(lp, wp == 0x100 || wp == 0x104) { return 1 }
+        Win.pass(0, code, wp, lp)
+    }
+}
+
+/// Another bbar can run beside this one, as tests do.
+priv fn ears_window() -> u64 needs { Win, WinJobs } {
+    let own: u64 = 0
+    loop {
+        own = Win.inner(-3, own, wide("STATIC"), wide(EARS))
+        let pid = 0u32
+        if own == 0 || WinJobs.owner(own, mut pid) == Win.thread() { return own }
+    }
+}
+
+priv fn hears(lp: u64, is_down: bool) -> bool needs { Win, WinJobs, Clipboard, Memory } {
+    let info = copy_bytes(lp, 24)
+    if info.len() < 24 || std.bytes.load_u64_le(info, 16) == OURS { return false }
+    let own = ears_window()
+    if own == 0 { return false }
+    let state = Win.get(own, OWN)
+    let vk = std.bytes.load_u32_le(info, 0)
+    let (letters, snippets) = std.hot.try_with_box<Ears, (bool, bool)>(state, { e => (e.holding.listens(), e.snippets) }) ?? (false, false)
+    let at = now_ms()
+    let taken = false
+    if letters {
+        let before: Vec<u32> = []
+        for key in [160u32, 161, 162, 163, 164, 165, 91, 92, 20, vk] { if Clipboard.held(key.to_i32()) < 0 { before.push(key) } }
+        let (mine, strokes, wake) = std.hot.try_with_box_mut<Ears, (bool, Vec<(u32, bool)>, bool)>(state, { mut e =>
+            let (n, peek_at) = (e.holding.pending.len(), e.holding.peek_at)
+            let mine = e.key(vk, is_down, at, before)
+            (mine, std.mem.take(mut e.strokes), n != e.holding.pending.len() || peek_at != e.holding.peek_at)
+        }) ?? (false, [], false)
+        // Windows calls the hook again for each of them, so the state must be back in its place.
+        send_keys(strokes)
+        if wake { let _ = WinJobs.post(own, 0, 0, 0) }
+        taken = mine
+    }
+    if taken { return true }
+    // What another program types is no keyword.
+    if !is_down || !snippets || is_modifier(vk) || vk == 20 || std.bytes.load_u32_le(info, 8) & 16 != 0 { return false }
+    let front = WinJobs.foreground()
+    let clicked = Clipboard.held(1) != 0
+    let key = if front == 0 || win_owner(front) == WinJobs.current() { "" } else { typed_key(vk, std.bytes.load_u32_le(info, 4), front) }
+    let expands = std.hot.try_with_box_mut<Ears, bool>(state, { mut e =>
+        if e.window != front || clicked { let _ = e.typist.key(""); e.window = front }
+        let .Some(x) = e.typist.key(key) else { return false }
+        e.texts.push(Effect { name: "expand", a: x.text.clone(), target: front, generation: x.letters })
+        true
+    }) ?? false
+    if expands { let _ = WinJobs.post(own, 0, 0, 0) }
+    expands
+}
+
+priv fn typed_key(vk: u32, scan: u32, front: u64) -> str needs { Win, WinJobs, Clipboard } {
+    let ctrl = Clipboard.held(17) < 0
+    let alt = Clipboard.held(18) < 0
+    if ctrl != alt || Clipboard.held(91) < 0 || Clipboard.held(92) < 0 { return "" }
+    if vk == 8 { return "\x08" }
+    if vk == 32 { return " " }
+    let state = [0u8; 256]
+    if Clipboard.held(16) < 0 { state[16] = 128 }
+    if ctrl { state[17] = 128; state[18] = 128 }
+    if Win.down(20) & 1 != 0 { state[20] = 1 }
+    let text = [0u16; 8]
+    let pid = 0u32
+    let thread = WinJobs.owner(front, mut pid)
+    // Bit 2 keeps the active layout's dead-key state intact.
+    let n = Win.unicode(vk, scan, state, mut text, 8, 4, Win.layout(thread))
+    if n <= 0 { "" } else { std.utf16.utf16_to_utf8_lossy(text[0..n.to_u64()]) }
+}
+
+priv fn send_keys(strokes: Vec<(u32, bool)>) needs { Clipboard } {
+    if strokes.is_empty() { return }
+    let data = std.bytes.Bytes.new()
+    for (vk, down) in strokes {
+        let extended = vk == 165 || vk == 91 || vk == 92 || vk == 93 || vk == 45
+        input(mut data, vk.to_u16(), 0, (if down { 0u32 } else { 2 }) | (if extended { 1 } else { 0 }))
+    }
+    let _ = Clipboard.send(strokes.len().to_u32(), data.view_of(), 40)
+}
+
+/// Unicode input leaves the clipboard and its history untouched.
+priv fn expand(job: Effect) needs { WinJobs, Clipboard, std.sys.Clock } {
+    if job.target == 0 || WinJobs.foreground() != job.target { return }
+    let now = seconds()
+    let text = filled(job.a, now, offset(now)).replace("\r\n", "\n").replace("\n", "\r")
+    let data = std.bytes.Bytes.new()
+    for _i in 0..job.generation { input(mut data, 8, 0, 0); input(mut data, 8, 0, 2) }
+    for unit in std.utf16.utf8_to_utf16(text) { input(mut data, 0, unit, 4); input(mut data, 0, unit, 6) }
+    if WinJobs.foreground() == job.target { let _ = Clipboard.send((data.len() / 40).to_u32(), data.view_of(), 40) }
+}
+
+/// How much a program may do: 0x2000 for most, and 0x3000 for an administrator.
+priv fn rights(pid: u32) -> u32 needs { WinJobs } {
+    let handle = WinJobs.process(0x1000, 0, pid)
+    if handle == 0 { return 0xFFFFFFFF }
+    defer { let _ = WinJobs.close(handle) }
+    let token = 0u64
+    if WinJobs.token(handle, 8, mut token) == 0 { return 0xFFFFFFFF }
+    defer { let _ = WinJobs.close(token) }
+    let label = [0u8; 128]
+    let size = 0u32
+    if WinJobs.token_info(token, 25, mut label, 128, mut size) == 0 { return 0xFFFFFFFF }
+    // The identifier follows the pointer to it and its flags, and its only part starts at its eighth byte.
+    std.bytes.load_u32_le(label, 24)
+}
+
+/// Windows forgets a key that no program got. If it goes up on the lock screen or in an administrator's window,
+/// nobody says so.
+priv fn can_follow_keys() -> bool needs { WinJobs } {
+    let window = WinJobs.foreground()
+    window != 0 && rights(win_owner(window)) <= rights(WinJobs.current())
+}
+
+/// Whether the keyboard types with Right Alt, which Windows reports as Ctrl and Alt.
+pub fn uses_altgr() -> bool needs { Win } {
+    let state = [0u8; 256]
+    state[17] = 128
+    state[18] = 128
+    let layout = Win.layout(0)
+    for vk in 48..224u32 {
+        if !(vk <= 57 || vk >= 65 && vk <= 90 || vk >= 0xBA && vk <= 0xC0 || vk >= 0xDB && vk <= 0xDF) { continue }
+        let text = [0u16; 8]
+        if Win.unicode(vk, 0, state, mut text, 4, 4, layout) != 0 { return true }
+    }
+    false
+}

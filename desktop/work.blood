@@ -24,6 +24,10 @@ pub linear struct Jobs {
     catalogue: Worker
     commands: Worker
     scripts: Worker
+    /// Switching apps must not wait for icons or a command.
+    letters: Worker
+    /// Only Windows has a thread for the keyboard.
+    keys: Option<Keys>
     replies: std.sync.Channel<Effect>
 }
 
@@ -37,6 +41,8 @@ pub fn Jobs.open(paths: Paths, window: u64) -> Jobs needs { Services, std.sys.En
         catalogue: worker(paths, window, replies, "bbar catalogue"),
         commands: worker(paths, window, replies, "bbar commands"),
         scripts: worker(scripts, window, replies, "bbar scripts"),
+        letters: worker(paths, window, replies, "bbar letters"),
+        keys: .None,
         replies: move replies,
     }
 }
@@ -68,6 +74,7 @@ pub fn Jobs.submit(jobs: Jobs, move job: Effect) -> bool {
         "find" => jobs.search.submit(move job)
         "keep" | "save" | "load" | "capture" | "preview" | "drop" | "put" | "forget" => jobs.store.submit(move job)
         "apps" | "windows" | "processes" | "end" | "icon" => jobs.catalogue.submit(move job)
+        "letters" | "letter" | "letter-pin" | "letters-release" => jobs.letters.submit(move job)
         "script" | "get" => jobs.scripts.submit(move job)
         _ => jobs.commands.submit(move job)
     }
@@ -79,18 +86,23 @@ priv fn stop(move worker: Worker) {
     match move thread { .Some(t) => std.sys.Thread.join(move t), .None => () }
 }
 
-pub fn finish(move jobs: Jobs) {
+pub fn Jobs.tell(jobs: Jobs, move order: Effect) needs { WinJobs } { if jobs.keys is .Some(k) { k.tell(move order) } }
+
+pub fn finish(move jobs: Jobs) needs { WinJobs } {
     jobs.scripts.sender.close()
+    jobs.letters.sender.close()
     jobs.commands.sender.close()
     jobs.search.sender.close()
     jobs.catalogue.sender.close()
     jobs.store.sender.close()
-    let Jobs { store, search, catalogue, commands, scripts, replies } = move jobs
+    let Jobs { store, search, catalogue, commands, scripts, letters, keys, replies } = move jobs
+    match move keys { .Some(k) => Keys.close(move k), .None => () }
     stop(move store)
     stop(move search)
     stop(move catalogue)
     stop(move commands)
     stop(move scripts)
+    stop(move letters)
     std.sync.Channel.release(move replies)
 }
 
@@ -137,6 +149,8 @@ priv fn respond(results: std.sync.Sink<Effect>, window: u64, move result: Effect
 priv fn perform(paths: Paths, move job: Effect) -> Effect needs { Services } {
     match job.name {
         "get" => exchange_rates(paths, job)
+        // It only waits for the letters before it.
+        "letters-release" => move job
         _ => match std.os.target() {
             .Windows => windows_job(paths, job)
             .MacOs => {

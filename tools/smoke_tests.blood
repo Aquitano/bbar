@@ -247,7 +247,7 @@ priv fn check_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Sna
             for win in on_screen() {
                 if !ui.l.shown && win.file.contains("/Calculator.app/") {
                     std.sys.Stdio.eprintln("Opened Calculator from the Mac search field")
-                    return 0
+                    return letters_mac(mut ui, jobs, folder)
                 }
             }
             if now_ms() >= until { return 48 }
@@ -447,7 +447,7 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
             pump_windows(mut ui, jobs)
             if !ui.l.shown && std.text.lower(win_windows()).contains("\\notepad.exe\n") {
                 std.sys.Stdio.eprintln("Opened Notepad from the Windows search field")
-                return 0
+                return letters_windows(mut ui, jobs, folder)
             }
             if now_ms() >= until { return 50 }
             std.time.sleep(std.time.millis(50))

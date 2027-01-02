@@ -31,11 +31,20 @@ pub shareable extern service WinJobs {
     fn error() -> u32 = "GetLastError"
     fn close(handle: u64) -> i32 = "CloseHandle"
     fn foreground() -> u64 = "GetForegroundWindow"
+    fn above(hwnd: u64, kind: u32) -> u64 = "GetAncestor"
+    fn event(attributes: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW"
+    fn signal(event: u64) -> i32 = "SetEvent"
+    fn token(process: u64, rights: u32, mut token: u64) -> i32 = "OpenProcessToken"
+    fn token_info(token: u64, kind: i32, @ptr mut data: [u8], size: u32, mut used: u32) -> i32 = "GetTokenInformation"
 }
 
 pub fn windows_job(paths: Paths, job: Effect) -> Effect needs { Services } {
     match job.name {
         "windows" => Effect { name: "windows", a: win_windows() }
+        "letters" | "letter" | "letter-pin" => {
+            let list = win_windows()
+            Effect { name: job.name.clone(), b: win_front_of(list), c: job.a.clone(), a: move list }
+        }
         "processes" | "end" => win_processes(job)
         "run" => windows_action(paths, job)
         "find" => Effect { name: "files", a: win_files(paths, job.a), generation: job.generation }

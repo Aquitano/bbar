@@ -34,3 +34,35 @@ test "a workspace leader times out, is single use and closes only the active sta
     assert t.pending.len() == 2 && t.pending[0].a == "stage"
     assert t.pending[1].a == "close" && t.pending[1].b == "w"
 }
+
+priv fn lettered(key: str) -> MacTap {
+    let t = MacTap {}
+    t.holding.turn(true, key)
+    t
+}
+
+test "right Command and a letter are for bbar, unless the user set that letter by hand" {
+    let t = lettered("rcmd")
+    t.config.assignments.push(("f", "Finder"))
+    assert !t.letter(12, 54, 0x100010, false, 1, false) && !t.shortcut(12, 54, 0x100010, false, 1)
+    assert !t.letter(10, 3, 0x100010, false, 2, false) && t.shortcut(10, 3, 0x100010, false, 2)
+    assert t.letter(10, 8, 0x120010, false, 3, false) && t.shortcut(11, 8, 0x100010, false, 4)
+    // Left Command stays what it is, and the list opens over an open bar without losing the key.
+    t.reset(true)
+    assert t.letter(10, 11, 0x100010, false, 5, false)
+    let _ = t.letter(12, 54, 0, false, 6, false)
+    assert !t.letter(10, 8, 0x100008, false, 7, false)
+    assert [e.name.clone() for e in t.holding.pending] == ["letter-pin", "letter", "letters-release"]
+    assert t.pending.len() == 1 && t.pending[0].b == "f"
+}
+
+test "without workspaces Caps Lock and right Shift keep their work, and F5 is only kept while it is held" {
+    let t = lettered("custom:f5")
+    t.holding.key = .Key(96)
+    assert !t.letter(12, 57, 0x10000, false, 1, false) && !t.shortcut(12, 57, 0x10000, false, 1)
+    assert t.letter(10, 96, 0, false, 2, true) && t.letter(11, 96, 0, false, 3, false)
+    assert t.pending.len() == 1 && t.pending[0].name == "tap" && t.pending[0].target == 96
+    assert t.letter(10, 96, 0, false, 4, true) && t.letter(10, 3, 0, false, 5, true)
+    // It went up where nobody could hear it.
+    assert !t.letter(10, 11, 0, false, 6, false) && !t.holding.is_down()
+}

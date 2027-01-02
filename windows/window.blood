@@ -45,7 +45,7 @@ pub struct Message {
 }
 
 @target(os: "windows")
-pub extern service Win {
+pub shareable extern service Win {
     @c_symbol("bbar_control") fn control() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>
     fn parent(hwnd: u64) -> u64 = "GetParent"
     fn map(from_hwnd: u64, to_hwnd: u64, mut point: Point, count: u32) -> i32 = "MapWindowPoints"
@@ -55,6 +55,9 @@ pub extern service Win {
     fn hook(kind: i32, callback: u64, module: u64, thread: u32) -> u64 = "SetWindowsHookExW"
     fn unhook(hook: u64) -> i32 = "UnhookWindowsHookEx"
     fn pass(hook: u64, code: i32, wp: u64, lp: u64) -> u64 = "CallNextHookEx"
+    fn inner(parent: i64, after: u64, @ptr name: [u16], @ptr title: [u16]) -> u64 = "FindWindowExW"
+    fn thread() -> u32 = "GetCurrentThreadId"
+    fn wait_for(count: u32, @ptr events: [u64], ms: u32, mask: u32, flags: u32) -> u32 = "MsgWaitForMultipleObjectsEx"
     fn layout(thread: u32) -> u64 = "GetKeyboardLayout"
     fn unicode(vk: u32, scan: u32, @ptr state: [u8], @ptr mut text: [u16], count: i32, flags: u32, layout: u64) -> i32 = "ToUnicodeEx"
     @c_symbol("bbar_editor") fn editor() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u64) -> u64>

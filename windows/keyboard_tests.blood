@@ -1,0 +1,118 @@
+namespace bbar
+
+/// Presses and releases keys as Windows reports them: what is down only changes after the hook.
+struct Typed { ears: Ears, down: Vec<u32> = [], at: u64 = 10_000 }
+
+priv fn typed(key: str) -> Typed {
+    let e = Ears {}
+    e.order(Effect { name: "letters", a: "on", b: key.clone() }, 0)
+    Typed { ears: e }
+}
+
+priv fn Typed.go(mut t: Typed, vk: u32, down: bool) -> bool {
+    t.at += 10
+    let taken = t.ears.key(vk, down, t.at, t.down)
+    if !down { t.down.retain { k => k != vk } } else if !taken && !t.down.contains(vk) { t.down.push(vk) }
+    taken
+}
+
+priv fn Typed.tap(mut t: Typed, vk: u32) -> bool { let a = t.go(vk, true); let b = t.go(vk, false); a && b }
+
+priv fn Typed.heard(mut t: Typed) -> str { std.text.join([if e.a.is_empty() { e.name.clone() } else { "${e.name} ${e.a}" } for e in std.mem.take(mut t.ears.holding.pending)], ", ") }
+
+test "a letter with the held key is only for bbar, and other shortcuts reach the program" {
+    let t = typed("rctrl")
+    assert !t.tap(70) && t.heard().is_empty()
+    assert !t.go(163, true) && t.tap(70) && !t.go(163, false)
+    assert t.heard() == "letter f, letters-release"
+    // Shift pins. Ctrl+Left is no business of bbar, and then the list does not open either.
+    let _ = t.go(163, true)
+    let _ = t.go(160, true)
+    assert t.tap(65)
+    let _ = t.go(160, false)
+    assert t.heard() == "letter-pin a"
+    let _ = t.go(163, false)
+    let _ = t.go(163, true)
+    assert !t.go(37, true) && !t.ears.holding.due(t.at + 1000)
+    let _ = t.go(37, false)
+    let _ = t.go(163, false)
+    assert t.heard() == "letters-release, letters-release"
+    // With Alt it is a shortcut of the program.
+    let _ = t.go(163, true)
+    let _ = t.go(164, true)
+    assert !t.tap(70)
+}
+
+test "the letter that switched stays swallowed until it is up, even if the held key goes first" {
+    let t = typed("rctrl")
+    let _ = t.go(163, true)
+    assert t.go(70, true) && t.go(70, true)
+    let _ = t.go(163, false)
+    assert t.go(70, true) && t.go(70, false)
+    assert t.heard() == "letter f, letters-release"
+    assert !t.go(70, true)
+}
+
+test "a held key shows the list once, and releasing it in an administrator's window ends the hold" {
+    let t = typed("rctrl")
+    let _ = t.go(163, true)
+    assert !t.ears.holding.due(t.at + PEEK - 1) && t.ears.holding.due(t.at + PEEK) && !t.ears.holding.due(t.at + 5000)
+    assert t.heard() == "letters"
+    // The repeats of the key are only noise by now.
+    assert t.go(163, true) && t.tap(70)
+    t.down.clear()
+    assert !t.tap(70) && t.heard() == "letter f, letters-release"
+}
+
+test "AltGr keeps typing when Right Alt is the key" {
+    let t = typed("ralt")
+    // Windows sends Left Ctrl along with AltGr.
+    let _ = t.go(162, true)
+    assert !t.go(165, true) && !t.tap(81) && !t.go(165, false)
+    let _ = t.go(162, false)
+    assert t.heard().is_empty()
+    assert !t.go(165, true) && t.tap(81) && t.heard() == "letter q"
+    // Otherwise Alt alone would open the menu of the program.
+    assert t.ears.strokes.len() == 2 && t.ears.strokes[0].0 == 0xE8
+}
+
+test "a short press of Caps Lock or F5 still does what it did" {
+    let t = typed("caps")
+    assert !t.go(20, true) && !t.go(20, false) && t.ears.strokes.is_empty()
+    assert !t.go(20, true) && t.tap(70) && t.go(20, false)
+    assert t.ears.strokes.len() == 3
+    let f = typed("custom:f5")
+    assert f.go(116, true) && f.go(116, true) && f.go(116, false)
+    assert f.ears.strokes.len() == 2 && f.ears.strokes[0] == (116u32, true)
+    f.ears.strokes.clear()
+    assert f.go(116, true) && f.tap(70) && f.go(116, false) && f.ears.strokes.is_empty()
+}
+
+test "a Hyper key counts from the last modifier down to the first one up, in any order" {
+    let keys = [162u32, 164, 160, 91]
+    for start in 0..4u64 {
+        for back in [false, true] {
+            let t = typed("custom:ctrl+alt+shift+super")
+            for i in 0..4u64 {
+                assert !t.ears.holding.is_down()
+                let _ = t.go(keys[(start + if back { 4 - i } else { i }) % 4], true)
+            }
+            assert t.ears.holding.is_down() && t.tap(70)
+            let _ = t.go(keys[start], false)
+            assert !t.ears.holding.is_down()
+            // Its own Shift does not pin.
+            assert t.heard() == "letter f, letters-release"
+        }
+    }
+}
+
+test "recording another key silences this one" {
+    let t = typed("rctrl")
+    let _ = t.go(163, true)
+    t.ears.order(Effect { name: "pause", a: "on" }, t.at)
+    assert !t.ears.holding.listens() && t.heard() == "letters-release"
+    t.ears.order(Effect { name: "pause", a: "off" }, t.at)
+    assert t.ears.holding.listens()
+    t.ears.order(Effect { name: "letters", a: "off" }, t.at)
+    assert !t.ears.holding.listens()
+}

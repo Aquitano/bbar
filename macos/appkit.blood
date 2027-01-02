@@ -48,6 +48,7 @@ pub extern service Kit {
     fn integer(event: u64, field: i32) -> i64 = "CGEventGetIntegerValueField"
     fn key_flags(event: u64) -> u64 = "CGEventGetFlags"
     fn unicode(event: u64, max: u64, mut size: u64, @ptr mut text: [u16]) = "CGEventKeyboardGetUnicodeString"
+    fn key_down(state: i32, code: u16) -> bool = "CGEventSourceKeyState"
     fn secure() -> u8 = "IsSecureEventInputEnabled"
     @objc_class("NSPasteboard") fn pasteboard_type() -> Obj
     @objc("generalPasteboard") fn pasteboard(o: Obj) -> Obj

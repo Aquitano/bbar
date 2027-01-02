@@ -45,6 +45,11 @@ pub struct Board {
     ring: bool = false
     hover: Option<Act> = .None
     held: bool = false
+    /// The modifiers so far of a new key to hold, and the last one with its side.
+    mask: u32 = 0
+    side: str = ""
+    /// Whether this keyboard types with Right Alt.
+    altgr: bool = false
     /// The modifiers that are down, which the first steps show.
     keys: str = ""
     top: i32 = 0
@@ -293,6 +298,7 @@ pub fn Launcher.settings_do(mut l: Launcher, a: Act) needs { std.sys.Fs, std.sys
         }
         ":record" => {
             l.board.field = ""
+            l.board.mask = 0
             l.set("record", a.id)
         }
         ":edit" => l.start_edit(a.id, a.value)
@@ -369,7 +375,9 @@ pub fn Launcher.settings_key(mut l: Launcher, keys: str, repeated: bool) -> bool
     l.board.dirty = true
     let records = l.session.records.clone()
     if !records.is_empty() && records != "add-app" {
-        if !repeated { l.set("key", "", keys) }
+        let pressed = if records == "letters-key" { recorded_key(keys, l.session.bar.usage.hotkey) } else { keys.clone() }
+        l.board.mask = 0
+        if !repeated { l.set("key", "", pressed) }
         return true
     }
     // A long press is one press, but it can move in a list.
@@ -418,6 +426,20 @@ pub fn Launcher.settings_key(mut l: Launcher, keys: str, repeated: bool) -> bool
         _ => return false
     }
     true
+}
+
+/// A modifier goes down or up while the settings wait for the key. They take it once all modifiers are up again.
+pub fn Launcher.record_modifier(mut l: Launcher, bit: u32, side: str, down: bool, still: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if l.session.records != "letters-key" { return }
+    if down {
+        l.board.mask |= bit
+        l.board.side = side.clone()
+        return
+    }
+    if still || l.board.mask == 0 { return }
+    let name = if several(l.board.mask) { modifier_names(l.board.mask) } else { l.board.side.clone() }
+    l.board.mask = 0
+    if name == "altright" && !l.board.altgr { l.set("change", "letters-key", "ralt") } else { l.set("key", "", "custom:$name") }
 }
 
 /// Another window has the keys now, so nothing here waits for them any longer.

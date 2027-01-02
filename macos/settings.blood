@@ -187,7 +187,7 @@ pub fn MacUI.settings_event(mut ui: MacUI, event: Obj, kind: u64) -> bool needs 
         10 => {
             if editor != 0 && Kit.composing(obj(editor)) { return false }
             let records = !ui.l.session.records.is_empty() && ui.l.session.records != "add-app"
-            let keys = mac_settings_keys(event, records)
+            let keys = if ui.l.session.records == "letters-key" { mac_letters_keys(event) } else { mac_settings_keys(event, records) }
             if ui.l.settings_key(keys, Kit.repeats(event)) { return true }
             if keys == "enter" && ui.l.board.multiline() && editor != 0 {
                 // Return would end the editing of a text field.
@@ -212,6 +212,12 @@ pub fn MacUI.settings_event(mut ui: MacUI, event: Obj, kind: u64) -> bool needs 
         12 => {
             let held = mac_held(Kit.flags(event))
             if ui.l.board.keys != held { ui.l.board.keys = held; ui.l.board.dirty = true }
+            if ui.l.session.records == "letters-key" {
+                let flags = Kit.flags(event)
+                if mac_side(Kit.code(event)) is .Some(side) { ui.l.record_modifier(side.0, side.1, flags & side.2 != 0, flags & 0x1E0000 != 0) }
+                // Caps Lock and Fn say nothing about being held.
+                else { let _ = ui.l.settings_key("unsupported", false) }
+            }
             false
         }
         9 => { ui.l.board.leave(); false }

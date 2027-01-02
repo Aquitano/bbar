@@ -54,7 +54,9 @@ pub struct Launcher {
     selection_version: u64 = 0
     announced: Option<(bool, str, str)> = .None
     preview: Option<Preview> = .None
-    keyboard: Typist = Typist.new()
+    /// Whether the key of the app letters is down, and what was in front when it went down.
+    letter_held: bool = false
+    letter_front: str = ""
     board: Board = Board {}
 }
 
@@ -186,8 +188,7 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
             "wake" => l.alarm = std.num.parse_u64(field) ?? 0
             "follow" => l.follows = field == "on"
             "learn" => {
-                l.keyboard.learn(unescape(field))
-                l.request(Effect { name: "snippets", a: if field.is_empty() { "off" } else { "on" } })
+                l.request(Effect { name: "snippets", a: if field.is_empty() { "off" } else { "on" }, b: unescape(field) })
             }
             "quit" => l.quit = true
             "" => ()
@@ -235,7 +236,6 @@ pub fn Launcher.hide(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys
     l.hits.clear()
     l.announced = .None
     l.controls += 1
-    let _ = l.keyboard.key("")
     let _ = l.send("hidden")
 }
 
@@ -310,6 +310,8 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
             if !l.loaded { l.dirty = true; return }
         }
     }
+    if result.name == "hear" { l.hear(Effect { name: result.a.clone(), a: result.b.clone() }); return }
+    if result.name.starts_with("letter") { l.letter_reply(result); return }
     if result.name == "wrote" { l.before = result.target }
     if result.name == "files" && (result.generation != l.generation || !l.shown) { return }
     if result.name == "apps" && result.a.is_empty() { l.apps_at = 0; return }
