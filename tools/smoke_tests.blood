@@ -318,13 +318,31 @@ priv fn check_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Wind
     if list == 0 || Win.send(list, 0x18B, 0, 0) < 2 || Win.send(list, 0x188, 0, 0) != 0 { return 27 }
     let _ = Win.send(list, 0x186, 1, 0)
     pump_windows(mut ui, jobs)
-    if !(ui.l.session.panel is .Some(p) && p.at == 1) { return 28 }
+    if ui.controls.list != list || !(ui.l.session.panel is .Some(p) && p.at == 1) { return 28 }
     let _ = WinJobs.post(ui.edit, 0x100, 27, 1)
     pump_windows(mut ui, jobs)
     if ui.l.session.panel.is_some() { return 25 }
     let _ = WinJobs.post(ui.edit, 0x102, 52, 1)
     pump_windows(mut ui, jobs)
     if ui.l.session.query != "12*7+34" { return 40 }
+    // Same port and button labels, different program. The old providers
+    // must be gone before an assistive app can press Stop Program.
+    let _ = ui.l.send("typed", "running programs")
+    if ui.l.session.rows.is_empty() || ui.l.session.rows[0].id != "show:processes" || !ui.l.key("enter", false) { return 62 }
+    ui.l.pending.retain { job => job.name != "processes" }
+    let _ = ui.l.send("processes", "port\t3000\tC:\\node.exe\tNode.js\n")
+    pump_windows(mut ui, jobs)
+    if ui.controls.buttons.len() != 3 || ui.controls.list == 0 { return 63 }
+    let ports = ui.controls.list
+    let actions = ui.controls.buttons[1]
+    let stop = ui.controls.buttons[2]
+    if win_text(actions) != "Actions" || win_text(stop) != "Stop Program" { return 63 }
+    let _ = ui.l.send("processes", "port\t3000\tC:\\python.exe\tPython\n")
+    pump_windows(mut ui, jobs)
+    if Win.parent(ports) != 0 || Win.parent(actions) != 0 || Win.parent(stop) != 0 { return 64 }
+    if ui.controls.buttons.len() != 3 || Win.parent(ui.controls.list) != ui.hwnd ||
+        win_text(ui.controls.buttons[2]) != "Stop Program" { return 65 }
+    let _ = ui.l.send("back")
     ui.dark = true
     let apps = win_apps()
     if !notes(mut ui.l, apps) { return 33 }

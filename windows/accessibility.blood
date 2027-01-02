@@ -8,8 +8,11 @@ pub const PRESS: u32 = 0x800B
 pub const SELECT: u32 = 0x800C
 
 pub struct Controls {
+    parent: u64 = 0
     list: u64 = 0
+    rows: Vec<(Target, str, str)> = []
     buttons: Vec<u64> = []
+    button_keys: Vec<(Target, str, str)> = []
     version: u64 = 0
     dpi: i32 = 0
 }
@@ -44,42 +47,57 @@ pub fn control_proc(hwnd: u64, msg: u32, wp: u64, lp: u64, kind: u64, first: u64
     }
 }
 
-pub fn Controls.open(mut c: Controls, parent: u64) needs { Win } {
-    if c.list != 0 { return }
-    let instance = Win.module(0)
-    // Owner-drawn, variable-height strings, no automatic integral resize.
-    c.list = Win.window(0, wide("LISTBOX"), wide("Results"), 0x40000161, 0, 0, 1, 1, parent, 2, instance, 0)
-    if c.list == 0 { return }
-    let _ = Win.subclass(c.list, Win.control().raw(), 1, 0)
-    for i in 0..3u64 {
-        let button = Win.window(0, wide("BUTTON"), wide(""), 0x40000000, 0, 0, 1, 1, parent, 3 + i, instance, 0)
-        let _ = Win.subclass(button, Win.control().raw(), 2, 0)
-        c.buttons.push(button)
-    }
+pub fn Controls.clear(mut c: Controls) needs { Win } {
+    if c.list != 0 { let _ = Win.destroy(c.list) }
+    for button in c.buttons { let _ = Win.destroy(button) }
+    c = Controls { parent: c.parent }
 }
 
-pub fn Controls.clear(mut c: Controls) needs { Win } {
-    if c.list == 0 { return }
-    let _ = Win.show(c.list, 0)
-    let _ = Win.subclass(c.list, Win.control().raw(), 1, 0)
-    let _ = Win.send(c.list, 0x184, 0, 0)
-    for button in c.buttons { let _ = Win.show(button, 0) }
-    c.version = 0
+priv fn Controls.button(mut c: Controls, i: u64, a: Area) -> u64 needs { Win } {
+    let key = (a.target, a.id.clone(), a.label.clone())
+    if i == c.buttons.len() {
+        c.buttons.push(0)
+        c.button_keys.push(move key)
+    } else if c.button_keys[i] != key {
+        let _ = Win.destroy(c.buttons[i])
+        c.buttons[i] = 0
+        c.button_keys[i] = move key
+    }
+    if c.buttons[i] == 0 {
+        c.buttons[i] = Win.window(0, wide("BUTTON"), wide(a.label), 0x40000000, 0, 0, 1, 1, c.parent, 3 + i, Win.module(0), 0)
+    }
+    c.buttons[i]
 }
 
 priv fn move_control(hwnd: u64, r: Rect, dpi: i32) needs { Win } {
-    let _ = Win.position(hwnd, 0, px(r.x, dpi), px(r.y, dpi), px(r.w, dpi), px(r.h, dpi), 0x54)
+    let x = px(r.x, dpi)
+    let y = px(r.y, dpi)
+    let _ = Win.position(hwnd, 0, x, y, px(r.x + r.w, dpi) - x, px(r.y + r.h, dpi) - y, 0x54)
 }
 
 pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
-    if c.list == 0 { return }
+    if c.parent == 0 { return }
     if c.version != l.controls || dpi != c.dpi {
         let announce = l.selection_changed(c.version)
-        c.clear()
         c.version = l.controls
         c.dpi = dpi
-        let label = if l.session.panel.is_some() { "Actions" } else { "Results" }
-        let _ = Win.set_text(c.list, wide(label))
+        // UI Automation can retain a window and invoke it after a redraw.
+        // List children are addressed by index. Keep their provider only
+        // while those indices still name the same rows, regardless of focus.
+        let rows = [(a.target, a.id.clone(), a.label.clone()) for a in l.hits if a.option() && !a.label.is_empty()]
+        let rebuild = c.rows != rows
+        if rebuild {
+            if c.list != 0 { let _ = Win.destroy(c.list); c.list = 0 }
+            c.rows.clear()
+            if !rows.is_empty() {
+                let label = if l.session.panel.is_some() { "Actions" } else { "Results" }
+                // Owner-drawn, variable-height strings, no automatic integral resize.
+                c.list = Win.window(0, wide("LISTBOX"), wide(label), 0x40000161, 0, 0, 1, 1, c.parent, 2, Win.module(0), 0)
+                if c.list != 0 { c.rows = move rows }
+            }
+        }
+        if c.list != 0 { let _ = Win.subclass(c.list, Win.control().raw(), 1, 0) }
+        let index = 0u64
         let button = 0u64
         let first = 0u64
         let selected = std.u64.MAX
@@ -87,28 +105,40 @@ pub fn Controls.update(mut c: Controls, l: Launcher, dpi: i32) needs { Win } {
             let a = l.hits[i]
             if a.label.is_empty() { continue }
             if a.option() {
+                if c.list == 0 { continue }
                 if first == 0 { first = l.control_id(i) }
-                let index = Win.add_label(c.list, 0x180, 0, wide(a.label))
-                if index < 0 { continue }
+                if rebuild && Win.add_label(c.list, 0x180, 0, wide(a.label)) != index.to_i64() {
+                    let _ = Win.destroy(c.list)
+                    c.list = 0
+                    c.rows.clear()
+                    continue
+                }
                 let bottom = if i + 1 < l.hits.len() && l.hits[i + 1].option() { l.hits[i + 1].bounds.y } else { a.bounds.y + a.bounds.h }
-                let _ = Win.send(c.list, 0x1A0, index.to_u64(), px(bottom - a.bounds.y, dpi).to_u64())
-                if a.selected { selected = index.to_u64() }
-            } else if button < c.buttons.len() {
-                let h = c.buttons[button]
-                let _ = Win.subclass(h, Win.control().raw(), 2, l.control_id(i))
-                let _ = Win.set_text(h, wide(a.label))
-                move_control(h, a.bounds, dpi)
+                // Round shared edges once. The clipped items must sum to the list height.
+                let height = px(bottom, dpi) - px(a.bounds.y, dpi)
+                let _ = Win.send(c.list, 0x1A0, index, height.to_u64())
+                if a.selected { selected = index }
+                index += 1
+            } else {
+                let h = c.button(button, a)
                 button += 1
+                if h == 0 { continue }
+                let _ = Win.subclass(h, Win.control().raw(), 2, l.control_id(i))
+                move_control(h, a.bounds, dpi)
             }
         }
-        if first != 0 {
+        for i in button..c.buttons.len() { let _ = Win.destroy(c.buttons[i]) }
+        c.buttons.truncate(button)
+        c.button_keys.truncate(button)
+        if c.list != 0 {
             move_control(c.list, l.list_bounds(), dpi)
             let _ = Win.send(c.list, 0x186, selected, 0)
             let _ = Win.subclass(c.list, Win.control().raw(), 1, first)
             if announce && selected != std.u64.MAX { Win.announce(0x8006, c.list, -4, selected.to_i32() + 1) }
         }
     }
-    let _ = Win.invalidate(c.list, 0, 0)
-    let _ = Win.update(c.list)
-    for button in c.buttons { let _ = Win.invalidate(button, 0, 0); let _ = Win.update(button) }
+    if c.list != 0 { let _ = Win.invalidate(c.list, 0, 0); let _ = Win.update(c.list) }
+    for button in c.buttons {
+        if button != 0 { let _ = Win.invalidate(button, 0, 0); let _ = Win.update(button) }
+    }
 }
