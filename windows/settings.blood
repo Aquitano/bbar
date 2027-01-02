@@ -83,11 +83,11 @@ priv fn WinUI.reopen_settings(mut ui: WinUI, dpi: i32) needs { Windows } {
     ui.l.board.dirty = true
 }
 
-/// A screen with another scale shows the window at the size it had for the eye.
+/// A screen with another scale shows the window at the size it had for the eye, unless the pointer decides about that.
 priv fn WinUI.rescale_settings(mut ui: WinUI) needs { Windows } {
     let (hwnd, old) = (ui.settings.hwnd, ui.settings.canvas.dpi)
     let dpi = std.num.clamp(Win.dpi_of(hwnd).to_i32(), 96, 768)
-    if dpi != old && Win.zoomed(hwnd) == 0 {
+    if dpi != old && Win.zoomed(hwnd) == 0 && !ui.settings.pull.on {
         let info = Monitor {}
         let _ = Win.info(Win.screen_of(hwnd, 2), mut info)
         let edge = Bounds {}

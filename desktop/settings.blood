@@ -109,6 +109,8 @@ pub fn Board.resize(mut b: Board, w: i32, h: i32) {
     if b.width == w && b.height == h { return }
     b.width = w
     b.height = h
+    // What is cut off changes even where nothing moves, and screen readers have to hear of it.
+    b.version += 1
     b.dirty = true
 }
 
