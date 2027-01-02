@@ -1,0 +1,59 @@
+namespace bbar
+
+test "favorites keep their places after a restart and leave room for other suggestions" {
+    provide { std.sys.MemFs } {
+        let s = session()
+        let _ = after(mut s, [("typed", "onenote"), ("key", "enter"), ("hidden", ""), ("typed", "notepad"), ("key", "enter"), ("hidden", "")])
+        let _ = after(mut s, [("typed", "notepad"), ("key", "ctrl+f"), ("typed", "vsc"), ("key", "ctrl+k"), ("typed-action", "favorites"), ("key", "enter"), ("hidden", "")])
+        assert ids(s.rows, "Favorites") == ["pad", "code"] && ids(s.rows, "Suggestions") == ["note"]
+        assert ids(s.rows, "Applications").is_empty()
+        let _ = after(mut s, [("key", "ctrl+shift+down")])
+        assert s.at == 1 && s.rows[s.at].id == "pad"
+        let again = Session.new(Bar.open("", Place {}), NOW)
+        let _ = after(mut again, [("apps", "note\tOneNote\t\npad\tNotepad\t\ncode\tCode Insiders\tC:\\code.exe")])
+        assert ids(again.rows, "Favorites") == ["code", "pad"]
+        assert after(mut again, [("key", "ctrl+1")]).ends_with("shell:AppsFolder\\code\tCode Insiders\n")
+        let _ = after(mut again, [("hidden", ""), ("key", "ctrl+f")])
+        assert ids(again.rows, "Favorites") == ["pad"] && ids(again.rows, "Suggestions") == ["code", "note"]
+    }
+}
+
+test "moving a favorite skips a missing script, even with learning off" {
+    provide { std.sys.MemFs } {
+        let s = with_scripts([("tidy.cmd", "")])
+        let settings = Settings.new()
+        settings.learns = false
+        s.bar.use_settings(settings)
+        for text in ["notepad", "tidy", "settings"] { let _ = after(mut s, [("typed", text.clone()), ("key", "ctrl+f")]) }
+        let _ = after(mut s, [("hidden", "")])
+        assert ids(s.rows, "Favorites") == ["pad", "tidy.cmd", "show:settings"]
+        std.sys.Fs.remove(std.path.join("commands", "tidy.cmd"))?
+        let _ = after(mut s, [("windows", ""), ("key", "down"), ("key", "ctrl+shift+up")])
+        assert ids(s.rows, "Favorites") == ["show:settings", "pad"] && s.at == 0
+        let _ = after(mut s, [("key", "ctrl+k"), ("typed-action", "hide"), ("key", "enter")])
+        assert ids(s.rows, "Favorites") == ["pad"] && ids(s.rows, "Suggestions").is_empty()
+    }
+}
+
+test "the actions of a favorite follow the apps that are still there" {
+    let s = session()
+    let _ = play(mut s, [("typed", "notepad"), ("key", "ctrl+f"), ("typed", "onenote"), ("key", "ctrl+f"), ("hidden", ""), ("key", "ctrl+k"), ("typed-action", "move favorite")])
+    assert s.model().contains("Move Favorite Down")
+    let _ = play(mut s, [("apps", "pad\tNotepad\t")])
+    assert s.panel.is_some() && !s.model().contains("\naction\t")
+    assert play(mut s, [("key", "enter")]) == "used\n"
+    let _ = play(mut s, [("apps", "pad\tNotepad\t\nnote\tOneNote\t"), ("key", "enter")])
+    assert ids(s.rows, "Favorites") == ["note", "pad"] && s.at == 1
+}
+
+test "a saved favorite never brings back a disabled or destructive command" {
+    let b = Bar.with(Usage.parse("bbar.txt", "favorite\tcommand\tos:restart\nfavorite\tcommand\tshow:clips\n"), Place {})
+    let settings = Settings.new()
+    settings.off = ["clips"]
+    b.use_settings(settings)
+    let s = Session.new(move b, NOW)
+    assert ids(s.rows, "Favorites").is_empty()
+    let _ = play(mut s, [("typed", "restart"), ("key", "ctrl+k")])
+    assert !s.model().contains("Favorites")
+    assert play(mut s, [("key", "enter")]) == "used\nfocus\tquery\n" && s.notice == "Press Enter again to Restart"
+}

@@ -247,6 +247,11 @@ impl State {
     /// Tells the core about an event and does what it says. Returns whether a key is used up.
     pub fn on(&mut self, event: &str, text: &str, tx: &mut Tx) -> bool {
         let effects = self.core.on(event, text);
+        // The field gets an unused letter next. Wait for its edited text before reading
+        // the list, which on the first keystroke still contains every app.
+        if matches!(event, "key" | "held") && effects.is_empty() && text.chars().count() == 1 {
+            return false;
+        }
         let Some(model) = self.core.model() else { return self.start_again(tx) };
         if model.theme != self.model.theme && let Some(app) = &self.app {
             app.set_color_scheme(model.scheme());

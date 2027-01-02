@@ -1,0 +1,66 @@
+namespace bbar
+
+test "a short name comes before a remembered choice, then the full name, then a habit" {
+    let b = bar(false)
+    b.set_apps("alias\tAnvil\t\nexact\tZebra\t\nhabit\tZebra Plus\t\npick\tZebra Tools\t")
+    for _ in 0..5 { b.usage.add("habit", "", NOW) }
+    b.usage.add("pick", "zebra", NOW)
+    b.usage.name("zebra", false, row_of("", b.apps[0]))
+    assert ids(b.list("zebra", "", "", NOW), "Results") == ["alias", "pick", "exact", "habit"]
+}
+
+test "equally good matches opened once rank by recency and then alphabetically" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let b = bar(false)
+    let ages = [t.pick(4) for _ in 0..4 + t.pick(40)]
+    let apps = ["$i\tZebra $i\t" for i in 10..10 + ages.len()]
+    apps.reverse()
+    b.set_apps(std.text.join(apps, "\n"))
+    let want: Vec<str> = []
+    for days in 0..4u64 {
+        for i in 0..ages.len() {
+            if ages[i] != days { continue }
+            let id = "${10 + i}"
+            b.usage.add(id, "", NOW - days * A_DAY)
+            if t.pick(4) == 0 { b.usage.hide(row_of("", b.apps[i])) } else { want.push(id) }
+        }
+    }
+    want.truncate(12)
+    assert ids(b.list("zebra", "", "", NOW), "Results") == want
+    want.truncate(6)
+    assert ids(b.list("", "", "", NOW), "Suggestions") == want
+}
+
+test "a bookmark's short name puts it first once and leaves room for three others" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let b = bar(false)
+    for i in 0..4 + t.pick(24) {
+        let id = "https://example.com/$i"
+        b.bookmarks.list.push(Item { kind: "bookmark", id: id.clone(), name: "Rust Book $i", detail: "example.com", words: "rust book $i", icon: "bookmark" })
+        if t.pick(2) == 0 { b.usage.add(id, "", NOW) }
+    }
+    let all = b.list("rust", "bookmarks", "", NOW)
+    let chosen = all[t.pick(3)].clone()
+    b.usage.name("rust", false, chosen)
+    let others = [r.id.clone() for r in all if r.id != chosen.id]
+    others.truncate(3)
+    let rows = b.list("Rust", "", "", NOW)
+    assert rows[0].id == chosen.id
+    assert ids(rows, "Bookmarks") == others
+    assert ids(b.list("rust", "bookmarks", "", NOW), "Bookmarks") == ids(all, "Bookmarks")
+}
+
+test "backspacing to one letter gives the same list as typing it first" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let first = one_of(mut t, ["r", "ü", "東", "😀"])
+    let (edited, fresh) = (session(), session())
+    let files = std.text.join(["C:\\$i\\$first.txt" for i in 0..1 + t.pick(20)], "\n")
+    let _ = play(mut edited, [("typed", "$first."), ("files", files.clone())])
+    assert !ids(edited.rows, "Files").is_empty()
+    let _ = play(mut edited, [("typed", first.clone())])
+    let _ = play(mut fresh, [("typed", first.clone())])
+    assert edited.model() == fresh.model()
+    // A reply already on the way when the request was cancelled.
+    let _ = play(mut edited, [("files", files)])
+    assert edited.model() == fresh.model()
+}

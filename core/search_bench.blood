@@ -1,0 +1,31 @@
+/// Run `blood bench` in core/. Time one event through the list sent to the window.
+/// The app catalog and file results are already in memory. Drawing and indexing happen elsewhere.
+namespace bbar
+
+priv fn search_bench(mut b: std.perf.Bencher, event: str, text: str) -> u64 {
+    let now: u64 = 1_800_000_000
+    let usage = std.text.join(["1\t$now\tapp-$i\n?\tsearch $i\tapp-$i" for i in 0..500], "\n")
+    let bar = Bar.with(Usage.parse("unused", usage), Place {})
+    let names = ["Visual Studio Code", "Console", "Terminal", "Müller", "Calculator", "Mail", "Company Portal", "Word"]
+    bar.set_apps(std.text.join(["app-$i\t${names[i % names.len()]} $i\t" for i in 0..2000], "\n"))
+    for i in 0..3000 {
+        let name = "${names[i % names.len()]} Guide $i"
+        bar.bookmarks.list.push(Item { kind: "bookmark", id: "https://example.com/$i", name: name.clone(), words: std.text.lower("example com $name"), detail: "example.com", icon: "bookmark" })
+    }
+    let s = Session.new(move bar, now)
+    let bytes: u64 = 0
+    provide { std.sys.MemFs } {
+        if event == "files" { let _ = s.on("typed", "report", now) }
+        while b.step() {
+            let _ = s.on(event, text, now)
+            bytes += s.model().len()
+        }
+    }
+    bytes
+}
+
+pub fn bench_empty_search(mut b: std.perf.Bencher) -> u64 { search_bench(mut b, "typed", "") }
+pub fn bench_app_search(mut b: std.perf.Bencher) -> u64 { search_bench(mut b, "typed", "co") }
+pub fn bench_file_results(mut b: std.perf.Bencher) -> u64 {
+    search_bench(mut b, "files", std.text.join(["C:\\work\\$i\\report.txt" for i in 0..300], "\n"))
+}
