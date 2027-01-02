@@ -100,15 +100,36 @@ priv fn ax_title(w: MacWindow) -> str needs { Cocoa, Memory } {
     clean_field(ns_text(title))
 }
 
-pub fn mac_windows() -> str needs { Cocoa, Memory } {
+/// Every window, and then the open apps without one here: hidden, minimized or on another Space. Those have the
+/// number of their process, below zero.
+pub fn mac_windows(titles: bool) -> str needs { Cocoa, Memory } {
     let list = ""
-    let trusted = Cocoa.trusted() != 0
+    let trusted = titles && Cocoa.trusted() != 0
+    let here: Vec<i32> = []
     for w in on_screen() {
+        if !here.contains(w.owner) { here.push(w.owner) }
         let title = if trusted { ax_title(w) } else { "" }
         if title.trim().is_empty() { title = w.app.clone() }
         list.push("${w.number}\t$title\t${w.app}\t${w.file}\n")
     }
+    let apps = Cocoa.running(workspace())
+    for i in 0..Cocoa.count(apps) {
+        let app = Cocoa.at(apps, i)
+        let pid = Cocoa.pid(app)
+        if Cocoa.policy(app) != 0 || pid <= 0 || pid == Cocoa.current() || here.contains(pid) { continue }
+        let name = clean_field(ns_text(Cocoa.name(app)))
+        let file = mac_file(pid)
+        if !name.trim().is_empty() && !file.is_empty() { list.push("-$pid\t$name\t$name\t$file\n") }
+    }
     list
+}
+
+/// The number in that list of what is in front.
+pub fn mac_front_of() -> str needs { Cocoa, Memory } {
+    let pid = mac_front()
+    if pid <= 0 || pid == Cocoa.current() { return "" }
+    for w in on_screen() { if w.owner == pid { return "${w.number}" } }
+    "-$pid"
 }
 
 pub fn focus_window(w: MacWindow, close: bool, warp: bool) -> Effect needs { Cocoa } {
@@ -139,9 +160,15 @@ pub fn focus_window(w: MacWindow, close: bool, warp: bool) -> Effect needs { Coc
     Effect { name: "" }
 }
 
-pub fn mac_window(job: Effect) -> Effect needs { Cocoa, Memory } {
+pub fn mac_window(job: Effect) -> Effect needs { Cocoa, Memory, std.sys.Process } {
     for w in on_screen() {
         if "${w.number}" == job.b { return focus_window(w, job.a == "close", false) }
+    }
+    if job.b.starts_with("-") {
+        // As a click in the Dock does, which also goes to its Space and brings back a minimized window.
+        let app = Cocoa.process(Cocoa.running_type(), (std.num.parse_u64(job.b[1..job.b.len()].clone()) ?? 0).to_i32())
+        let bundle = if app == 0 { "" } else { ns_path(Cocoa.bundle(obj(app))) }
+        if !bundle.is_empty() && output(["/usr/bin/open", "--", bundle]).is_some() { return Effect { name: "" } }
     }
     failed("That window is no longer open")
 }

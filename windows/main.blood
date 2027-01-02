@@ -15,7 +15,8 @@ pub struct WinUI {
     placeholder: u64 = 0
     panel: bool = false
     contact: Contact = Contact {}
-    hook: u64 = 0
+    /// Whether App Letters wait while the settings record another key.
+    paused: bool = false
     clip_at: u64 = 0
     tree_at: u64 = 0
     attempts: u32 = 0
@@ -73,6 +74,7 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
             Draw.private_font(data, data.len().to_u32(), 0, mut count) != 0 && count >= 3
     }
     let jobs = Jobs.open(paths, hwnd)
+    jobs.listen(hwnd)
     let keys = ui.l.session.bar.usage.hotkey.clone()
     let registered = register_key(hwnd, 1, keys)
     ui.l.start()
@@ -83,7 +85,6 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     if ui.l.shown { ui.redraw(jobs) }
     let _ = ui.tray(0)
     let result = run(mut ui, jobs)
-    ui.learn(false)
     let _ = ui.tray(2)
     let _ = Win.release(hwnd, 1)
     for i in 0..ui.shortcuts.len() { let _ = Win.release(hwnd, i.to_i32() + 2) }
@@ -234,6 +235,8 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         if ui.l.quit { break }
         if ui.l.shown && ui.l.dirty { ui.redraw(jobs) }
         ui.sync_settings(jobs)
+        let paused = ui.l.session.records == "letters-key"
+        if ui.paused != paused { ui.paused = paused; jobs.tell(Effect { name: "pause", a: if paused { "on" } else { "off" } }) }
         let msg = Message {}
         if Win.peek(mut msg, 0, 0, 0, 1) == 0 {
             let wait = ui.l.delay(0xFFFFFFFF)
@@ -346,7 +349,6 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         }
         EDITED => ui.edited()
         CLIPBOARD => { ui.attempts = 0; ui.clip_at = 0; ui.read_clipboard() }
-        EXPAND => ui.expand(msg.wp)
         TRAY => ui.menu(msg.lp)
         REFRESH => if ui.l.shown { ui.place() }
         0x312 => {
@@ -413,8 +415,14 @@ priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows
         }
         "run" if job.a == "properties" => ui.l.reply(windows_action(ui.paths, job))
         "hide" => ui.hide()
-        "settings" => { ui.l.open_settings(job.a); ui.settings.front = true }
-        "snippets" => ui.learn(job.a == "on")
+        "settings" => { ui.l.open_settings(job.a); ui.settings.front = true; ui.l.board.altgr = uses_altgr() }
+        "snippets" => jobs.tell(move job)
+        "windows" => {
+            // bbar opens, which is a good moment to see that Windows still asks it about keys.
+            jobs.tell(Effect { name: "again" })
+            let _ = jobs.submit(move job)
+        }
+        "letters" if !job.a.is_empty() => jobs.tell(move job)
         "put" if job.b == "image" && job.bytes.is_empty() => { let _ = jobs.submit(move job) }
         "copy" | "put" => ui.put(job)
         "login" | "autostart" => ui.login(job.name == "autostart")

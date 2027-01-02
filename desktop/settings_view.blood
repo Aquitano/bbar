@@ -104,7 +104,7 @@ priv fn Launcher.pieces(l: Launcher, line: Setting) -> Vec<Piece> {
                 let parts = choice.split("=")
                 if parts.len() != 2 { continue }
                 let custom = line.id == "letters-key" && parts[0].starts_with("custom")
-                let a = if custom { act(":record", line.id) } else { act("change", line.id, parts[0]) }
+                let a = if custom { act(":record", line.id) } else { act("change", line.id, if parts[0] == "ralt" && b.altgr { "altgr" } else { parts[0] }) }
                 list.push(Piece { on: parts[0] == line.value, ..piece(.Choice, parts[1], move a, "${line.title}: ${parts[1]}") })
             }
             list
@@ -156,7 +156,8 @@ priv fn has_picture(s: Session, line: Setting) -> bool {
 }
 
 priv fn Launcher.measured(l: Launcher, at: u64, width: i32, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) -> Line {
-    let line = l.board.lines[at]
+    let b = l.board
+    let line = b.lines[at]
     if l.board.draft() is .Some(i) && l.board.drafts[i].id == line.id && l.board.drafts[i].kind == line.kind {
         let body = match line.kind { "snippet" => 110i32, "link" => 46, _ => 0 }
         return Line { at, pieces: [], hint: [], color: 0, h: 112 + body, edit: true }
@@ -167,7 +168,9 @@ priv fn Launcher.measured(l: Launcher, at: u64, width: i32, t: Theme, measure: |
     let left: i32 = if head { 72 } else if has_picture(l.session, line) { 52 } else { 16 }
     let (text, color) = if line.kind == "version" { ("Version $VERSION", t.weak) }
         else if line.kind == "letter" || line.kind == "example" { ("", t.weak) }
-        else { (line.detail.clone(), t.weak) }
+        else if b.altgr && line.page == "letters" && b.line("letters-key") is .Some(key) && key.value == "ralt" && (line.id == "letters-key" || line.id == "plugin:letters") {
+            if line.id == "letters-key" { ("This keyboard uses Right Alt for typing. Choose another key.", t.error) } else { ("Open an app or switch to it by pressing its letter", t.weak) }
+        } else { (line.detail.clone(), t.weak) }
     let room = width - left - 16 - if pieces.is_empty() { 0 } else { width_of(pieces) + 16 }
     let hint: Vec<str> = if text.is_empty() { [] } else if line.kind == "snippet" || line.kind == "link" || line.kind == "command" { [move text] } else { wrap(text, std.num.max(room, 120), 12, measure) }
     let least: i32 = if head { 80 } else if l.session.step > 0 { 58 } else if hint.is_empty() { 52 } else { 62 }

@@ -31,6 +31,20 @@ pub fn settings_keys(vk: u32) -> str needs { Win } {
     keys_of(vk)
 }
 
+/// Some keys only matter as the one to hold for the app letters.
+pub fn letters_keys_of(wp: u64) -> str needs { Win } {
+    match wp & 255 {
+        16 | 17 | 18 | 91 | 92 => return ""
+        19 => return "pause"
+        20 => return "capslock"
+        45 => return "insert"
+        93 => return "contextmenu"
+        _ => ()
+    }
+    let keys = settings_keys((wp & 255).to_u32())
+    if keys.is_empty() { "unsupported" } else { keys }
+}
+
 /// What is held, with the names that a hotkey has.
 pub fn held_keys() -> str needs { Win } {
     let held: Vec<str> = []

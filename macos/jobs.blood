@@ -145,7 +145,9 @@ pub fn mac_job(paths: Paths, job: Effect) -> Effect needs { Services } {
             Effect { name: "icon", a: job.a.clone(), target, generation: job.generation, bytes: move bytes }
         }
         "workspace" => mac_workspace(paths, job)
-        "windows" => Effect { name: "windows", a: mac_windows() }
+        "windows" => Effect { name: "windows", a: mac_windows(true) }
+        // The titles take time that a switch does not have.
+        "letters" | "letter" | "letter-pin" => Effect { name: job.name.clone(), a: mac_windows(job.name == "letters"), b: mac_front_of(), c: job.a.clone() }
         "window" => mac_window(job)
         "processes" | "end" => mac_processes(job)
         _ => Effect { name: "" }

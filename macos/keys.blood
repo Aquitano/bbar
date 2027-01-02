@@ -83,6 +83,32 @@ pub fn mac_settings_keys(event: Obj, recording: bool) -> str needs { Kit, Cocoa,
     mac_keys(event, recording)
 }
 
+/// Some keys only matter as the one to hold for the app letters.
+pub fn mac_letters_keys(event: Obj) -> str needs { Kit, Cocoa, Memory } {
+    match Kit.code(event) {
+        114 => return "insert"
+        110 => return "contextmenu"
+        _ => ()
+    }
+    let keys = mac_settings_keys(event, true)
+    if keys.is_empty() { "unsupported" } else { keys }
+}
+
+/// One side of a modifier, which can be the key to hold, too. The second is its name and the third its flag.
+pub fn mac_side(code: u16) -> Option<(u32, str, u64)> {
+    match code {
+        54 => .Some((LOGO, "rightcmd", 0x10))
+        55 => .Some((LOGO, "superleft", 0x8))
+        56 => .Some((SHIFT, "shiftleft", 0x2))
+        58 => .Some((ALT, "altleft", 0x20))
+        59 => .Some((CTRL, "controlleft", 0x1))
+        60 => .Some((SHIFT, "shiftright", 0x4))
+        61 => .Some((ALT, "rightopt", 0x40))
+        62 => .Some((CTRL, "unsupported", 0x2000))
+        _ => .None
+    }
+}
+
 /// What is held, with the names that a hotkey has.
 pub fn mac_held(flags: u64) -> str {
     let held: Vec<str> = []

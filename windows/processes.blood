@@ -18,6 +18,15 @@ pub fn win_before() -> u64 needs { WinJobs } {
     }
 }
 
+/// The number in `list` of the window in front. A dialog counts as the window that it belongs to.
+pub fn win_front_of(list: str) -> str needs { WinJobs } {
+    let front = win_before()
+    if front == 0 { return "" }
+    // Some programs have a hidden window above all of theirs, which is not in the list.
+    for w in [WinJobs.above(front, 3), front] { if "\n$list".contains("\n$w\t") { return "$w" } }
+    "$front"
+}
+
 priv fn process_file(handle: u64) -> str needs { WinJobs } {
     let path = Vec.filled(32768, 0u16)
     let size = 32768u32
@@ -99,9 +108,11 @@ pub fn win_windows() -> str needs { WinJobs, Shell, Memory } {
     list
 }
 
-pub fn win_switch(hwnd: u64) needs { WinJobs, Win } {
+pub fn win_switch(hwnd: u64) needs { WinJobs, Win, Clipboard } {
     if hwnd == 0 || WinJobs.visible(hwnd) == 0 { return }
     if WinJobs.minimized(hwnd) != 0 { let _ = WinJobs.restore(hwnd, 9) }
+    // A letter that the keyboard hook took is no input for bbar, and only the last one to have some may do this.
+    let _ = Clipboard.send(1, still_mouse(), 40)
     let _ = Win.front(hwnd)
 }
 

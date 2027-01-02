@@ -4,6 +4,9 @@
 namespace bbar
 
 pub struct MacTap {
+    holding: Holding = Holding {}
+    /// Whether a real key is down, and not one from a program that remaps keys.
+    physical: bool = false
     config: Workspaces = Workspaces {}
     keyboard: Typist = Typist.new()
     snippets: bool = false
@@ -23,12 +26,76 @@ pub fn MacTap.shortcuts(t: MacTap) -> bool { !t.config.assignments.is_empty() ||
 
 pub fn MacTap.reset(mut t: MacTap, shown: bool) {
     t.shown = shown
+    let _ = t.keyboard.key("")
+    // The list of the app letters opens while their key is down, and the next letter still counts.
+    if t.holding.is_down() { return }
     t.right = false
     t.leader = false
     t.armed = 0
     t.last = ""
+}
+
+/// macOS did not tell about some keys, so any of them may be up by now.
+priv fn MacTap.lose(mut t: MacTap) {
+    let _ = t.holding.up()
     t.consumed.clear()
-    let _ = t.keyboard.key("")
+    let shown = t.shown
+    t.reset(shown)
+}
+
+/// Whether some keys are only for bbar. Otherwise it just listens.
+pub fn MacTap.takes_keys(t: MacTap) -> bool { t.shortcuts() || t.holding.listens() }
+
+/// The key of the app letters and the letters with it. `pressed` says whether the chosen key is down on a real keyboard.
+/// Returns whether no program may get the key.
+pub fn MacTap.letter(mut t: MacTap, kind: u32, code: u16, flags: u64, repeat: bool, at: u64, pressed: bool) -> bool {
+    if !t.holding.listens() { return false }
+    let down: u32 = 0
+    for (bit, name) in [(0x40000u64, CTRL), (0x80000, ALT), (0x20000, SHIFT), (0x100000, LOGO)] { if flags & bit != 0 { down |= name } }
+    let pin = down & SHIFT != 0
+    let active = match t.holding.key {
+        .Set(required) => {
+            let fits = matches_set(required, down)
+            if fits { t.holding.down(at) } else { let _ = t.holding.up() }
+            pin = pin && required & SHIFT == 0
+            fits
+        }
+        .Key(k) => {
+            if k == code.to_u32() && (kind == 10 || kind == 11) {
+                // F5 does nothing until it is clear that this was a tap.
+                if kind == 10 {
+                    if !repeat { t.physical = pressed }
+                    t.holding.down(at)
+                } else if t.holding.up() == .Some(false) { t.pending.push(Effect { name: "tap", target: code.to_u64(), generation: flags }) }
+                return true
+            }
+            if t.physical && !pressed { let _ = t.holding.up() }
+            t.holding.is_down() && down & (CTRL | ALT | LOGO) == 0
+        }
+        .Alt => flags & 0x40 != 0 && down & (CTRL | LOGO) == 0
+        _ => flags & 0x10 != 0 && down & (CTRL | ALT) == 0
+    }
+    if kind == 12 {
+        let side: Option<bool> = match t.holding.key {
+            .Main if code == 54 => .Some(flags & 0x10 != 0)
+            .Alt if code == 61 => .Some(flags & 0x40 != 0)
+            _ => .None
+        }
+        if side is .Some(is_down) { if is_down { t.holding.down(at) } else { let _ = t.holding.up() } }
+        return false
+    }
+    if kind != 10 || repeat { return false }
+    let letter = mac_key(code)
+    let is_letter = letter.len() == 1 && std.text.is_ascii_alpha(letter.byte(0))
+    // A shortcut that the user set by hand wins over an automatic letter.
+    let own = t.right && (t.config.assignments.any { pair => pair.0 == letter })
+    if active && is_letter && !own {
+        let _ = t.holding.press(letter, pin)
+        t.consumed.push(code)
+        return true
+    }
+    if code != 57 { t.holding.other() }
+    false
 }
 
 priv fn MacTap.match_key(mut t: MacTap, code: u16, repeat: bool, at: u64) -> bool {
@@ -76,6 +143,7 @@ pub fn MacTap.shortcut(mut t: MacTap, kind: u32, code: u16, flags: u64, repeat: 
             if !t.right { t.last = "" }
             return false
         }
+        if !t.shortcuts() { return false }
         if (code == 57 && t.config.leader == "capsLock") || (code == 60 && t.config.leader == "rightShift") {
             let down = flags & (if code == 57 { 0x10000u64 } else { 0x20000u64 }) != 0
             let handled = down || t.leader
@@ -106,12 +174,14 @@ priv fn mac_letter(event: u64, code: u16, flags: u64) -> str needs { Kit } {
 }
 
 priv fn MacTap.event(mut t: MacTap, kind: u32, event: u64) -> bool needs { Kit, Cocoa } {
-    if kind > 12 || event == 0 || Kit.secure() != 0 { t.reset(t.shown); return false }
+    if kind > 12 || event == 0 || Kit.secure() != 0 { t.lose(); return false }
     if Kit.integer(event, 42) == 0x62626172 { return false }
     if kind == 1 || kind == 3 { let _ = t.keyboard.key(""); return false }
     let code = (Kit.integer(event, 9) & 65535).to_u16()
     let flags = Kit.key_flags(event)
-    if t.shortcuts() && t.shortcut(kind, code, flags, Kit.integer(event, 8) != 0, now_ms()) {
+    let repeat = Kit.integer(event, 8) != 0
+    let pressed = t.holding.key is .Key(k) && Kit.key_down(1, k.to_u16())
+    if t.letter(kind, code, flags, repeat, now_ms(), pressed) || t.takes_keys() && t.shortcut(kind, code, flags, repeat, now_ms()) {
         let _ = t.keyboard.key("")
         return true
     }
@@ -121,9 +191,9 @@ priv fn MacTap.event(mut t: MacTap, kind: u32, event: u64) -> bool needs { Kit, 
     if front <= 0 || front == Cocoa.current() { return false }
     if t.keyboard.key(mac_letter(event, code, flags)) is .Some(expansion) {
         // A listen-only tap cannot suppress the trailing space.
-        let erase = expansion.letters + if t.shortcuts() { 0u64 } else { 1u64 }
+        let erase = expansion.letters + if t.takes_keys() { 0u64 } else { 1u64 }
         t.pending.push(Effect { name: "expand", a: expansion.text.clone(), target: front.to_u64(), generation: erase })
-        return t.shortcuts()
+        return t.takes_keys()
     }
     false
 }
@@ -133,9 +203,9 @@ priv fn MacTap.event(mut t: MacTap, kind: u32, event: u64) -> bool needs { Kit, 
 pub fn mac_key_event(_proxy: u64, kind: u32, event: u64, id: u64) -> u64 {
     provide { std.Unsafe, Kit, Cocoa } {
         let (consume, wake) = std.hot.try_with_box_mut<MacTap, (bool, bool)>(id, { mut t =>
-            let n = t.pending.len()
+            let (n, held, peek_at) = (t.pending.len(), t.holding.pending.len(), t.holding.peek_at)
             let consumed = t.event(kind, event)
-            (consumed, t.pending.len() != n)
+            (consumed, t.pending.len() != n || t.holding.pending.len() != held || t.holding.peek_at != peek_at)
         }) ?? (false, false)
         if wake { post_event(MAC_TAP, 0) }
         if consume { 0u64 } else { event }
@@ -175,7 +245,7 @@ pub fn Listener.sync(mut a: Listener, paths: Paths, mut l: Launcher) needs { Mac
         std.hot.box_put(a.id, move state)
         a.modified = modified
     }
-    let (active, interactive) = std.hot.with_box<MacTap, (bool, bool)>(a.id, { t => (t.snippets || t.shortcuts(), t.shortcuts()) })
+    let (active, interactive) = std.hot.with_box<MacTap, (bool, bool)>(a.id, { t => (t.snippets || t.takes_keys(), t.takes_keys()) })
     if !active || Cocoa.trusted() == 0 { a.close(); return }
     if a.interactive != interactive { a.close() }
     if a.tap != 0 {

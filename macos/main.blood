@@ -226,6 +226,13 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     ui.l.tick()
     ui.clipboard.poll(mut ui.l)
     ui.listener.sync(ui.paths, mut ui.l)
+    let paused = ui.l.session.records == "letters-key"
+    let peek_at = std.hot.with_box_mut<MacTap, u64>(ui.listener.id, { mut t =>
+        if t.holding.paused != paused { t.holding.pause(paused) }
+        let _ = t.holding.due(now_ms())
+        if !t.holding.pending.is_empty() { post_event(MAC_TAP, 0) }
+        t.holding.peek_at
+    })
     loop {
         let .Ok(reply) = jobs.replies.try_recv() else { break }
         if reply.name == "icon" && ui.settings.wants(reply) {
@@ -243,7 +250,7 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     ui.sync_settings(jobs)
     let wait = ui.l.delay(300)
     let now = now_ms()
-    for t in [ui.clipboard.paste_at, ui.clipboard.next] { if t != 0 { wait = std.num.min(wait, std.num.max(t, now) - now) } }
+    for t in [ui.clipboard.paste_at, ui.clipboard.next, peek_at] { if t != 0 { wait = std.num.min(wait, std.num.max(t, now) - now) } }
     let event = Kit.next(ui.app, std.u64.MAX, Kit.until(Kit.date(), wait.to_f64() / 1000.0), ns("kCFRunLoopDefaultMode"), true)
     if event != 0 && !ui.consume(obj(event)) {
         Kit.send(ui.app, obj(event))
@@ -274,8 +281,9 @@ priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
             }
         }
         MAC_TAP => {
-            let jobs = std.hot.with_box_mut<MacTap, Vec<Effect>>(ui.listener.id, { mut t => std.mem.take(mut t.pending) })
+            let (jobs, heard) = std.hot.with_box_mut<MacTap, (Vec<Effect>, Vec<Effect>)>(ui.listener.id, { mut t => (std.mem.take(mut t.pending), std.mem.take(mut t.holding.pending)) })
             ui.l.pending.append_move(move jobs)
+            for job in heard { ui.l.hear(job.clone()) }
         }
         _ => ()
     }
@@ -376,12 +384,19 @@ priv fn MacUI.apply(mut ui: MacUI, jobs: Jobs, move job: Effect) needs { Mac } {
         "hotkey" | "listen" | "unlisten" => mac_shortcut(mut ui.l, mut ui.keys, job)
         "snippets" => {
             let t = std.hot.box_take<MacTap>(ui.listener.id)
-            t.keyboard = ui.l.keyboard.clone()
+            t.keyboard.learn(job.b)
             t.snippets = job.a == "on"
             std.hot.box_put(ui.listener.id, move t)
             ui.listener.refresh = 0
         }
         "expand" => if !ui.l.shown { mac_expand(job) }
+        "tap" => mac_press(job.target.to_u16(), job.generation, [])
+        "letters" if !job.a.is_empty() => {
+            // macOS asks the user once, and the letters work as soon as bbar may hear keys.
+            if job.a == "on" { let _ = ask_access() }
+            std.hot.with_box_mut<MacTap, ()>(ui.listener.id, { mut t => if job.a == "peek" { t.holding.peek(now_ms()) } else { t.holding.turn(job.a == "on", job.b) } })
+            ui.listener.refresh = 0
+        }
         "notify" => ui.notify(job)
         _ => {
             if job.name == "window" && job.a == "close" && !ask_access() {

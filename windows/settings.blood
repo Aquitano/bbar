@@ -190,18 +190,21 @@ pub fn WinUI.settings_message(mut ui: WinUI, msg: Message) -> bool needs { Windo
         REFRESH => ui.place_settings()
         ACTIVE => {
             ui.l.board.is_front = (msg.wp & 0xFFFF) != 0
+            // The layout can be another one by now.
+            ui.l.board.altgr = uses_altgr()
             if ui.l.board.is_front { ui.settings.field = ""; ui.l.board.dirty = true } else { ui.l.settings_left() }
         }
         CAPTURE_LOST => ui.l.board.leave()
         0x100 | 0x104 => {
-            let keys = settings_keys((msg.wp & 255).to_u32())
+            let keys = if ui.l.session.records == "letters-key" { letters_keys_of(msg.wp) } else { settings_keys((msg.wp & 255).to_u32()) }
             ui.hold_keys()
+            if ui.record_side(msg, true) { return true }
             if ui.l.settings_key(keys, (msg.lp & 0x40000000) != 0) { return true }
             // Alt+F4 and the like belong to Windows.
             if keys == "ctrl+a" && msg.window != hwnd { let _ = Win.send(msg.window, 0xB1, 0, std.u64.MAX); return true }
             return false
         }
-        0x101 | 0x105 => { ui.hold_keys(); return false }
+        0x101 | 0x105 => { ui.hold_keys(); return ui.record_side(msg, false) }
         0x200 if msg.window == hwnd => {
             let leave = MouseLeave { window: hwnd }
             let _ = Win.track(mut leave)
@@ -221,6 +224,22 @@ pub fn WinUI.settings_message(mut ui: WinUI, msg: Message) -> bool needs { Windo
         0x20A => ui.l.board.wheel(x, -signed_word(msg.wp >> 16) * 60 / 120)
         _ => return false
     }
+    true
+}
+
+/// One side of a modifier can be the key to hold. Returns whether this was a modifier while the settings wait for that.
+priv fn WinUI.record_side(mut ui: WinUI, msg: Message, down: bool) -> bool needs { Windows } {
+    if ui.l.session.records != "letters-key" { return false }
+    let extended = msg.lp & 0x1000000 != 0
+    let (bit, side) = match msg.wp {
+        16 => (SHIFT, if (msg.lp >> 16) & 255 == 0x36 { "shiftright" } else { "shiftleft" })
+        17 => (CTRL, if extended { "controlright" } else { "controlleft" })
+        18 => (ALT, if extended { "altright" } else { "altleft" })
+        91 => (LOGO, "superleft")
+        92 => (LOGO, "superright")
+        _ => return false
+    }
+    ui.l.record_modifier(bit, side, down, !held_keys().is_empty())
     true
 }
 

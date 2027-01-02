@@ -1,0 +1,94 @@
+namespace bbar
+
+priv const TWO: str = "1\tShell\tTerminal\tC:\\wt.exe\n2\tNews\tBrave\tC:\\brave.exe\n"
+
+priv fn lettered_bar() -> Launcher needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = try std.sys.Fs.make_dir_all("data")
+    let _ = try std.sys.write_text("data/settings.txt", "learn\ton\n")
+    let l = Launcher.open("data", Place {})
+    l.start()
+    let _ = l.send("set", "change\tplugin:letters\t")
+    l.pending.clear()
+    l
+}
+
+priv fn Launcher.asked(mut l: Launcher, name: str) -> Option<Effect> {
+    let found: Option<Effect> = .None
+    for job in l.pending { if job.name == name { found = .Some(job.clone()) } }
+    l.pending.clear()
+    found
+}
+
+test "a list that is found too late stays closed" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = lettered_bar()
+        l.reply(Effect { name: "hear", a: "letters" })
+        assert l.asked("letters").is_some()
+        l.reply(Effect { name: "hear", a: "letters-release" })
+        l.pending.clear()
+        l.reply(Effect { name: "letters", a: TWO })
+        assert l.asked("show").is_none()
+        l.reply(Effect { name: "hear", a: "letters" })
+        l.pending.clear()
+        l.reply(Effect { name: "letters", a: TWO, b: "1" })
+        assert l.asked("show").is_some()
+    }
+}
+
+test "a letter without an app leaves the list able to pin" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = lettered_bar()
+        l.reply(Effect { name: "hear", a: "letters" })
+        l.reply(Effect { name: "letters", a: TWO, b: "1" })
+        // Now only bbar is in front, twice, because X belongs to nothing.
+        l.reply(Effect { name: "letter", a: TWO, c: "x" })
+        assert l.asked("letters") is .Some(job) && job.a == "peek"
+        l.reply(Effect { name: "letters", a: TWO })
+        l.reply(Effect { name: "letter-pin", a: TWO, c: "x" })
+        assert l.session.bar.settings.pins.any { p => p.letter == "x" && p.title == "Terminal" }
+        // After the release it is somebody else's turn.
+        l.reply(Effect { name: "letters-release" })
+        l.pending.clear()
+        l.reply(Effect { name: "letter", a: TWO, b: "1", c: "b" })
+        assert l.asked("window") is .Some(job) && job.b == "2"
+    }
+}
+
+test "the key to hold is recorded with its side, or as a set once all keys are up" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = lettered_bar()
+        l.open_settings("letters")
+        l.settings_do(act(":record", "letters-key"))
+        l.record_modifier(SHIFT, "shiftleft", true, true)
+        l.record_modifier(SHIFT, "shiftleft", false, false)
+        assert l.session.records == "letters-key" && l.session.is_error
+        for (bit, side) in [(CTRL, "controlleft"), (ALT, "altleft"), (SHIFT, "shiftleft"), (LOGO, "superleft")] { l.record_modifier(bit, side, true, true) }
+        l.record_modifier(CTRL, "controlleft", false, true)
+        assert l.session.records == "letters-key"
+        l.record_modifier(LOGO, "superleft", false, false)
+        assert l.session.records.is_empty() && l.session.bar.settings.letters_key == "custom:ctrl+alt+shift+super"
+        assert held_key(l.session.bar.settings.letters_key) == .Set(15)
+        l.settings_do(act(":record", "letters-key"))
+        assert l.settings_key("a", false) && l.session.is_error && l.settings_key("ctrl+f5", false) && l.session.is_error
+        assert l.settings_key("f5", false) && l.session.bar.settings.letters_key == "custom:f5"
+        assert held_key("custom:f5") == .Key(if is_mac() { 96 } else { 116 })
+    }
+}
+
+test "Right Alt is refused where it types, and the setting says so" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let l = lettered_bar()
+        l.open_settings("letters")
+        l.board.altgr = true
+        let first = l.session.bar.settings.letters_key.clone()
+        l.settings_do(act(":record", "letters-key"))
+        l.record_modifier(ALT, "altright", true, true)
+        l.record_modifier(ALT, "altright", false, false)
+        assert l.session.is_error && l.session.bar.settings.letters_key == first
+        let _ = l.settings_key("escape", false)
+        // The keyboard changed after the choice.
+        let _ = l.send("set", "change\tletters-key\tralt")
+        let frame = l.settings_frame(true, { text, size, _bold => letters(text).to_i32() * size * 6 / 10 })
+        assert is_mac() || (frame.ops.any { op => op.text.contains("uses Right Alt for typing") })
+    }
+}

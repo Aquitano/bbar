@@ -1,0 +1,174 @@
+/// App Letters: while one key is held, a letter opens an app. Both keyboard hooks tell this what happens, and
+/// it says what the rest of bbar has to do. Nothing here may wait, because every key on the computer does.
+namespace bbar
+
+/// Holding the key this long without another one opens the list.
+pub const PEEK: u64 = 350
+
+pub const CTRL: u32 = 1
+pub const ALT: u32 = 2
+pub const SHIFT: u32 = 4
+pub const LOGO: u32 = 8
+
+@derive(Copy, std.Eq)
+pub enum Held {
+    /// Right Ctrl, or Right Command on a Mac.
+    Main
+    /// Right Alt, or Right Option on a Mac.
+    Alt
+    Caps
+    /// A key that types nothing, with its number in this system.
+    Key(u32)
+    /// Several modifiers at once.
+    Set(u32)
+}
+
+@derive(Copy, std.Eq)
+pub enum Phase { Up, Waiting, Used }
+
+pub struct Holding {
+    on: bool = false
+    /// The settings wait for another key, so this one does nothing meanwhile.
+    paused: bool = false
+    key: Held = .Main
+    phase: Phase = .Up
+    /// When the key went down.
+    since: u64 = 0
+    /// When the list opens, or zero.
+    peek_at: u64 = 0
+    pending: Vec<Effect> = []
+}
+
+priv const NAMES: [(u32, str); 4] = [(CTRL, "ctrl"), (ALT, "alt"), (SHIFT, "shift"), (LOGO, "super")]
+
+pub fn modifier_names(mask: u32) -> str {
+    let names: Vec<str> = []
+    for n in NAMES { if mask & n.0 != 0 { names.push(n.1.clone()) } }
+    std.text.join(names, "+")
+}
+
+priv fn several(mask: u32) -> bool { mask & (mask - 1) != 0 }
+
+/// The key with an id from `letters_keys` in the core. One that this system does not have counts as the usual one.
+pub fn held_key(id: str) -> Held {
+    match id {
+        "ralt" | "ropt" => return .Alt
+        "caps" => return .Caps
+        _ => if !id.starts_with("custom:") { return .Main }
+    }
+    let name = id[7..id.len()].clone()
+    if name.contains("+") {
+        let mask: u32 = 0
+        for part in name.split("+") { for n in NAMES { if n.1 == part { mask |= n.0 } } }
+        return if mask != 0 && several(mask) && modifier_names(mask) == name { .Set(mask) } else { .Main }
+    }
+    if is_mac() {
+        // An extended Apple keyboard has Help there.
+        if name == "insert" { return .Key(114) }
+        if name == "contextmenu" { return .Key(110) }
+        if name.len() > 1 { for code in 0..127u32 { if mac_key(code.to_u16()) == name { return .Key(code) } } }
+        return .Main
+    }
+    match name {
+        "insert" => .Key(45)
+        "pause" => .Key(19)
+        "contextmenu" => .Key(93)
+        _ => {
+            let n = if name.starts_with("f") { std.num.parse_u64(name[1..name.len()].clone()) ?? 0 } else { 0 }
+            if n >= 1 && n <= 24 { .Key(n.to_u32() + 111) } else { .Main }
+        }
+    }
+}
+
+/// One more Shift pins the letter. The Shift that a remapped Hyper key sends is part of the key.
+pub fn matches_set(required: u32, down: u32) -> bool { down == required || down == required | SHIFT }
+
+pub fn Holding.listens(h: Holding) -> bool { h.on && !h.paused }
+pub fn Holding.is_down(h: Holding) -> bool { h.phase != .Up }
+
+pub fn Holding.turn(mut h: Holding, on: bool, id: str) {
+    let key = held_key(id)
+    if !on || key != h.key { let _ = h.up() }
+    h.key = key
+    h.on = on
+}
+
+pub fn Holding.pause(mut h: Holding, paused: bool) {
+    if paused { let _ = h.up() }
+    h.paused = paused
+}
+
+/// The key goes down. Its repeats change nothing.
+pub fn Holding.down(mut h: Holding, at: u64) {
+    if !h.listens() || h.is_down() { return }
+    h.phase = .Waiting
+    h.since = at
+    h.peek_at = at + PEEK
+}
+
+/// The key goes up. Returns whether it was used, or nothing if it was not down.
+pub fn Holding.up(mut h: Holding) -> Option<bool> {
+    if !h.is_down() { return .None }
+    let used = h.phase == .Used
+    h.phase = .Up
+    h.peek_at = 0
+    h.pending.push(Effect { name: "letters-release" })
+    .Some(used)
+}
+
+/// Returns whether this is the first use, and the system must not take the key for a tap any more.
+pub fn Holding.take(mut h: Holding) -> bool {
+    let first = h.phase == .Waiting
+    if first { h.phase = .Used }
+    first
+}
+
+/// The core has no app for a letter, so the list opens if the key stays down.
+pub fn Holding.peek(mut h: Holding, at: u64) { if h.is_down() { h.peek_at = at + PEEK } }
+
+/// Another key. The user holds this one for a shortcut of the program in front, such as Ctrl+Left.
+pub fn Holding.other(mut h: Holding) { h.peek_at = 0 }
+
+/// Asks for the list when its time has come. Returns what `take` does.
+pub fn Holding.due(mut h: Holding, at: u64) -> bool {
+    if h.peek_at == 0 || at < h.peek_at { return false }
+    h.peek_at = 0
+    h.pending.push(Effect { name: "letters" })
+    h.take()
+}
+
+pub fn Holding.press(mut h: Holding, letter: str, pin: bool) -> bool {
+    h.other()
+    h.pending.push(Effect { name: if pin { "letter-pin" } else { "letter" }, a: letter.clone() })
+    h.take()
+}
+
+/// The keyboard has something for the background.
+pub fn Launcher.hear(mut l: Launcher, move job: Effect) {
+    if job.name == "letters" { l.letter_held = true }
+    if job.name == "letters-release" { l.letter_held = false }
+    l.pending.push(move job)
+}
+
+/// What a background thread found out for a key. It answers in the order of the keys.
+/// `a` has the open apps, `b` the one in front and `c` the letter.
+pub fn Launcher.letter_reply(mut l: Launcher, r: Effect) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    // While the list is open nothing but bbar is in front, so what was there before it still counts.
+    if !r.b.is_empty() { l.letter_front = r.b.clone() }
+    match r.name {
+        "letters" => if l.letter_held && !l.shown { let _ = l.send("letters", r.a) }
+        "letters-release" => { l.letter_front = ""; let _ = l.send("letters-release") }
+        _ => { let _ = l.send(r.name, "${r.c}\t${l.letter_front}\n${r.a}") }
+    }
+}
+
+// Recording the key in the settings
+
+/// What the core calls a pressed key when it may become the key to hold.
+pub fn recorded_key(keys: str, hotkey: str) -> str {
+    if keys == hotkey || keys == "escape" { return keys.clone() }
+    if keys.contains("+") && keys.len() > 1 { return "shortcut" }
+    if keys == "insert" || keys == "pause" || keys == "contextmenu" || keys == "capslock" || keys.len() > 1 && keys.starts_with("f") { return "custom:$keys" }
+    if keys == "unsupported" || keys == "tab" || keys == "pageup" || keys == "pagedown" || keys == "up" || keys == "down" { return "custom:unsupported" }
+    "typing"
+}

@@ -1,7 +1,7 @@
 namespace bbar
 
 @target(os: "windows")
-pub extern service Clipboard {
+pub shareable extern service Clipboard {
     fn listen(hwnd: u64) -> i32 = "AddClipboardFormatListener"
     fn stop(hwnd: u64) -> i32 = "RemoveClipboardFormatListener"
     fn owner() -> u64 = "GetClipboardOwner"
@@ -158,6 +158,9 @@ pub fn WinUI.put(mut ui: WinUI, job: Effect) needs { Windows } {
 
 /// INPUT is 40 bytes on x64. dwExtraInfo distinguishes our own input from
 /// physical keys so snippet expansion can never trigger itself.
+/// This mouse does not move. But whoever sent the last input may bring a window to the front.
+pub fn still_mouse() -> Vec<u8> { Vec.zeroed_u8(40) }
+
 pub fn input(mut data: std.bytes.Bytes, vk: u16, unit: u16, flags: u32) {
     data.push_u64_le(1)
     data.push_u16_le(vk)

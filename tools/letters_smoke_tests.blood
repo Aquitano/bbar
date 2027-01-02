@@ -1,0 +1,87 @@
+/// Holds the real key on a disposable machine and looks at what the whole computer does. Part of the window test,
+/// which has just opened an app to switch to.
+namespace bbar
+
+priv fn real_key(vk: u16, down: bool) needs { Clipboard } {
+    let data = std.bytes.Bytes.new()
+    data.push_u64_le(1)
+    data.push_u16_le(vk)
+    data.push_u16_le(0)
+    data.push_u32_le((if down { 0u32 } else { 2 }) | if vk == 163 { 1 } else { 0 })
+    for _i in 0..3u64 { data.push_u64_le(0) }
+    let _ = Clipboard.send(1, data.view_of(), 40)
+}
+
+priv fn program_in_front() -> str needs { WinJobs } { std.text.lower(win_file(win_owner(WinJobs.foreground()))) }
+
+priv fn wait_windows(mut ui: WinUI, jobs: Jobs, until: |WinUI| -> bool from { until }) -> bool needs { Windows } {
+    let end = now_ms() + 5000
+    loop {
+        pump_windows(mut ui, jobs)
+        if until(ui) { return true }
+        if now_ms() >= end { return false }
+        std.time.sleep(std.time.millis(5))
+    }
+}
+
+pub fn letters_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
+    let _ = ui.l.send("set", "change\tplugin:letters\t")
+    let _ = ui.l.send("set", "change\tletters-key\trctrl")
+    for _i in 0..20u64 { pump_windows(mut ui, jobs); std.time.sleep(std.time.millis(10)) }
+    // Held alone, the key opens the list. An app's letter then goes there and closes it.
+    real_key(163, true)
+    if !wait_windows(mut ui, jobs, { u => u.l.shown && u.l.session.is_peek && u.visible }) { return 90 }
+    for _i in 0..20u64 { pump_windows(mut ui, jobs); std.time.sleep(std.time.millis(10)) }
+    if !capture_windows(ui, folder, "letters") { return 91 }
+    real_key(78, true)
+    real_key(78, false)
+    if !wait_windows(mut ui, jobs, { u => !u.l.shown && program_in_front().ends_with("\\notepad.exe") }) { real_key(163, false); return 92 }
+    real_key(163, false)
+    // Shift pins another letter to the app in front.
+    for (vk, down) in [(163u16, true), (160, true), (75, true), (75, false), (160, false), (163, false)] { real_key(vk, down) }
+    if !wait_windows(mut ui, jobs, { u => u.l.session.bar.settings.pins.any { p => p.letter == "k" && p.title == "Notepad" } }) { return 93 }
+    // That letter leaves the open bar for the app, and the list never comes up.
+    ui.open()
+    if !wait_windows(mut ui, jobs, { u => u.visible && WinJobs.foreground() == u.hwnd }) { return 94 }
+    let t = std.perf.now_ns()
+    for (vk, down) in [(163u16, true), (75, true), (75, false), (163, false)] { real_key(vk, down) }
+    if !wait_windows(mut ui, jobs, { u => !u.l.shown && program_in_front().ends_with("\\notepad.exe") }) { return 95 }
+    std.sys.Stdio.eprintln("Right Ctrl and K to Notepad in front in ms ${(std.perf.now_ns() - t) / 1_000_000}")
+    0
+}
+
+priv fn real_mac_key(code: u16, down: bool, flags: u64) needs { Kit, Cocoa } {
+    let event = Kit.key_event(0, code, down)
+    if event == 0 { return }
+    Kit.modifiers(event, flags)
+    Kit.post_key(0, event)
+    Cocoa.release(event)
+}
+
+priv fn wait_mac(mut ui: MacUI, jobs: Jobs, until: |MacUI| -> bool from { until }) -> bool needs { Mac } {
+    let end = now_ms() + 5000
+    loop {
+        ui.iteration(jobs)
+        if until(ui) { return true }
+        if now_ms() >= end { return false }
+    }
+}
+
+pub fn letters_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, Snapshot } {
+    if Cocoa.trusted() == 0 || !Kit.may_post() { std.sys.Stdio.eprintln("App Letters not tested: this Mac does not let bbar hear keys"); return 0 }
+    let _ = ui.l.send("set", "change\tplugin:letters\t")
+    let _ = ui.l.send("set", "change\tletters-key\trcmd")
+    if !wait_mac(mut ui, jobs, { u => u.listener.tap != 0 && u.listener.interactive }) { return 90 }
+    real_mac_key(54, true, 0x100010)
+    if !wait_mac(mut ui, jobs, { u => u.l.shown && u.l.session.is_peek && u.visible }) { return 91 }
+    if !capture_mac(ui, folder, "letters") { return 92 }
+    real_mac_key(8, true, 0x100010)
+    real_mac_key(8, false, 0x100010)
+    let there = wait_mac(mut ui, jobs, { u => !u.l.shown && front_app_name() == "Calculator" })
+    real_mac_key(54, false, 0)
+    if !there { return 93 }
+    for (code, down, flags) in [(54u16, true, 0x100010u64), (56, true, 0x120012), (40, true, 0x120012), (40, false, 0x120012), (56, false, 0x100010), (54, false, 0)] { real_mac_key(code, down, flags) }
+    if !wait_mac(mut ui, jobs, { u => u.l.session.bar.settings.pins.any { p => p.letter == "k" && p.title == "Calculator" } }) { return 94 }
+    std.sys.Stdio.eprintln("Right Command and C went to Calculator, and K is pinned to it")
+    0
+}
