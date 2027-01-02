@@ -13,7 +13,8 @@ function Get-Bbar {
     Start-Sleep 5
     $process = Get-Process bbar -ErrorAction Ignore | Where-Object Path -eq "$folder\bbar.exe"
     if (-not $process) { throw 'bbar does not run after the installation.' }
-    $process.Id
+    # The other one is its watcher.
+    ($process | Sort-Object StartTime)[0].Id
 }
 
 Invoke-Silent "$PSScriptRoot\..\target\bbar-windows-x64-setup.exe"

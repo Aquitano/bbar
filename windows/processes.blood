@@ -171,6 +171,8 @@ pub fn win_processes(job: Effect) -> Effect needs { WinJobs, Shell, Memory } {
     let list = ""
     let seen: Vec<str> = []
     let ending = job.name == "end" && !job.a.is_empty()
+    // The watcher is a part of bbar, which is not in the list either.
+    let own = win_file(WinJobs.current())
     let stopped = 0u64
     let refused = false
     for pid in process_ids() {
@@ -186,7 +188,7 @@ pub fn win_processes(job: Effect) -> Effect needs { WinJobs, Shell, Memory } {
             let row = "port\t${port.1}\t$file\t$name\n"
             if !seen.contains(row) { list.push(row); seen.push(row) }
         }
-        if !file.is_empty() && safe_field(file) {
+        if !file.is_empty() && file != own && safe_field(file) {
             if ending && file == job.a && listening_here {
                 let _ = WinJobs.end(handle, 1)
                 if WinJobs.wait(handle, 1000) == 0 { stopped += 1 } else { refused = true }

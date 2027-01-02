@@ -5,7 +5,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     if argument == "--benchmark" { return benchmark() }
     provide { std.Unsafe, Memory, DPAPI, Keychain, WinJobs, Shell, Pipe, Actions, Cocoa, Kit, Win, Draw, Registry, Clipboard, Pictures } {
         match std.os.target() {
-            .Windows => windows_main(Paths.current(), argument == "--background")
+            .Windows if argument == "--watch" => watch(std.num.parse_u32(std.sys.Env.arg(1) ?? "") ?? 0)
+            .Windows => windows_main(Paths.current(), argument)
             .MacOs => mac_main(Paths.current(), argument == "--background")
             _ => { std.sys.Stdio.eprintln("bbar runs on macOS and Windows"); 1u8 }
         }

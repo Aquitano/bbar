@@ -22,6 +22,7 @@ pub shareable extern service WinJobs {
     fn listeners(@ptr mut buf: [u8], mut size: u32, sort: i32, family: u32, kind: u32, reserved: u32) -> u32 = "GetExtendedTcpTable"
     fn end(handle: u64, exit_code: u32) -> i32 = "TerminateProcess"
     fn wait(handle: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn exit_code(handle: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
     fn initialize(reserved: u64, flags: u32) -> i32 = "CoInitializeEx"
     fn uninitialize() = "CoUninitialize"
     fn post(hwnd: u64, msg: u32, wp: u64, lp: u64) -> i32 = "PostMessageW"

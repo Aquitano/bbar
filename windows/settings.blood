@@ -15,11 +15,23 @@ pub struct WinSettings {
     field: str = ""
     hint: str = ""
     placeholder: u64 = 0
+    pull: Pull = Pull {}
 }
+
+/// The edges the pointer holds, with the window and the pointer as they were at the press.
+@derive(Copy)
+priv struct Pull { on: bool = false, edges: Edges = Edges {}, from_window: Rect = rect(0, 0, 0, 0), x: i32 = 0, y: i32 = 0 }
 
 pub fn WinSettings.has(s: WinSettings, window: u64) -> bool { s.hwnd != 0 && (window == s.hwnd || window == s.edit || window == s.memo) }
 
-priv const FRAME: u32 = 0x02CA0000
+priv const FRAME: u32 = 0x02CF0000
+
+/// The least size of the whole window in pixels.
+pub fn least_settings(dpi: i32) -> (i32, i32) needs { Win } {
+    let edge = Bounds {}
+    let _ = Win.outer(mut edge, FRAME, 0, 0, dpi.to_u32())
+    (px(LEAST_W, dpi) + edge.right - edge.left, px(LEAST_H, dpi) + edge.bottom - edge.top)
+}
 
 priv fn WinUI.make_settings(mut ui: WinUI) needs { Windows } {
     let instance = Win.module(0)
@@ -38,11 +50,11 @@ priv fn WinUI.make_settings(mut ui: WinUI) needs { Windows } {
     ui.place_settings()
 }
 
-/// Fits the window on the screen with the pointer, or on its own one after a change of scale.
+/// Opens the window in the middle of the screen with the pointer.
 priv fn WinUI.place_settings(mut ui: WinUI) needs { Windows } {
     let mouse = Point {}
     let _ = Win.mouse(mut mouse)
-    let monitor = if WinJobs.visible(ui.settings.hwnd) != 0 { Win.screen_of(ui.settings.hwnd, 2) } else { Win.screen(mouse, 2) }
+    let monitor = Win.screen(mouse, 2)
     let info = Monitor {}
     let _ = Win.info(monitor, mut info)
     let (dx, dy) = (96u32, 96u32)
@@ -60,11 +72,75 @@ priv fn WinUI.place_settings(mut ui: WinUI) needs { Windows } {
     let _ = Win.position(ui.settings.hwnd, 0, area.left + (area.right - area.left - wide_px) / 2, area.top + (area.bottom - area.top - high_px) / 2, wide_px, high_px, 0x14)
     ui.settings.canvas.w = w
     ui.settings.canvas.h = h
+    ui.reopen_settings(dpi)
+}
+
+priv fn WinUI.reopen_settings(mut ui: WinUI, dpi: i32) needs { Windows } {
     ui.settings.canvas.open(ui.settings.hwnd, dpi)
     let _ = Win.set(ui.settings.hwnd, BRUSH, 0)
     ui.settings.field = ""
     ui.settings.hint = ""
     ui.l.board.dirty = true
+}
+
+/// A screen with another scale shows the window at the size it had for the eye, unless the pointer decides about that.
+priv fn WinUI.rescale_settings(mut ui: WinUI) needs { Windows } {
+    let (hwnd, old) = (ui.settings.hwnd, ui.settings.canvas.dpi)
+    let dpi = std.num.clamp(Win.dpi_of(hwnd).to_i32(), 96, 768)
+    if dpi != old && Win.zoomed(hwnd) == 0 && !ui.settings.pull.on {
+        let info = Monitor {}
+        let _ = Win.info(Win.screen_of(hwnd, 2), mut info)
+        let edge = Bounds {}
+        let _ = Win.outer(mut edge, FRAME, 0, 0, dpi.to_u32())
+        let now = Bounds {}
+        let _ = Win.place(hwnd, mut now)
+        let w = std.num.min(px(ui.l.board.width, dpi) + edge.right - edge.left, info.work.right - info.work.left)
+        let h = std.num.min(px(ui.l.board.height, dpi) + edge.bottom - edge.top, info.work.bottom - info.work.top)
+        let _ = Win.position(hwnd, 0, now.left, now.top, w, h, 0x14)
+    }
+    ui.reopen_settings(dpi)
+    ui.fit_settings()
+}
+
+/// Lays the page out for the size that the window has now.
+priv fn WinUI.fit_settings(mut ui: WinUI) needs { Windows } {
+    let now = Bounds {}
+    let _ = Win.bounds(ui.settings.hwnd, mut now)
+    let dpi = ui.settings.canvas.dpi
+    // Rounded up, or a strip at the end would never be painted.
+    let (w, h) = ((now.right * 96 + dpi - 1) / dpi, (now.bottom * 96 + dpi - 1) / dpi)
+    if w <= 0 || h <= 0 || w == ui.settings.canvas.w && h == ui.settings.canvas.h { return }
+    ui.settings.canvas.resize(ui.settings.hwnd, w, h)
+    ui.l.board.resize(w, h)
+}
+
+/// Windows would hold on to the thread while the user pulls an edge, and the page could only follow afterwards.
+priv fn WinUI.pull_settings(mut ui: WinUI, msg: Message, at: Point) -> bool needs { Windows } {
+    let hwnd = ui.settings.hwnd
+    let pt = at
+    if msg.id == 0xA1 && msg.wp >= 10 && msg.wp <= 17 {
+        let now = Bounds {}
+        let _ = Win.place(hwnd, mut now)
+        let edges = Edges { left: msg.wp == 10 || msg.wp == 13 || msg.wp == 16, right: msg.wp == 11 || msg.wp == 14 || msg.wp == 17, top: msg.wp >= 12 && msg.wp <= 14, bottom: msg.wp >= 15 }
+        ui.settings.pull = Pull { on: true, edges, from_window: rect(now.left, now.top, now.right - now.left, now.bottom - now.top), x: pt.x, y: pt.y }
+        let _ = Win.capture(hwnd)
+        return true
+    }
+    if !ui.settings.pull.on { return false }
+    match msg.id {
+        0x200 => {
+            let _ = Win.map(hwnd, 0, mut pt, 1)
+            let p = ui.settings.pull
+            let least = least_settings(ui.settings.canvas.dpi)
+            let r = p.edges.pull(p.from_window, pt.x - p.x, pt.y - p.y, least.0, least.1)
+            let _ = Win.position(hwnd, 0, r.x, r.y, r.w, r.h, 0x14)
+            ui.fit_settings()
+        }
+        0x202 => { ui.settings.pull = Pull {}; let _ = Win.release_capture() }
+        CAPTURE_LOST => ui.settings.pull = Pull {}
+        _ => return false
+    }
+    true
 }
 
 pub fn WinUI.close_settings(mut ui: WinUI) needs { Windows } {
@@ -179,6 +255,7 @@ pub fn WinUI.settings_edited(mut ui: WinUI) needs { Windows } {
 pub fn WinUI.settings_message(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     let hwnd = ui.settings.hwnd
     let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
+    if ui.pull_settings(msg, pt) { return true }
     if msg.id == 0x20A { let _ = Win.client(hwnd, mut pt) }
     let x = points(pt.x, ui.settings.canvas.dpi)
     let y = points(pt.y, ui.settings.canvas.dpi)
@@ -187,7 +264,8 @@ pub fn WinUI.settings_message(mut ui: WinUI, msg: Message) -> bool needs { Windo
         PRESS => ui.l.settings_press(msg.wp)
         HIDE => ui.l.close_settings()
         EDITED => ui.settings_edited()
-        REFRESH => ui.place_settings()
+        REFRESH => ui.rescale_settings()
+        SIZED => ui.fit_settings()
         ACTIVE => {
             ui.l.board.is_front = (msg.wp & 0xFFFF) != 0
             // The layout can be another one by now.

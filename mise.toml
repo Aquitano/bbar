@@ -11,6 +11,18 @@ depends = ["fetch"]
 env = { BBAR_FONT = "{{config_root}}/assets/Inter.ttc" }
 run = "blood run --dev"
 
+[tasks.dev]
+description = "Try this checkout in place of the installed bbar, with its own data (Windows)"
+depends = ["fetch"]
+env = { BBAR_FONT = "{{config_root}}/assets/Inter.ttc" }
+run = "pwsh -NoProfile -File tools/dev.ps1"
+
+[tasks."dev:new"]
+description = "The same as a new user, who sees the first steps"
+depends = ["fetch"]
+env = { BBAR_FONT = "{{config_root}}/assets/Inter.ttc" }
+run = "pwsh -NoProfile -File tools/dev.ps1 -New"
+
 [tasks.test]
 description = "Test the launcher, plugins and native adapters"
 depends = ["fetch"]

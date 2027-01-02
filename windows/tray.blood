@@ -2,7 +2,6 @@ namespace bbar
 
 priv const HKCU: i64 = -2147483647
 priv const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-priv const APP_ID: str = "dev.aquitano.bbar"
 
 @target(os: "windows")
 pub extern service Registry {
@@ -27,8 +26,11 @@ pub fn starts_with_windows(name: str) -> bool needs { Registry } {
 
 pub fn WinUI.login(mut ui: WinUI, change: bool) needs { Windows } {
     let name = if starts_with_windows(APP_ID) { APP_ID } else { "bbar" }
-    let current = starts_with_windows(name)
-    if change {
+    // A preview only pretends, or Windows would start it in place of the installed bbar.
+    let pretends = ui.paths.id != APP_ID
+    let current = if pretends { ui.pretends } else { starts_with_windows(name) }
+    if change && pretends { ui.pretends = !current }
+    else if change {
         let value = wide("\"${ui.paths.program}\" --background")
         let code = if current { Registry.remove(HKCU, wide(RUN_KEY), wide(name)) }
             else { Registry.set(HKCU, wide(RUN_KEY), wide(APP_ID), 1, value, value.len().to_u32() * 2) }

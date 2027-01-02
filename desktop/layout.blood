@@ -11,6 +11,8 @@ pub const VISIBLE: i32 = 9
 pub const PREVIEW_LINE: i32 = 19
 pub const ACTION_LINE: i32 = 36
 priv const ACTION_ROWS: i32 = 9
+/// A row that the list cuts fades out here. At rest the next one has nothing to show there yet.
+priv const FADE: i32 = 8
 
 @derive(Copy, std.Eq)
 pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
@@ -59,6 +61,11 @@ pub fn Launcher.area_at(l: Launcher, x: i32, y: i32) -> Option<u64> {
         return .Some(i)
     }
     .None
+}
+
+/// The bar moves by its top, but not by the text there or a button.
+pub fn Launcher.drags(l: Launcher, x: i32, y: i32) -> bool {
+    y >= 0 && y < BODY_TOP - 1 && l.session.panel.is_none() && !rect(52, 18, 680, 28).contains(x, y) && l.hit(x, y) == .None
 }
 
 pub fn Launcher.hit(l: Launcher, x: i32, y: i32) -> Target {
@@ -166,7 +173,7 @@ pub fn theme(dark: bool) -> Theme {
 }
 
 @derive(Copy, std.Eq)
-pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade, Shadow, Clip, Unclip }
+pub enum Paint { Fill, Text, Glyph, Icon, Image, Shade, Shadow, Clip, Fade, Unclip }
 
 @derive(Copy, std.Eq)
 pub enum Align { Left, Center, Right }
@@ -451,7 +458,8 @@ pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
     l.painted_top = l.top + pose.scroll
     let y = BODY_TOP - l.painted_top
     let viewport = rect(0, BODY_TOP, width, VISIBLE * LINE)
-    f.ops.push(Ink { kind: .Clip, box: viewport })
+    let end = BODY_TOP + VISIBLE * LINE
+    f.ops.push(Ink { kind: .Clip, box: rect(0, BODY_TOP, width, VISIBLE * LINE + FADE) })
     for i in 0..l.session.rows.len() {
         if y >= BODY_TOP + VISIBLE * LINE { break }
         if l.session.heading(i) {
@@ -466,6 +474,7 @@ pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
         }
         y += h
     }
+    if y > end { f.ops.push(Ink { kind: .Fade, box: rect(0, end, width, FADE), color: t.background }) }
     f.ops.push(Ink { kind: .Unclip, box: viewport })
     if l.preview is .Some(p) { f.preview(p, l.preview_lines, l.preview_top) }
     else if !l.session.nothing().is_empty() {

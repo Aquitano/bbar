@@ -100,10 +100,72 @@ priv fn settings_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { W
     let _ = WinJobs.post(ui.settings.edit, 0x100, 27, 1)
     pump_windows(mut ui, jobs)
     if ui.l.session.records == "add-app" { return 82 }
+    let size = resize_windows(mut ui, jobs, folder)
+    if size != 0 { return size }
     let _ = WinJobs.post(ui.settings.hwnd, 0x10, 0, 0)
     pump_windows(mut ui, jobs)
     pump_windows(mut ui, jobs)
     if ui.settings.hwnd != 0 || ui.l.board.open { return 83 }
+    0
+}
+
+priv fn outline(hwnd: u64) -> Bounds needs { Win } {
+    let r = Bounds {}
+    let _ = Win.place(hwnd, mut r)
+    r
+}
+
+/// Sends a message of the mouse for a point on the screen.
+priv fn mouse_windows(mut ui: WinUI, jobs: Jobs, id: u32, edge: u64, x: i32, y: i32) needs { Windows } {
+    let p = Point { x, y }
+    if id != 0xA1 { let _ = Win.client(ui.settings.hwnd, mut p) }
+    let _ = WinJobs.post(ui.settings.hwnd, id, edge, ((p.x & 65535) | ((p.y & 65535) << 16)).to_u32().to_u64())
+    pump_windows(mut ui, jobs)
+}
+
+/// Whether the page and its pixels cover the whole window.
+priv fn fits_windows(ui: WinUI) -> bool needs { Windows } {
+    let r = Bounds {}
+    let _ = Win.bounds(ui.settings.hwnd, mut r)
+    let (w, h, dpi) = (ui.settings.canvas.w, ui.settings.canvas.h, ui.settings.canvas.dpi)
+    ui.l.board.width == w && ui.l.board.height == h && px(w, dpi) >= r.right && px(w - 1, dpi) < r.right && px(h, dpi) >= r.bottom && px(h - 1, dpi) < r.bottom
+}
+
+/// Pulls two edges as the mouse does, and lets Windows fill the screen.
+priv fn resize_windows(mut ui: WinUI, jobs: Jobs, folder: str) -> u8 needs { Windows } {
+    let hwnd = ui.settings.hwnd
+    ui.l.settings_do(act(":page", "letters"))
+    pump_windows(mut ui, jobs)
+    let at = outline(hwnd)
+    mouse_windows(mut ui, jobs, 0xA1, 17, at.right, at.bottom)
+    mouse_windows(mut ui, jobs, 0x200, 1, at.right - 90, at.bottom - 60)
+    let now = outline(hwnd)
+    // The page follows before the button is up.
+    if now.right != at.right - 90 || now.bottom != at.bottom - 60 || now.left != at.left || !fits_windows(ui) { return 85 }
+    mouse_windows(mut ui, jobs, 0x202, 0, at.right - 90, at.bottom - 60)
+    mouse_windows(mut ui, jobs, 0x200, 0, at.right, at.bottom)
+    if outline(hwnd).right != now.right { return 86 }
+    mouse_windows(mut ui, jobs, 0xA1, 10, now.left, now.top + 99)
+    mouse_windows(mut ui, jobs, 0x200, 1, now.left + 2000, now.top + 99)
+    mouse_windows(mut ui, jobs, 0x202, 0, now.left + 2000, now.top + 99)
+    if outline(hwnd).right != now.right || ui.l.board.width != LEAST_W || !fits_windows(ui) { return 87 }
+    if !shot_windows(mut ui, jobs, folder, "small") { return 88 }
+    let _ = Win.show(hwnd, 3)
+    pump_windows(mut ui, jobs)
+    if Win.zoomed(hwnd) == 0 || ui.l.board.width <= LEAST_W || !fits_windows(ui) { return 89 }
+    if !shot_windows(mut ui, jobs, folder, "large") { return 90 }
+    let samples: Vec<u64> = []
+    for _i in 0..20u64 {
+        ui.l.board.dirty = true
+        let t = std.perf.now_ns()
+        ui.sync_settings(jobs)
+        samples.push((std.perf.now_ns() - t) / 1000)
+    }
+    samples.sort()
+    std.sys.Stdio.eprintln("Settings at ${ui.l.board.width} x ${ui.l.board.height} and ${ui.settings.canvas.dpi} dpi drawn in µs: p50 ${samples[10]}, most ${samples[19]}")
+    let _ = Win.show(hwnd, 9)
+    pump_windows(mut ui, jobs)
+    if ui.l.board.width != LEAST_W || !fits_windows(ui) { return 91 }
     0
 }
 
@@ -167,6 +229,16 @@ priv fn settings_mac(mut ui: MacUI, jobs: Jobs, folder: str) -> u8 needs { Mac, 
     if !shot_mac(mut ui, jobs, folder, "edit") { return 79 }
     ui.l.settings_do(act(":save"))
     if !(ui.l.session.bar.snippets.find("sig") is .Some(text) && text == "Kind regards,\nSam\nx") { std.sys.Stdio.eprintln("Kept '${ui.l.session.bar.snippets.find("sig") ?? ""}'"); return 80 }
+    // The page follows the window, and a press at its edge belongs to the edge.
+    let f = Kit.frame(obj(ui.settings.window))
+    Kit.reframe(obj(ui.settings.window), MRect { x: f.x, y: f.y, w: LEAST_W.to_f64(), h: LEAST_H.to_f64() }, false)
+    if !shot_mac(mut ui, jobs, folder, "small") { return 85 }
+    if ui.l.board.width != LEAST_W || ui.l.board.height != LEAST_H { std.sys.Stdio.eprintln("Settings are ${ui.l.board.width} x ${ui.l.board.height}"); return 86 }
+    for kind in [1u64, 2] {
+        Cocoa.post(ui.app, Snapshot.mouse(Cocoa.event(), kind, MPoint { x: 1.0, y: 200.0 }, 0, 0.0, Snapshot.number(obj(ui.settings.window)), 0, 0, 1, 1.0), true)
+        ui.iteration(jobs)
+        if ui.settings.edges.is_some() != (kind == 1) { return 87 }
+    }
     press_mac(mut ui, jobs, "w", 13, 0x100000)
     post_event(0, 0)
     ui.iteration(jobs)

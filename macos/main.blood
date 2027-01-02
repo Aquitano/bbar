@@ -329,6 +329,7 @@ priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
                 if delta != 0 { ui.l.wheel(x, delta, Kit.precise(event)) }
                 else { ui.l.cancel_pointer() }
             } else if kind == 5 { ui.l.point(x, y); return false }
+            else if kind == 1 && ui.l.drags(x, y) { Kit.drag_window(ui.panel, event) }
             else if kind == 1 { ui.l.press(x, y); return ui.l.held }
             else if !ui.l.held { return false }
             else if kind == 6 { ui.l.drag(x, y) }

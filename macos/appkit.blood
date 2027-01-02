@@ -96,6 +96,12 @@ pub extern service Kit {
     @objc_class("NSGraphicsContext") fn graphics_type() -> Obj
     @objc("saveGraphicsState") fn save_state(o: Obj)
     @objc("restoreGraphicsState") fn restore_state(o: Obj)
+    @objc("CGContext") fn raster_of(o: Obj) -> u64
+    @objc("currentContext") fn current_graphics(o: Obj) -> Obj
+    fn begin_layer(context: u64, extra: u64) = "CGContextBeginTransparencyLayer"
+    fn end_layer(context: u64) = "CGContextEndTransparencyLayer"
+    fn fill_with(move r: MRect, operation: u64) = "NSRectFillUsingOperation"
+    @objc("performWindowDragWithEvent:") fn drag_window(o: Obj, event: Obj)
     @objc("addClip") fn clip_path(o: Obj)
     @objc_class("NSBezierPath") fn path_type() -> Obj
     @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(o: Obj, move r: MRect, x: f64, y: f64) -> Obj
@@ -201,6 +207,8 @@ pub extern service Kit {
     @objc("setBlendingMode:") fn blending(o: Obj, value: i64)
     @objc("setState:") fn effect_state(o: Obj, value: i64)
     @objc("setFrame:") fn resize(o: Obj, move r: MRect)
+    @objc("setFrame:display:") fn reframe(o: Obj, move r: MRect, display: bool)
+    @objc("setContentMinSize:") fn least(o: Obj, move size: MSize)
     @objc("setWantsLayer:") fn wants_layer(o: Obj, enabled: bool)
     @objc("layer") fn layer_of(o: Obj) -> Obj
     @objc("setCornerRadius:") fn radius(o: Obj, r: f64)

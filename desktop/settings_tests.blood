@@ -103,6 +103,13 @@ test "a double click anywhere on Remove or Clear History removes nothing" {
     }
 }
 
+test "pulling the left edge past the least size keeps the right edge where it is" {
+    let .Some(corner) = edges_at(2, 10, 980, 700) else { assert false; return }
+    assert corner.left && corner.top && !corner.right && !corner.bottom
+    assert corner.pull(rect(100, 50, 980, 700), 600, -40, LEAST_W, LEAST_H) == rect(320, 10, 760, 740)
+    assert edges_at(300, 300, 980, 700).is_none()
+}
+
 test "the keyboard reaches every control, also below the fold" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = settings_at("clips")
