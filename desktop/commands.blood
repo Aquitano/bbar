@@ -1,5 +1,7 @@
 namespace bbar
 
+pub const APP_ID: str = "dev.aquitano.bbar"
+
 /// A background launch need not have a working directory.
 pub struct Paths {
     home: str
@@ -12,7 +14,7 @@ pub struct Paths {
     workspace: str = ""
     env: Option<Vec<str>> = .None
     /// Only one bbar runs under a name. Tests have their own, so that they can run beside the installed one.
-    id: str = "dev.aquitano.bbar"
+    id: str = APP_ID
 }
 
 pub fn Paths.current() -> Paths needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -24,7 +26,7 @@ pub fn Paths.current() -> Paths needs { std.sys.Env, std.sys.Fs, std.sys.Process
     let _ = try std.sys.Fs.make_dir_all(std.path.join_in(std.path.host_flavor(), folder, "clips"))
     let program = std.sys.Process.self_path() ?? ""
     let system = if is_mac() { "/usr/bin" } else { std.path.join_in(std.path.host_flavor(), std.sys.Env.var("SystemRoot") ?? "C:\\Windows", "System32") }
-    let paths = Paths { home: home.clone(), folder: folder.clone(), program: program.clone(), system }
+    let paths = Paths { home: home.clone(), folder: folder.clone(), program: program.clone(), system, id: std.sys.Env.var_non_empty("BBAR_ID") ?? APP_ID }
     match std.os.target() {
         .Windows => {
             paths.index = std.sys.Env.var("BLOOD_TREE_INDEX") ?? std.path.join_in(std.path.host_flavor(), local, "blood-tree\\live.index")

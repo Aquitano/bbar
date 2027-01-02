@@ -27,6 +27,8 @@ pub struct WinUI {
     deadline: u64 = 0
     sequence: u32 = 0
     settings: WinSettings = WinSettings {}
+    /// What a preview says about starting with Windows.
+    pretends: bool = false
 }
 
 pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
