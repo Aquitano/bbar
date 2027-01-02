@@ -56,7 +56,7 @@ test "a Windows swipe stays in its original pane when the finger crosses the div
     }
 }
 
-test "a Windows swipe scrolls the open Actions list" {
+test "a short Windows swipe moves Actions between rows without covering the title or filter" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = Launcher.open("data", Place {})
         l.show()
@@ -64,9 +64,20 @@ test "a Windows swipe scrolls the open Actions list" {
         let _ = l.send("files", "/One/project.txt\n")
         assert l.key("ctrl+k", false)
         let _ = l.frame(true)
+        let rows = l.list_bounds()
         let c = Contact {}
         c.update(mut l, Message { id: 0x246, wp: 0x20160007 }, 490, 190)
-        c.update(mut l, Message { id: 0x247, wp: 0x20000007 }, 490, 154)
-        assert l.action_top == 1 && l.session.panel.is_some()
+        c.update(mut l, Message { id: 0x245, wp: 0x20160007 }, 490, 178)
+        let moved = l.frame(true)
+        assert l.list_bounds() == rows && moved.ops.any { op => op.kind == .Clip && op.box == rows }
+        assert l.hit(490, rows.y + 23) == .Action(0) && l.hit(490, rows.y + 24) == .Action(1)
+        assert l.hit(490, rows.y + rows.h - 1) == .Action(9)
+        c.update(mut l, Message { id: 0x247, wp: 0x20000007 }, 490, 178)
+        for _i in 0..9u64 { assert l.key("down", false) }
+        let _ = l.frame(true)
+        assert l.hit(490, rows.y) == .Action(1)
+        l.wheel(490, -1)
+        let _ = l.frame(true)
+        assert l.hit(490, rows.y + 35) == .Action(0)
     }
 }

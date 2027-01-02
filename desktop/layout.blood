@@ -9,6 +9,8 @@ pub const FOOT: i32 = 435
 pub const LINE: i32 = 40
 pub const VISIBLE: i32 = 9
 pub const PREVIEW_LINE: i32 = 19
+pub const ACTION_LINE: i32 = 36
+priv const ACTION_ROWS: i32 = 9
 
 @derive(Copy, std.Eq)
 pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
@@ -111,13 +113,9 @@ pub fn Launcher.preview_at(l: Launcher, x: i32) -> bool {
 pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false) {
     l.cancel_pointer()
     if l.session.panel is .Some(p) {
-        let lines = delta
-        if precise {
-            l.wheel_remainder += delta
-            lines = l.wheel_remainder / 36
-            l.wheel_remainder %= 36
-        }
-        l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
+        let pixels = if precise { delta } else { delta * ACTION_LINE }
+        let limit = (p.actions.len().to_i32() - ACTION_ROWS) * ACTION_LINE
+        l.action_top = std.num.clamp(l.action_top + pixels, 0, std.num.max(0, limit))
     } else if l.preview_at(x) && l.preview is .Some(p) {
         let pixels = if precise { delta } else { delta * PREVIEW_LINE }
         let limit = l.preview_lines.len().to_i32() * PREVIEW_LINE - p.text_bounds().h
@@ -214,13 +212,13 @@ pub fn Frame.glyph(mut f: Frame, box: Rect, name: str, color: u32) {
     f.ops.push(Ink { kind: .Glyph, box, text: name.clone(), color })
 }
 
-priv fn Rect.in_list(r: Rect) -> Rect {
-    let y = std.num.max(BODY_TOP, r.y)
-    rect(r.x, y, r.w, std.num.max(0, std.num.min(r.y + r.h, BODY_TOP + VISIBLE * LINE) - y))
+priv fn Rect.in_list(r: Rect, viewport: Rect) -> Rect {
+    let y = std.num.max(viewport.y, r.y)
+    rect(r.x, y, r.w, std.num.max(0, std.num.min(r.y + r.h, viewport.y + viewport.h) - y))
 }
 
-priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8, id: str = "", answer: bool = false) {
-    let hit = if target is .Row(_) && bounds.y < FOOT { bounds.in_list() } else { bounds }
+priv fn Frame.button(mut f: Frame, bounds: Rect, target: Target, label: str, selected: bool = false, radius: i32 = 8, id: str = "", viewport: Option<Rect> = .None, answer: bool = false) {
+    let hit = if viewport is .Some(v) { bounds.in_list(v) } else { bounds }
     let area = Area { bounds: hit, target, label: label.replace("\x01", ""), selected, id: id.clone() }
     let over = f.hover is .Some(h) && h == area
     f.hits.push(move area)
@@ -265,10 +263,11 @@ priv fn role_name(kind: str) -> str {
     }
 }
 
-priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bool, numbered: bool, marked: str) {
+priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, viewport: Rect, selected: bool, numbered: bool, marked: str) {
     let t = f.theme
+    let width = viewport.w
     let bounds = rect(8, y, width - 16, LINE * units(r))
-    f.button(bounds, .Row(i), r.title, selected, 8, name_of(r), r.kind == "answer")
+    f.button(bounds, .Row(i), r.title, selected, 8, name_of(r), .Some(viewport), r.kind == "answer")
     if r.kind == "answer" {
         f.answer(r, y)
         if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
@@ -360,7 +359,8 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) 
 
 priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     let t = f.theme
-    let h = 89 + 36 * std.num.clamp(p.actions.len().to_i32(), 1, 9)
+    let height = ACTION_LINE * std.num.clamp(p.actions.len().to_i32(), 1, ACTION_ROWS)
+    let h = 89 + height
     let rise = f.pose.card
     let y = FOOT - 8 - h
     let left: i32 = 382
@@ -373,15 +373,20 @@ priv fn Frame.actions(mut f: Frame, p: Panel, top: i32) {
     f.fill(card, t.edge, 12)
     f.fill(rect(left + 1, card.y + 1, w - 2, card.h - 2), t.panel, 11)
     f.text(rect(left + 14, y + 3 + rise / 2, w - 28, 34), f.selected, t.weak, 12, .Left, true)
-    if p.actions.is_empty() { f.text(rect(left + 14, y + 42, w - 28, 36), "No action has this name", t.weak) }
-    for i in top.to_u64()..std.num.min(p.actions.len(), top.to_u64() + 9) {
+    let viewport = rect(left + 6, y + 42, w - 12, height)
+    if p.actions.is_empty() { f.text(rect(left + 14, viewport.y, w - 28, ACTION_LINE), "No action has this name", t.weak) }
+    f.ops.push(Ink { kind: .Clip, box: viewport })
+    let row = viewport.y - top % ACTION_LINE
+    for i in (top / ACTION_LINE).to_u64()..p.actions.len() {
+        if row >= viewport.y + viewport.h { break }
         let a = p.actions[i]
-        let row = y + 42 + (i.to_i32() - top) * 36
-        f.button(rect(left + 6, row, w - 12, 36), .Action(i), a.title, p.at == i, 6, a.id)
+        f.button(rect(viewport.x, row, viewport.w, ACTION_LINE), .Action(i), a.title, p.at == i, 6, a.id, .Some(viewport))
         f.glyph(rect(left + 14, row + 9, 18, 18), a.icon, if a.icon == "trash" { t.error } else { t.text })
         let x = f.keys(728, row + 8, a.keys)
-        f.text(rect(left + 42, row, x - left - 48, 36), a.title, t.text, 14, .Left, true)
+        f.text(rect(left + 42, row, x - left - 48, ACTION_LINE), a.title, t.text, 14, .Left, true)
+        row += ACTION_LINE
     }
+    f.ops.push(Ink { kind: .Unclip, box: viewport })
     f.fill(rect(left + 1, FOOT - 49, w - 2, 1), t.line)
     f.field = rect(left + 14, FOOT - 40, w - 28, 24)
     f.hits.push(Area { bounds: rect(left, y, w, h), target: .None })
@@ -452,7 +457,7 @@ pub fn Launcher.frame_at(mut l: Launcher, dark: bool, now: u64) -> Frame {
         if y + h > BODY_TOP && y < BODY_TOP + VISIBLE * LINE {
             let r = l.session.rows[i].clone()
             let marked = if r.kind == "web" || r.kind == "prompt" || r.kind == "answer" { "" } else { l.session.marked(r.title) }
-            f.row(r, i, y, width, i == l.session.at, l.numbers && i < 9, marked)
+            f.row(r, i, y, viewport, i == l.session.at, l.numbers && i < 9, marked)
         }
         y += h
     }

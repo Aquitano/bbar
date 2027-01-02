@@ -41,7 +41,6 @@ pub struct Launcher {
     // Scroll target in points. Trackpads can stop between two rows.
     top: i32 = 0
     painted_top: i32 = 0
-    wheel_remainder: i32 = 0
     wheel_fraction: i32 = 0
     motion: Motion = Motion {}
     action_top: i32 = 0
@@ -137,15 +136,15 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
     if reset || navigate || panel_changed { l.cancel_pointer() }
     if event == "typed-action" { l.action_query = text.clone() }
     if reset { l.top = 0 }
-    if reset || navigate || panel_changed || previous != l.session.at { l.wheel_remainder = 0; l.wheel_fraction = 0 }
+    if reset || navigate || panel_changed || previous != l.session.at { l.wheel_fraction = 0 }
     if reset || navigate { l.motion = Motion { enabled: l.motion.enabled } }
     else if rows != l.session.rows.len() { l.motion.scroll = Shift {} }
     if panel_changed || event == "typed-action" {
         l.action_top = 0
         l.motion.card = Shift {}
     } else if navigate && l.session.panel is .Some(p) {
-        let at = p.at.to_i32()
-        l.action_top = std.num.clamp(l.action_top, std.num.max(0, at - 8), at)
+        let y = p.at.to_i32() * ACTION_LINE
+        l.action_top = std.num.clamp(l.action_top, std.num.max(0, y - (ACTION_ROWS - 1) * ACTION_LINE), y)
     }
     if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
     let next = l.session.preview()
