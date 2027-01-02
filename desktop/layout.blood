@@ -8,7 +8,7 @@ pub const BODY_TOP: i32 = 65
 pub const FOOT: i32 = 435
 pub const LINE: i32 = 40
 pub const VISIBLE: i32 = 9
-priv const PREVIEW_LINE: i32 = 19
+pub const PREVIEW_LINE: i32 = 19
 
 @derive(Copy, std.Eq)
 pub struct Rect { x: i32, y: i32, w: i32, h: i32 }
@@ -98,6 +98,10 @@ pub fn Launcher.clamp_scroll(mut l: Launcher) {
     l.top = std.num.clamp(l.top, 0, std.num.max(0, n - VISIBLE) * LINE)
 }
 
+pub fn Launcher.preview_at(l: Launcher, x: i32) -> bool {
+    x >= 300 && l.preview is .Some(p) && p.kind == "text"
+}
+
 pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false) {
     l.cancel_pointer()
     if l.session.panel is .Some(p) {
@@ -108,7 +112,7 @@ pub fn Launcher.wheel(mut l: Launcher, x: i32, delta: i32, precise: bool = false
             l.wheel_remainder %= 36
         }
         l.action_top = std.num.clamp(l.action_top + lines, 0, std.num.max(0, p.actions.len().to_i32() - 9))
-    } else if x >= 300 && l.preview is .Some(p) && p.kind == "text" {
+    } else if l.preview_at(x) && l.preview is .Some(p) {
         let pixels = if precise { delta } else { delta * PREVIEW_LINE }
         let limit = l.preview_lines.len().to_i32() * PREVIEW_LINE - p.text_bounds().h
         l.preview_top = std.num.clamp(l.preview_top + pixels, 0, std.num.max(0, limit))
