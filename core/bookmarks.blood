@@ -148,7 +148,7 @@ priv fn site_of(address: str) -> str {
 }
 
 pub fn bookmarks() -> Plugin {
-    Plugin { name: "bookmarks", title: "Bookmarks", about: "of Brave and LibreWolf", icon: "bookmark", hint: "Search your bookmarks…", commands: bookmark_commands, rows: bookmark_rows, actions: bookmark_actions, act: act_on_bookmark, ..idle() }
+    Plugin { name: "bookmarks", title: "Bookmarks", about: "open those of Brave and LibreWolf", icon: "bookmark", hint: "Search your bookmarks…", commands: bookmark_commands, rows: bookmark_rows, actions: bookmark_actions, act: act_on_bookmark, ..idle() }
 }
 
 priv fn bookmark_commands() -> Vec<Item> { [command("show:bookmarks", "Search Bookmarks", "Bookmarks", "bookmark", "browser favorites lesezeichen brave librewolf")] }

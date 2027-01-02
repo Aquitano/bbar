@@ -108,7 +108,7 @@ pub fn Typist.key(mut t: Typist, key: str) -> Option<Expansion> {
 }
 
 pub fn snippets() -> Plugin {
-    Plugin { name: "snippets", title: "Snippets", about: "write a text with $TRIGGER and a keyword anywhere", icon: "snippet", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
+    Plugin { name: "snippets", title: "Snippets", about: "saved texts, pasted anywhere with \" and a keyword", icon: "snippet", hint: "Search your snippets…", commands: snippet_commands, rows: snippet_rows, actions: snippet_actions, act: act_on_snippet, preview: snippet_preview, on: on_start, ..idle() }
 }
 
 priv fn on_start(mut b: Bar, event: str, _: str, _: u64) { if event == "start" || event == "settings" { b.teach() } }

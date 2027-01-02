@@ -139,8 +139,6 @@ test "what is hidden stays out everywhere, and the next one takes its place" {
     b.usage.hide(Row { section: "", kind: "file", icon: "", id: before[0].clone(), title: "report.txt", detail: "" })
     let after = ids(b.list("report", "", files, NOW), "Files")
     assert before.len() == 12 && after.len() == 12 && !after.contains(before[0])
-    assert ids(b.list("report", "settings", "", NOW), "Hidden from Results") == [before[0].clone()]
-    assert b.list("report", "settings", "", NOW)[0].detail == split_path(before[0]).1
     let again = Usage.parse("unused", b.usage.text())
     assert again.is_hidden("store", "pad") && again.is_hidden("file", before[0]) && again.text() == b.usage.text()
 }

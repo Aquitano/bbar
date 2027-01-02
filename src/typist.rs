@@ -19,7 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::core::Typist;
-use crate::{letters, others};
+use crate::letters::{self, Held};
+use crate::others;
 
 /// Windows repeats a key after a second at the latest. Later it is a new one, and nobody saw the old one let go.
 const LONGEST_REPEAT: Duration = Duration::from_millis(1200);
@@ -115,17 +116,23 @@ unsafe extern "system" fn on_key(code: i32, event: WPARAM, info: LPARAM) -> LRES
     unsafe { CallNextHookEx(None, code, event, info) }
 }
 
-/// Right Ctrl and a letter are for the app letters. With Shift they pin the letter to the app in front.
+/// The key of the app letters and a letter are for those. With Shift they pin the letter to the app in front.
 fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
     // SAFETY: the call takes a number.
     let is_held = |code: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 };
-    if code == VK_RCONTROL {
+    // AltGr is Right Alt with a Left Ctrl that nobody pressed.
+    let (key, others_held) = match letters::key() {
+        Held::Main => (VK_RCONTROL, [VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+        Held::Alt => (VK_RMENU, [VK_RCONTROL, VK_LMENU, VK_LWIN, VK_RWIN]),
+        Held::CapsLock => (VK_CAPITAL, [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]),
+    };
+    if code == key {
         // No hook sees a key that is let go in the window of an administrator.
-        if is_down && !is_held(VK_RCONTROL) {
+        if is_down && !is_held(key) {
             letters::held(false);
         }
         letters::held(is_down);
-        return false;
+        return !is_down && letters::was_used() && let_go(key);
     }
     // A key has the letter of the layout as its number.
     let letter = u8::try_from(code.0).ok().filter(u8::is_ascii_uppercase);
@@ -140,14 +147,28 @@ fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
     if !is_down {
         return false;
     }
-    let Some(letter) = letter.filter(|_| is_held(VK_RCONTROL) && ![VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(is_held)) else {
-        letters::other();
+    let Some(letter) = letter.filter(|_| is_held(key) && !others_held.into_iter().any(is_held)) else {
+        if (key, code) != (VK_RMENU, VK_LCONTROL) {
+            letters::other();
+        }
         return false;
     };
     TAKEN.set(Some((letter, now)));
     // The next word belongs to another program.
     take("");
     letters::press(char::from(letter.to_ascii_lowercase()), is_held(VK_SHIFT));
+    true
+}
+
+/// Takes back what the key does by itself. Returns whether that already let go of it.
+fn let_go(key: VIRTUAL_KEY) -> bool {
+    match key {
+        // Alt alone would open the menu of the program in front. With another key in between it does not.
+        VK_RMENU => others::send_keys(&[(others::UNUSED, true), (others::UNUSED, false), (VK_RMENU, false)]),
+        // It has turned the capitals on or off, and does so again. For Windows it is still down here, so it has to go up first.
+        VK_CAPITAL => others::send_keys(&[(VK_CAPITAL, false), (VK_CAPITAL, true), (VK_CAPITAL, false)]),
+        _ => return false,
+    }
     true
 }
 

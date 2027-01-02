@@ -28,7 +28,7 @@ pub fn Timers.open(folder: str) -> Timers needs { std.sys.Fs } {
 }
 
 pub fn timers() -> Plugin {
-    Plugin { name: "timers", title: "Timers", about: "timer 10 min, 10 min tea, alarm 14:30", icon: "clock", hint: "Type how long, such as 10 min tea, or a time…", commands: timer_commands, rows: timer_rows, actions: timer_actions, act: act_on_timer, on: on_timers, ..idle() }
+    Plugin { name: "timers", title: "Timers", about: "type timer 10 min, 10 min tea or alarm 14:30", icon: "clock", hint: "Type how long, such as 10 min tea, or a time…", commands: timer_commands, rows: timer_rows, actions: timer_actions, act: act_on_timer, on: on_timers, ..idle() }
 }
 
 priv fn timer_commands() -> Vec<Item> { [command("show:timers", "Timers", "Timers", "clock", "alarm countdown wecker stoppuhr running")] }

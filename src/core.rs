@@ -10,6 +10,7 @@ mod ffi {
         pub fn bb_on(handle: u64, event: *const u8, event_len: usize, text: *const u8, text_len: usize, now: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_effects(handle: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_model(handle: u64, out: *mut u8, out_len: usize) -> u64;
+        pub fn bb_settings(handle: u64, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_marked(handle: u64, title: *const u8, title_len: usize, out: *mut u8, out_len: usize) -> u64;
         pub fn bb_save(file: *const u8, file_len: usize, text: *const u8, text_len: usize) -> u32;
         pub fn bb_close(handle: u64);
@@ -74,6 +75,36 @@ pub struct Model {
     pub preview: Option<Preview>,
 }
 
+/// One line of the settings window. `core/settings.blood` explains the fields.
+#[derive(Clone, Default, Debug)]
+pub struct Setting {
+    pub page: String,
+    pub section: String,
+    pub kind: String,
+    pub id: String,
+    pub icon: String,
+    pub title: String,
+    pub detail: String,
+    pub value: String,
+    pub choices: String,
+    pub file: String,
+}
+
+/// Everything there is to draw in the settings window.
+#[derive(Default, Debug)]
+pub struct Settings {
+    /// Where the user is in the first steps, or 0 when they are not there.
+    pub step: usize,
+    /// Whether they pressed the hotkey there.
+    pub has_tried: bool,
+    /// The setting that waits for keys.
+    pub records: String,
+    pub notice: String,
+    pub is_error: bool,
+    pub hotkey: String,
+    pub lines: Vec<Setting>,
+}
+
 pub struct Core {
     handle: u64,
     /// Kept between calls, because every list is about as long as the last one.
@@ -122,6 +153,12 @@ impl Core {
         // SAFETY: as in `on`.
         let len = unsafe { ffi::bb_model(self.handle, self.buffer.as_mut_ptr(), self.buffer.len()) };
         (len > 0).then(|| parse(self.text(len, ffi::bb_model)))
+    }
+
+    pub fn settings(&mut self) -> Settings {
+        // SAFETY: as in `on`.
+        let len = unsafe { ffi::bb_settings(self.handle, self.buffer.as_mut_ptr(), self.buffer.len()) };
+        parse_settings(self.text(len, ffi::bb_settings))
     }
 
     /// A title with the byte 1 around the letters that were typed, if there are any.
@@ -194,6 +231,28 @@ fn parse(text: &str) -> Model {
         }
     }
     model
+}
+
+/// Reads what `Session.settings_model` in `core/settings.blood` writes.
+fn parse_settings(text: &str) -> Settings {
+    let mut lines = text.lines();
+    let mut head = lines.next().unwrap_or_default().split('\t').map(str::to_owned);
+    let mut next = || head.next().unwrap_or_default();
+    Settings {
+        step: next().parse().unwrap_or(0),
+        has_tried: next() == "1",
+        records: next(),
+        notice: next(),
+        is_error: next() == "1",
+        hotkey: next(),
+        lines: lines
+            .map(|line| {
+                let mut fields = line.split('\t').map(str::to_owned);
+                let mut next = || fields.next().unwrap_or_default();
+                Setting { page: next(), section: next(), kind: next(), id: next(), icon: next(), title: next(), detail: next(), value: next(), choices: next(), file: next() }
+            })
+            .collect(),
+    }
 }
 
 /// Undoes `escape` in `core/text.blood`.

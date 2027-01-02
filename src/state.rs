@@ -17,6 +17,7 @@ use crate::core::{self, Core, Model, Row, now};
 #[cfg(target_os = "macos")]
 use crate::desktop as actions;
 use crate::icons::Shell;
+use crate::settings::{self, Window};
 use crate::typist::Watcher;
 use crate::vault::{self, Job, Vault};
 use crate::{desktop, files, letters, others, processes, scripts, theme};
@@ -44,7 +45,7 @@ const HELD: Duration = Duration::from_millis(300);
 /// What the core calls `ctrl`.
 const CTRL: [Modifier; 2] = if cfg!(target_os = "macos") { [Modifier::SuperLeft, Modifier::SuperRight] } else { [Modifier::ControlLeft, Modifier::ControlRight] };
 /// As long as Windows waits for the second click of two.
-const DOUBLE: Duration = Duration::from_millis(500);
+pub const DOUBLE: Duration = Duration::from_millis(500);
 /// From the top of the screen to the window, where the whole window fits below it.
 const MARGIN: f32 = 170.0;
 /// How long a program may take to paste a snippet before the clipboard gets back what was in it.
@@ -97,6 +98,8 @@ pub struct State {
     numbers_due: Option<f64>,
     pub has_numbers: bool,
     pub tray: Option<Tray>,
+    /// The settings window, while it is open.
+    pub settings: Option<Window>,
     #[cfg(target_os = "macos")]
     workspace: Option<workspace::Watcher>,
     /// Held while a thread waits for the next timer. Without it the thread ends.
@@ -150,6 +153,7 @@ impl State {
             numbers_due: None,
             has_numbers: false,
             tray: None,
+            settings: None,
             #[cfg(target_os = "macos")]
             workspace: None,
             waits: None,
@@ -245,9 +249,14 @@ impl State {
         let effects = self.core.on(event, text);
         let Some(model) = self.core.model() else { return self.start_again(tx) };
         self.model = model;
+        if let Some(window) = &mut self.settings {
+            window.settings = self.core.settings();
+        }
         self.read_picture();
-        // A launcher that glides is a launcher that waits.
-        tx.instant();
+        // A launcher that glides is a launcher that waits. In the settings it helps to see what moved.
+        if is_shown() || self.settings.is_none() {
+            tx.instant();
+        }
         if self.model.is_panel_open && matches!(event, "key" | "held" | "typed-action" | "panel")
             && let Some(action) = self.model.actions.get(self.model.selected_action)
         {
@@ -328,16 +337,71 @@ impl State {
                         // macOS asks for it once, and bbar hears the keys as soon as it is there.
                         others::is_trusted(true);
                     }
-                    letters::turn(field(1) == "on");
+                    letters::turn(field(1) == "on", field(2));
                     if let Some(typist) = &self.typist {
                         typist.hook_again();
                     }
                 }
+                "settings" => self.open_settings(field(1), tx),
                 "workspace" => self.run_workspace(field(1).to_owned(), field(2).to_owned()),
                 other => debug_assert!(false, "{other} is no effect"),
             }
         }
         is_used
+    }
+
+    /// Opens the settings window, or brings it to the front.
+    pub fn open_settings(&mut self, page: &str, tx: &mut Tx) {
+        let is_new = self.settings.is_none();
+        // At the first start nobody has pressed anything here yet, and the window would come up behind the others.
+        #[cfg(windows)]
+        others::earn_front();
+        self.settings = Some(Window::new(self.core.settings(), page));
+        if is_new { _ = tx.open_shared_window(settings::spec()) } else { tx.focus_window(settings::WINDOW) }
+        self.windows.request((), |()| others::apps());
+        self.on("autostart", starts_itself(), tx);
+    }
+
+    /// The settings without a window, for a picture of them.
+    pub fn show_settings(&mut self, page: &str, step: usize) {
+        self.core.on("windows", &others::apps());
+        self.core.on("set", &format!("step\t\t{step}"));
+        self.settings = Some(Window::new(self.core.settings(), page));
+    }
+
+    /// Tells the core what the user does in the settings window. `Session.set` in `core/settings.blood` lists the verbs.
+    pub fn set(&mut self, verb: &str, id: &str, value: &str, tx: &mut Tx) {
+        self.on("set", &format!("{verb}\t{id}\t{value}"), tx);
+    }
+
+    /// Leaves the setting that still waits for keys.
+    pub fn stop_recording(&mut self, tx: &mut Tx) {
+        self.set("record", "", "", tx);
+    }
+
+    /// Leaves the settings for the search bar, with something typed in it.
+    pub fn leave_settings(&mut self, typed: &str, tx: &mut Tx) {
+        self.set("step", "", "0", tx);
+        tx.close_window();
+        self.show(tx);
+        if !typed.is_empty() {
+            self.query = TextEdit::new(typed);
+            self.query.focused = true;
+            self.on("typed", typed, tx);
+        }
+    }
+
+    /// The hotkey of bbar. The settings can wait for it, too.
+    fn on_hotkey(&mut self, tx: &mut Tx) {
+        match &self.settings {
+            Some(window) if !window.settings.records.is_empty() => {
+                let keys = window.settings.hotkey.clone();
+                self.set("key", "", &keys, tx);
+            }
+            Some(window) if window.settings.step == 1 && window.is_in_front => self.set("tried", "", "", tx),
+            _ if is_shown() => self.hide(tx),
+            _ => self.show(tx),
+        }
     }
 
     /// Writes a file on another thread, because the disk can take a second.
@@ -682,7 +746,7 @@ impl State {
             let _ = app.unregister_shortcut(old);
         }
         let Ok(shortcut) = system_keys(keys).parse() else { return false };
-        self.hotkey = app.register_shortcut(shortcut, |s: &mut State, tx| if is_shown() { s.hide(tx) } else { s.show(tx) }).ok();
+        self.hotkey = app.register_shortcut(shortcut, State::on_hotkey).ok();
         self.hotkey.is_some()
     }
 
@@ -774,7 +838,7 @@ fn system_keys(keys: &str) -> String {
 }
 
 /// What is held and then the key, as the core and the hotkey have it: `ctrl+shift+c`.
-fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
+pub fn keys(event: &KeyEvent, tx: &Tx) -> Option<String> {
     let key = match &event.key {
         Key::Command(' ') => "space".to_owned(),
         Key::Command(c) => c.to_string(),
@@ -979,12 +1043,25 @@ mod tests {
     fn a_double_click_is_one_click() {
         let folder = tempfile::tempdir().unwrap();
         let (mut bbar, _) = bbar(folder.path());
-        send(&mut bbar, &[("typed", "vim"), ("key", "ctrl+,")]);
-        let vim = bbar.state.model.rows.iter().position(|row| row.id == "vim").unwrap();
+        // Clearing the history needs a second press.
+        send(&mut bbar, &[("clip", "text\tA\nold"), ("typed", "clear clipboard")]);
         for _ in 0..2 {
-            bbar.update(|s, tx| s.press("press", vim, tx));
+            bbar.update(|s, tx| s.press("press", 0, tx));
         }
-        assert_eq!(bbar.state.model.rows[vim].right, "On");
+        assert!(bbar.state.model.notice.contains("again"));
+    }
+
+    #[test]
+    fn the_settings_open_change_and_close() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut bbar, _) = bbar(folder.path());
+        send(&mut bbar, &[("key", "ctrl+,"), ("set", "change\tvim\t")]);
+        let value = |bbar: &Runtime<State>, id: &str| bbar.state.settings.as_ref().unwrap().settings.lines.iter().find(|line| line.id == id).unwrap().value.clone();
+        assert_eq!(value(&bbar, "vim"), "On");
+        // The keys that open bbar already can be given again, although bbar listens for them.
+        send(&mut bbar, &[("set", "record\thotkey\t")]);
+        bbar.update(State::on_hotkey);
+        assert!(bbar.state.settings.as_ref().unwrap().settings.records.is_empty() && !is_shown());
     }
 
     #[test]
