@@ -246,7 +246,10 @@ priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
     match Kit.subtype(event) {
         MAC_OPEN => ui.open()
         MAC_PRESS => ui.l.press_control(Kit.data(event).to_u64())
-        MAC_BLUR => if !Kit.is_key(ui.panel) { ui.hide() }
+        MAC_BLUR => {
+            ui.l.cancel_pointer()
+            if !Kit.is_key(ui.panel) { ui.hide() }
+        }
         MAC_QUIT => ui.l.quit = true
         MAC_KEY => {
             let id = Kit.data(event).to_u64()
@@ -291,7 +294,8 @@ priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
             let _ = ui.l.key(if kind == 12 && Kit.flags(event) & 0x100000 != 0 { "ctrl" } else { "" }, false)
             false
         }
-        1 | 5 | 22 => {
+        9 => { ui.l.cancel_pointer(); false }
+        1 | 2 | 5 | 6 | 22 => {
             let p = Kit.point(event)
             let x = p.x.to_i32()
             let y = HEIGHT - p.y.to_i32()
@@ -300,9 +304,12 @@ priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
                 let delta = ui.scroll.to_i32()
                 ui.scroll -= delta.to_f64()
                 if delta != 0 { ui.l.wheel(x, delta, Kit.precise(event)) }
+                else { ui.l.cancel_pointer() }
             } else if kind == 5 { ui.l.point(x, y); return false }
-            else if ui.l.hit(x, y) != .None { ui.l.click(x, y) }
-            else { return false }
+            else if kind == 1 { ui.l.press(x, y); return ui.l.held }
+            else if !ui.l.held { return false }
+            else if kind == 6 { ui.l.drag(x, y) }
+            else { ui.l.release(x, y) }
             true
         }
         _ => false

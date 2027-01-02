@@ -45,7 +45,8 @@ pub struct Launcher {
     action_top: i32 = 0
     preview_top: i32 = 0
     preview_lines: Vec<str> = []
-    hover: Target = .None
+    hover: Option<u64> = .None
+    held: bool = false
     hits: Vec<Area> = []
     controls: u64 = 1
     preview: Option<Preview> = .None
@@ -127,6 +128,7 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
     let reset = event == "typed" || event == "hidden"
     let navigate = event == "key" || event == "held" || event == "typed-action" || event == "select"
     let panel_changed = actions != l.session.panel.is_some()
+    if reset || navigate || panel_changed { l.cancel_pointer() }
     if event == "typed-action" { l.action_query = text.clone() }
     if reset { l.top = 0 }
     if reset || navigate || panel_changed || previous != l.session.at { l.wheel_remainder = 0 }
@@ -192,7 +194,7 @@ pub fn Launcher.show(mut l: Launcher) {
     if !l.shown {
         l.shown = true
         l.dirty = true
-        l.hover = .None
+        l.cancel_pointer()
         l.request(Effect { name: "windows" })
         l.request(Effect { name: "login" })
         if now_ms() >= l.apps_at { l.refresh_apps() }
@@ -287,6 +289,7 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
 }
 
 pub fn Launcher.click(mut l: Launcher, x: i32, y: i32, pointer: bool = true) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.cancel_pointer()
     let target = l.hit(x, y)
     if target is .Row(_) | .Action(_) {
         let t = now_ms()
@@ -319,9 +322,32 @@ pub fn Launcher.press_control(mut l: Launcher, id: u64) needs { std.sys.Fs, std.
     l.click(r.x + r.w / 2, r.y + r.h / 2, false)
 }
 
+pub fn Launcher.cancel_pointer(mut l: Launcher) {
+    if l.hover.is_some() { l.dirty = true }
+    l.hover = .None
+    l.held = false
+}
+
 pub fn Launcher.point(mut l: Launcher, x: i32, y: i32) {
-    let target = l.hit(x, y)
-    if l.hover != target { l.hover = target; l.dirty = true }
+    if l.held { l.drag(x, y); return }
+    let area = l.area_at(x, y)
+    if l.hover != area { l.hover = area; l.dirty = true }
+}
+
+pub fn Launcher.press(mut l: Launcher, x: i32, y: i32) {
+    l.cancel_pointer()
+    l.point(x, y)
+    l.held = l.hover.is_some()
+}
+
+/// Leaving the original control cancels the gesture, even if the pointer returns.
+pub fn Launcher.drag(mut l: Launcher, x: i32, y: i32) {
+    if l.held && l.hover != l.area_at(x, y) { l.cancel_pointer() }
+}
+
+pub fn Launcher.release(mut l: Launcher, x: i32, y: i32) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.drag(x, y)
+    if l.held { l.click(x, y) }
 }
 
 pub fn chord(key: str, ctrl: bool, alt: bool, shift: bool, meta: bool = false, control: bool = false) -> str {

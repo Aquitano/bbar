@@ -110,6 +110,10 @@ pub fn make_view(panel: Obj, canvas: u64) -> Obj needs { Kit, Cocoa } {
     let bounds = ns_rect(rect(0, 0, WIDTH, HEIGHT))
     let view = Kit.init_view(Cocoa.alloc(cls), bounds)
     attach(view, canvas)
+    // Mouse-exited events clear hover even when the pointer skips the gutter.
+    let tracking = Kit.tracking(Cocoa.alloc(Kit.tracking_area()), bounds, 0x21, view, 0)
+    Kit.track(view, tracking)
+    Cocoa.drop(tracking)
     // Let AppKit supply the popover material, including Reduce Transparency.
     let background = Kit.init_view(Cocoa.alloc(Kit.effect_view()), bounds)
     Kit.material(background, 6)

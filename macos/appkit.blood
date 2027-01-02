@@ -174,6 +174,9 @@ pub extern service Kit {
     @objc("frame") fn frame(o: Obj) -> MRect
     @objc("mouseLocation") fn mouse(o: Obj) -> MPoint
     @objc_class("NSView") fn view() -> Obj
+    @objc_class("NSTrackingArea") fn tracking_area() -> Obj
+    @objc("initWithRect:options:owner:userInfo:") fn tracking(o: Obj, move r: MRect, flags: u64, owner: Obj, data: u64) -> Obj
+    @objc("addTrackingArea:") fn track(o: Obj, area: Obj)
     @objc("initWithFrame:") fn init_view(o: Obj, move bounds: MRect) -> Obj
     @objc_class("NSVisualEffectView") fn effect_view() -> Obj
     @objc("setMaterial:") fn material(o: Obj, value: i64)

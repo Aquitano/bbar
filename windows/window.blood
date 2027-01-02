@@ -9,6 +9,9 @@ pub layer Windows = { Desktop, Win, Draw, Registry, Clipboard }
 pub struct Point { x: i32 = 0, y: i32 = 0 }
 
 @repr(C) @derive(Copy)
+pub struct MouseLeave { size: u32 = 24, flags: u32 = 2, window: u64, time: u32 = 0 }
+
+@repr(C) @derive(Copy)
 pub struct Bounds { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
 
 @repr(C) @derive(Copy)
@@ -67,6 +70,10 @@ pub extern service Win {
     fn dpi(monitor: u64, kind: u32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor"
     fn client(hwnd: u64, mut pt: Point) -> i32 = "ScreenToClient"
     fn mouse(mut pt: Point) -> i32 = "GetCursorPos"
+    fn track(mut leave: MouseLeave) -> i32 = "TrackMouseEvent"
+    fn capture(hwnd: u64) -> u64 = "SetCapture"
+    fn captured() -> u64 = "GetCapture"
+    fn release_capture() -> i32 = "ReleaseCapture"
     fn screen(move pt: Point, flags: u32) -> u64 = "MonitorFromPoint"
     fn info(monitor: u64, mut data: Monitor) -> i32 = "GetMonitorInfoW"
     fn cursor(instance: u64, id: u64) -> u64 = "LoadCursorW"
@@ -138,6 +145,7 @@ pub const TRAY: u32 = 0x8005
 pub const REFRESH: u32 = 0x8006
 pub const QUIT: u32 = 0x8007
 pub const CLIPBOARD: u32 = 0x8008
+pub const CAPTURE_LOST: u32 = 0x800D
 
 /// Extra bytes on our class, never on a stock EDIT window.
 pub const SURFACE: i32 = 0
@@ -183,6 +191,7 @@ pub fn window_proc(hwnd: u64, msg: u32, wp: u64, lp: u64) -> u64 {
             }
             0x0111 if wp >> 16 == 0x300 => EDITED
             0x0006 if (wp & 0xFFFF) == 0 => HIDE
+            0x0215 | 0x024C => CAPTURE_LOST
             0x0010 => { let _ = WinJobs.post(hwnd, HIDE, 1, 0); return 0 }
             0x0016 if wp != 0 => QUIT
             0x001A | 0x031A | 0x02E0 => REFRESH
