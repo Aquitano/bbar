@@ -1,0 +1,40 @@
+namespace bbar
+
+/// How Blood ends a process after a mistake, such as an index out of range.
+const TRAPPED: u32 = 101
+
+/// A second process that brings bbar back after a mistake, because Blood ends the one that made it on the spot.
+/// A quit, an update or the Task Manager ends bbar in another way, and then this only ends, too.
+pub fn watch(pid: u32) -> u8 needs { WinJobs, std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? ""
+    let bbar = WinJobs.process(0x101000, 0, pid)
+    // If bbar is gone already, another program can have its number.
+    if bbar != 0 && win_file(pid) != win_file(WinJobs.current()) { let _ = WinJobs.close(bbar); return 0 }
+    let mistakes: Vec<u64> = []
+    while bbar != 0 {
+        let _ = WinJobs.wait(bbar, std.u32.MAX)
+        let code = 0u32
+        let _ = WinJobs.exit_code(bbar, mut code)
+        let _ = WinJobs.close(bbar)
+        if code != TRAPPED || !may_return(mut mistakes, now_ms()) { break }
+        bbar = bring_back(program)
+    }
+    0
+}
+
+/// The third mistake within a minute is the last one, or something wrong in the data would start bbar forever.
+pub fn may_return(mut mistakes: Vec<u64>, now: u64) -> bool {
+    mistakes.push(now)
+    mistakes.retain { at => now - at < 60_000 }
+    mistakes.len() < 3
+}
+
+/// Returns the new process, which keeps this one as its watcher.
+priv fn bring_back(program: str) -> u64 needs { WinJobs, std.sys.Process } {
+    let .Ok(child) = try std.sys.spawn_io(std.sys.argv_command([program.clone(), "--again"]), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true,
+    }) else { return 0 }
+    let bbar = WinJobs.process(0x101000, 0, child.pid())
+    let _ = detach(move child)
+    bbar
+}

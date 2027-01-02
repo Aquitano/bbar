@@ -7,7 +7,8 @@ Things we know about and left alone on purpose.
 Each package job measures a fresh process after five seconds in the tray
 and another with the panel open. On macOS, compare the physical footprint
 from `vmmap`. On Windows, working set includes shared pages. Private bytes
-measure committed memory. The numbers cover bbar alone.
+measure committed memory. The numbers cover bbar alone, without the small
+second process that is described below.
 
 The launch test waits for the operating system to report a visible panel
 at least 500 by 300 pixels. Set `BBAR_MAIN` to an older executable to time
@@ -24,6 +25,16 @@ BBAR_DATA="$(mktemp -d)" BBAR_CURRENT="$PWD/dist/bbar.app/Contents/MacOS/bbar" \
 The Windows backing bitmap is the size of the panel at the current DPI.
 Hiding the panel frees that bitmap. Both platforms drop cached icons and
 the clipboard preview when the panel closes.
+
+## After a mistake in bbar
+
+Blood ends a process with code 101 after a mistake, such as an index out of range, and nothing inside the process can stop
+that. On Windows a second `bbar.exe --watch` waits for it, which takes about 3 MiB of private bytes, and starts bbar again in
+the tray. Every other end, such as a quit or the Task Manager, ends the second one too. It gives up at the third mistake
+within a minute. It starts once bbar is ready, so nothing brings back a first start that fails.
+
+On a Mac bbar stays closed. Only a parent can read how a process ended there, so it would need another sign that tells
+a mistake from a Force Quit, and a restart that keeps the permissions.
 
 ## Small limits
 

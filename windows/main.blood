@@ -31,8 +31,15 @@ pub struct WinUI {
     pretends: bool = false
 }
 
-pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
-    with_windows(paths, background, { mut ui, jobs => ui.loop_messages(jobs); 0u8 })
+/// The watcher starts bbar with `--again` after a mistake, and goes on watching it.
+pub fn windows_main(paths: Paths, argument: str) -> u8 needs { Windows } {
+    let again = argument == "--again"
+    with_windows(paths, again || argument == "--background", { mut ui, jobs =>
+        if again { let _ = ui.l.send("failed", "bbar tripped over this and started again") }
+        else { let _ = launch(std.sys.argv_command([ui.paths.program.clone(), "--watch", "${WinJobs.current()}"])) }
+        ui.loop_messages(jobs)
+        0u8
+    })
 }
 
 pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8 from { run }) -> u8 needs { Windows } {
