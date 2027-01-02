@@ -38,6 +38,7 @@ priv fn element(cls: Obj, parent: Obj, role: str, label: str, window: MRect, r: 
 pub fn MacUI.accessibility(mut ui: MacUI, actions: bool) needs { Kit, Cocoa } {
     let window = Kit.frame(ui.panel)
     if ui.controls == ui.l.controls && ui.ax_x == window.x && ui.ax_y == window.y { return }
+    let announce = ui.l.selection_changed(ui.controls)
     ui.controls = ui.l.controls
     ui.ax_x = window.x
     ui.ax_y = window.y
@@ -65,5 +66,5 @@ pub fn MacUI.accessibility(mut ui: MacUI, actions: bool) needs { Kit, Cocoa } {
     Kit.ax_selection(list, selected)
     Kit.ax_children(ui.view, children)
     Kit.ax_changed(ui.view, ns("AXLayoutChanged"))
-    if Cocoa.count(selected) != 0 { Kit.ax_changed(list, ns("AXSelectedChildrenChanged")) }
+    if announce && Cocoa.count(selected) != 0 { Kit.ax_changed(list, ns("AXSelectedChildrenChanged")) }
 }
