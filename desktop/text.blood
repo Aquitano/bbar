@@ -14,28 +14,27 @@ pub fn panel_font(program: str) -> str needs { std.sys.Env } {
 /// highlights, aliases and details on the same baseline on both platforms.
 pub struct Run { text: str, box: Rect, size: i32, bold: bool, color: u32 }
 
+/// Return the fitted label, its width and the byte range replaced by the ellipsis.
 priv fn fit(text: str, width: i32, size: i32, bold: bool, path: bool,
-    measure: |str, i32, bool| -> i32 from { measure }) -> (str, i32) {
-    if width <= 0 || text.is_empty() { return ("", 0) }
+    measure: |str, i32, bool| -> i32 from { measure }) -> (str, i32, u64, u64) {
+    if width <= 0 || text.is_empty() { return ("", 0, 0, 0) }
     let full = measure(text, size, bold)
-    if full <= width { return (text.clone(), full) }
+    if full <= width { return (text.clone(), full, text.len(), text.len()) }
     let room = width - measure("…", size, bold)
-    if room < 1 { return ("", 0) }
+    if room < 1 { return ("", 0, 0, 0) }
     let end = fitting_end(text, 0, text.len(), if path { room / 3 } else { room }, size, bold, measure)
     let short = "${text[0..end]}…"
-    // The parent directory distinguishes files with the same name. Keep
-    // more of the end of the path, even if the home directory is long.
+    // Versions, extensions and parent folders tend to be at the end.
+    let at = text.len()
     if path {
         let start = end
         let limit = text.len()
-        let left = width - measure(short, size, bold)
         while start < limit {
             let mid = (start + limit) / 2
-            let at = text.floor_char_boundary(mid)
-            if measure(text[at..text.len()].clone(), size, bold) <= left { limit = mid }
+            let cut = text.floor_char_boundary(mid)
+            if measure("$short${text[cut..text.len()]}", size, bold) <= width { limit = mid }
             else { start = mid + 1 }
         }
-        let at = text.len()
         while at > start {
             let prev = std.text.prev_grapheme(text, at)
             if prev < start { break }
@@ -44,7 +43,27 @@ priv fn fit(text: str, width: i32, size: i32, bold: bool, path: bool,
         short.push(text[at..text.len()])
     }
     let w = measure(short, size, bold)
-    (move short, w)
+    (move short, w, end, at)
+}
+
+/// Keep match colors on either side of the cut, never on the ellipsis.
+/// A match can stop before a combining mark. Paint the entire grapheme together.
+priv fn marked_path(text: str, raw: str, head: u64, tail: u64) -> str {
+    let shown = ""
+    let on = false
+    let offset = 0u64
+    let at = 0u64
+    for part in text.split("\x01") {
+        let start = at
+        offset += part.len()
+        while at < offset { at = std.text.next_grapheme(raw, at) }
+        if start < head { shown.push(raw[start..std.num.min(head, at)]) }
+        if start <= head && at > head { shown.push(if on { "\x01…\x01" } else { "…" }) }
+        if at > tail { shown.push(raw[std.num.max(start, tail)..at]) }
+        shown.push("\x01")
+        on = !on
+    }
+    shown
 }
 
 /// Find the last whole grapheme that fits, using the same measurement as
@@ -100,11 +119,16 @@ pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> V
         while size > 15 && measure(raw, size, op.bold) > r.w { size -= 2 }
     }
     let limit = if op.path { std.num.min(r.w, 420) } else { r.w }
-    let (title, w) = fit(raw, limit, size, op.bold, false, measure)
-    let x = r.x + match op.align { .Left => 0, .Center => (r.w - w) / 2, .Right => r.w - w }
-    if raw != text && raw == title && op.highlight != 0 {
+    let x = loop (room: i32 = limit) {
+        let (title, w, head, tail) = fit(raw, room, size, op.bold, op.path, measure)
+        let x = r.x + match op.align { .Left => 0, .Center => (r.w - w) / 2, .Right => r.w - w }
+        if raw == text || op.highlight == 0 || title.is_empty() || (!op.path && raw != title) {
+            list.push(Run { text: title, box: rect(x, r.y, w, r.h), size, bold: op.bold, color: op.color })
+            break x + w
+        }
+        let parts = if op.path { marked_path(text, raw, head, tail).split("\x01") } else { text.split("\x01") }
         let on = false
-        for part in text.split("\x01") {
+        for part in parts {
             if !part.is_empty() {
                 let width = measure(part, size, op.bold)
                 list.push(Run { text: part.clone(), box: rect(x, r.y, width, r.h), size, bold: op.bold, color: if on { op.highlight } else { op.color } })
@@ -112,14 +136,16 @@ pub fn Ink.runs(op: Ink, measure: |str, i32, bool| -> i32 from { measure }) -> V
             }
             on = !on
         }
-    } else {
-        list.push(Run { text: title, box: rect(x, r.y, w, r.h), size, bold: op.bold, color: op.color })
-        x += w
+        // Separate runs can lose kerning. Only refit when the painted name overflows.
+        let extra = x - r.x - limit
+        if !op.path || extra <= 0 { break x }
+        list.clear()
+        continue(room - extra)
     }
     for pair in [(op.tag.clone(), 12i32), (op.detail.clone(), 13i32)] {
         let room = r.x + r.w - x - 12
         if room < 16 || pair.0.is_empty() { continue }
-        let (sub, width) = fit(pair.0, room, pair.1, false, op.path && pair.1 == 13, measure)
+        let (sub, width, _, _) = fit(pair.0, room, pair.1, false, op.path && pair.1 == 13, measure)
         x += 12
         list.push(Run { text: sub, box: rect(x, r.y, width, r.h), size: pair.1, bold: false, color: op.secondary })
         x += width

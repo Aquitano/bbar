@@ -220,9 +220,38 @@ test "held Vim navigation interrupts the wheel and reveals the selected row imme
 
 test "files with a shared name and a long path still show the distinguishing folder" {
     let path = "/Users/Sam/Documents/Client projects/Archived contracts/2026/Porto"
-    let op = Ink { kind: .Text, box: rect(52, 0, 620, 40), path: true, text: "W".repeat(90), detail: path }
+    let op = Ink { kind: .Text, box: rect(52, 0, 620, 40), path: true, text: "Q3 Board Deck — International Expansion and Acquisition Strategy v12.pdf", detail: path }
     let runs = op.runs { text, _size, _bold => std.text.grapheme_count(text).to_i32() * 8 }
-    assert runs.len() == 2 && runs[0].text.ends_with("…")
+    assert runs.len() == 2 && runs[0].text.contains("…") && runs[0].text.ends_with("v12.pdf")
     assert runs[1].text.starts_with("/Users") && runs[1].text.ends_with("/2026/Porto")
     assert runs[1].box.x + runs[1].box.w <= op.box.x + op.box.w
+}
+
+test "file results keep matching words and versions in both panes" {
+    for width in [232i32, 642i32] {
+        for suffix in ["v12.pdf", "v13.pdf", "v13.tar.gz"] {
+            let name = "Q3 \x01Board\x01 Deck — International Expansion and Acquisition Strategy [approved by legal] \x01$suffix\x01"
+            let op = Ink { kind: .Text, box: rect(52, 0, width, 40), path: true, text: name, highlight: 1 }
+            // The font can round a separately drawn match up by a point.
+            let runs = op.runs { text, _size, _bold =>
+                if text == "Board" { 41 } else { std.text.grapheme_count(text).to_i32() * 8 }
+            }
+            let matches = ""
+            for run in runs {
+                if run.color == op.highlight { matches.push(run.text) }
+                assert run.box.x + run.box.w <= op.box.x + width
+            }
+            assert matches == "Board$suffix"
+        }
+    }
+}
+
+test "a filename keeps the accent with a matched letter and the joined emoji together" {
+    let name = "\x01Cafe\x01\u{301} recipes 👩🏽‍💻 v12.pdf"
+    let op = Ink { kind: .Text, box: rect(52, 0, 232, 40), path: true, text: name, highlight: 1 }
+    for scale in [8i32, 16i32] {
+        let runs = op.runs { text, _size, _bold => std.text.grapheme_count(text).to_i32() * scale }
+        assert runs.len() == 2 && runs[0].text == "Cafe\u{301}"
+        assert runs[1].text == (if scale == 8 { " recipes 👩🏽‍💻 v12.pdf" } else { "…👩🏽‍💻 v12.pdf" })
+    }
 }
