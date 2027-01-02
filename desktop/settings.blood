@@ -1,0 +1,487 @@
+/// The settings window. The core says what there is to set. This only knows where the user is in it.
+/// Both desktops draw `Launcher.settings_frame` and lend one native text field to whichever field is in use.
+namespace bbar
+
+pub const SETTINGS_W: i32 = 980
+pub const SETTINGS_H: i32 = 700
+pub const SIDE: i32 = 250
+pub const BAND: i32 = 44
+pub const STEPS: u64 = 4
+
+/// What a press does. A verb with a colon is for this window, and the core knows the others.
+@derive(std.Eq)
+pub struct Act { verb: str, id: str = "", value: str = "" }
+
+pub fn act(verb: str, id: str = "", value: str = "") -> Act { Act { verb: verb.clone(), id: id.clone(), value: value.clone() } }
+
+/// Something to press. Only what lies inside `clip` is in sight.
+pub struct Spot { box: Rect, clip: Rect, act: Act, label: str, on: bool = false }
+
+/// A snippet, a quicklink or a short name that is not saved yet. Each page keeps its own.
+pub struct Draft { page: str, id: str, kind: str, keyword: str, body: str }
+
+pub struct Match { page: str, glyph: str, title: str, aim: str = "" }
+
+pub struct Board {
+    open: bool = false
+    dirty: bool = true
+    width: i32 = SETTINGS_W
+    height: i32 = SETTINGS_H
+    lines: Vec<Setting> = []
+    page: str = "general"
+    back: Vec<str> = []
+    forward: Vec<str> = []
+    query: str = ""
+    apps: str = ""
+    /// The chosen match of a search, here or among the installed apps.
+    at: u64 = 0
+    drafts: Vec<Draft> = []
+    /// What waits for a second press on another button.
+    confirm: str = ""
+    /// The field with the caret: `search`, `apps`, `keyword` or `body`.
+    field: str = ""
+    focus: Option<Act> = .None
+    /// Whether the keyboard moved the focus, which has to show then.
+    ring: bool = false
+    hover: Option<Act> = .None
+    held: bool = false
+    /// The modifiers that are down, which the first steps show.
+    keys: str = ""
+    top: i32 = 0
+    side_top: i32 = 0
+    tall: i32 = 0
+    side_tall: i32 = 0
+    /// A line to bring into view with the next frame.
+    aim: str = ""
+    spots: Vec<Spot> = []
+    version: u64 = 1
+    turned_on: u64 = 0
+    is_front: bool = true
+}
+
+priv const TOP: [(str, str, str); 4] = [("general", "gear", "General"), ("search", "search", "Search"), ("shortcuts", "keyboard", "Shortcuts"), ("about", "drop", "About")]
+
+pub fn Launcher.is_dark(l: Launcher, system: bool) -> bool {
+    match l.session.bar.settings.theme { "dark" => true, "light" => false, _ => system }
+}
+
+pub fn Launcher.open_settings(mut l: Launcher, page: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let size = (l.board.width, l.board.height)
+    if l.board.open { l.visit(page) } else { l.board = Board { open: true, page: page.clone(), version: l.board.version + 1, width: size.0, height: size.1 } }
+    let _ = l.send("settings-page", page)
+    l.request(Effect { name: "windows" })
+    l.request(Effect { name: "login" })
+    if now_ms() >= l.apps_at { l.refresh_apps() }
+}
+
+pub fn Launcher.close_settings(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.board.open { return }
+    let _ = l.send("set-closed")
+    l.board = Board { version: l.board.version + 1, width: l.board.width, height: l.board.height }
+}
+
+/// Leaves the settings for the search bar, with something typed in it.
+priv fn Launcher.leave_settings(mut l: Launcher, typed: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.set("step", "", "0")
+    l.close_settings()
+    l.request(Effect { name: "show" })
+    if !typed.is_empty() { let _ = l.send("example", typed) }
+}
+
+priv fn Launcher.set(mut l: Launcher, verb: str, id: str = "", value: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let _ = l.send("set", "$verb\t$id\t$value")
+}
+
+/// The keys that open bbar. The settings can wait for them, too. Returns whether they did.
+pub fn Launcher.settings_hotkey(mut l: Launcher) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.board.open { return false }
+    let records = l.session.records.clone()
+    if !records.is_empty() && records != "add-app" {
+        let keys = l.session.bar.usage.hotkey.clone()
+        l.set("key", "", keys)
+        return true
+    }
+    if l.session.step != 1 || !l.board.is_front { return false }
+    l.set("tried")
+    true
+}
+
+pub fn Board.draft(b: Board) -> Option<u64> { b.drafts.find_index { d => d.page == b.page } }
+
+pub fn Board.line(b: Board, id: str) -> Option<Setting> {
+    for line in b.lines { if line.id == id { return .Some(line.clone()) } }
+    .None
+}
+
+pub fn Board.is_on(b: Board, id: str) -> bool { b.line(id) is .Some(line) && line.value == "On" }
+
+/// What the native field has to show.
+pub fn Board.text(b: Board) -> str {
+    match b.field {
+        "search" => b.query.clone()
+        "apps" => b.apps.clone()
+        "keyword" | "body" => {
+            let .Some(i) = b.draft() else { return "" }
+            if b.field == "keyword" { b.drafts[i].keyword.clone() } else { b.drafts[i].body.clone() }
+        }
+        _ => ""
+    }
+}
+
+pub fn Board.multiline(b: Board) -> bool { b.field == "body" && b.draft() is .Some(i) && b.drafts[i].kind == "snippet" }
+
+/// Something was typed in the native field.
+pub fn Launcher.settings_typed(mut l: Launcher, text: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.board.open || l.board.text() == text { return }
+    l.board.dirty = true
+    match l.board.field {
+        "search" => {
+            let was = !l.board.query.trim().is_empty()
+            l.board.query = text.clone()
+            l.board.at = 0
+            l.board.side_top = 0
+            let is = !text.trim().is_empty()
+            // A search needs the lines of all pages.
+            if was != is {
+                let page = if is { "" } else { l.board.page.clone() }
+                let _ = l.send("settings-page", page)
+            }
+        }
+        "apps" => { l.board.apps = text.clone(); l.board.at = 0; l.board.top = 0 }
+        "keyword" | "body" => if l.board.draft() is .Some(i) {
+            if l.board.field == "keyword" { l.board.drafts[i].keyword = text.clone() } else { l.board.drafts[i].body = text.clone() }
+        }
+        _ => ()
+    }
+}
+
+priv fn fits_words(text: str, query: str) -> bool {
+    let low = std.text.lower(text)
+    for word in std.text.split_whitespace(std.text.lower(query)) { if !low.contains(word) { return false } }
+    true
+}
+
+pub fn Board.pages(b: Board) -> Vec<Match> {
+    let pages = [Match { page: p.0.clone(), glyph: p.1.clone(), title: p.2.clone() } for p in TOP]
+    for line in b.lines {
+        if line.kind == "switch" && line.id.starts_with("plugin:") { pages.push(Match { page: line.page.clone(), glyph: line.icon.clone(), title: line.title.clone() }) }
+    }
+    pages
+}
+
+/// All pages, or what a search finds on them.
+pub fn Board.matches(b: Board) -> Vec<Match> {
+    let pages = b.pages()
+    let query = b.query.trim()
+    if query.is_empty() { return pages }
+    let found: Vec<Match> = []
+    for p in pages {
+        if fits_words(p.title, query) { found.push(Match { page: p.page.clone(), glyph: p.glyph.clone(), title: p.title.clone() }); continue }
+        for line in b.lines {
+            if line.page != p.page || line.kind == "app" || !fits_words("${p.title} ${line.section} ${line.title} ${line.detail} ${line.value} ${line.choices}", query) { continue }
+            let title = if line.kind == "clear" { "Clear History" } else { line.title.clone() }
+            // A command is often its own example.
+            if line.kind == "example" && (found.any { m => m.page == p.page && std.text.lower(m.title) == std.text.lower(title) }) { continue }
+            found.push(Match { page: p.page.clone(), glyph: p.glyph.clone(), title, aim: line.id.clone() })
+        }
+    }
+    found
+}
+
+pub fn Board.found_apps(b: Board) -> Vec<Setting> { [line.clone() for line in b.lines if line.kind == "app" && fits_words(line.title, b.apps)] }
+
+priv fn Launcher.stop_recording(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.session.records.is_empty() { l.set("record") }
+}
+
+/// Goes to a page. Unfinished edits stay on theirs.
+priv fn Launcher.visit(mut l: Launcher, page: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.stop_recording()
+    l.board.query = ""
+    l.board.confirm = ""
+    l.board.at = 0
+    l.board.field = ""
+    if l.board.page != page {
+        l.board.back.push(l.board.page.clone())
+        l.board.forward.clear()
+        l.board.page = page.clone()
+        l.board.top = 0
+    }
+    let _ = l.send("settings-page", page)
+}
+
+priv fn Launcher.travel(mut l: Launcher, forward: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let here = l.board.page.clone()
+    let from_list = if forward { std.mem.take(mut l.board.forward) } else { std.mem.take(mut l.board.back) }
+    let page = (try from_list.pop()).ok() ?? ""
+    let other = if forward { std.mem.take(mut l.board.back) } else { std.mem.take(mut l.board.forward) }
+    if !page.is_empty() { other.push(here) }
+    // `visit` would start a new history.
+    if !page.is_empty() { l.board.page = page.clone(); l.visit(page); l.board.top = 0 }
+    if forward { l.board.forward = move from_list; l.board.back = move other }
+    else { l.board.back = move from_list; l.board.forward = move other }
+}
+
+priv fn Launcher.cancel_edit(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.board.confirm.is_empty() { l.board.confirm = "" }
+    else if l.board.draft() is .Some(i) { let _ = try l.board.drafts.remove(i); l.board.field = "" }
+    l.stop_recording()
+    l.board.dirty = true
+}
+
+priv fn one_line(text: str) -> str { text.trim().replace("\t", " ").replace("\r", " ").replace("\n", " ") }
+
+priv fn Launcher.save_edit(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(i) = l.board.draft() else { return }
+    let d = l.board.drafts[i]
+    let (id, kind, keyword) = (d.id.clone(), d.kind.clone(), one_line(d.keyword))
+    let body = if kind == "snippet" { escape(d.body.replace("\r\n", "\n")) } else { one_line(d.body) }
+    if kind == "command" { l.set("command-alias", id, keyword) } else { l.set("edit-$kind", id, "$keyword\n$body") }
+    // What could not be saved stays there to be changed.
+    if !l.session.is_error { let _ = try l.board.drafts.remove(i); l.board.field = "" }
+}
+
+priv fn Launcher.start_edit(mut l: Launcher, id: str, kind: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if l.board.draft() is .Some(i) {
+        l.board.aim = l.board.drafts[i].id.clone()
+        l.board.field = "keyword"
+        let _ = l.send("failed", "Save or cancel this edit first")
+        return
+    }
+    l.stop_recording()
+    l.board.confirm = ""
+    let .Some(line) = l.board.line(id) else { return }
+    let body = match kind {
+        "snippet" => {
+            // The list only has the start of it.
+            let .Some(text) = l.session.bar.snippets.find(id) else { let _ = l.send("failed", "This snippet no longer exists"); return }
+            text
+        }
+        "link" => line.value.clone()
+        _ => ""
+    }
+    l.board.drafts.push(Draft { page: l.board.page.clone(), id: id.clone(), kind: kind.clone(), keyword: if kind == "command" { line.choices.clone() } else { id.clone() }, body: move body })
+    l.board.field = "keyword"
+    l.board.aim = id.clone()
+}
+
+/// The large button of the first steps.
+priv fn Launcher.go_on(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let step = l.session.step
+    if step == 2 && !l.board.is_on("plugin:letters") {
+        // The step is about this, so the button does it. The second click of two is not meant for the next step.
+        l.board.turned_on = now_ms()
+        l.set("change", "plugin:letters")
+    } else if step == 2 && now_ms() < l.board.turned_on + 500 { return }
+    else if step >= STEPS { l.leave_settings("") }
+    else { l.set("step", "", "${step + 1}") }
+}
+
+/// Does what a press on a spot does.
+pub fn Launcher.settings_do(mut l: Launcher, a: Act) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.board.dirty = true
+    let is_edit = a.verb == ":confirmed" || a.verb == ":field"
+    if !is_edit && a.verb != ":confirm" { l.board.confirm = "" }
+    match a.verb {
+        ":page" => l.visit(a.id)
+        ":match" => l.choose_match(std.num.parse_u64(a.id) ?? 0)
+        ":back" => l.travel(false)
+        ":forward" => l.travel(true)
+        ":field" => {
+            if a.id != "apps" { l.stop_recording() }
+            l.board.field = a.id.clone()
+        }
+        ":record" => {
+            l.board.field = ""
+            l.set("record", a.id)
+        }
+        ":edit" => l.start_edit(a.id, a.value)
+        ":save" => l.save_edit()
+        ":cancel" => l.cancel_edit()
+        // A second press at the same spot must never confirm a removal.
+        ":confirm" => { l.stop_recording(); l.board.confirm = a.id.clone() }
+        ":confirmed" => if l.board.confirm == a.id {
+            l.board.confirm = ""
+            if a.value == "clear" { l.set("clear-history", "", "confirmed") } else { l.set("remove-${a.value}", a.id) }
+        }
+        ":add-app" => {
+            l.set("add-app")
+            l.board.apps = ""
+            l.board.at = 0
+            l.board.top = 0
+            l.board.field = "apps"
+        }
+        ":pick" => {
+            l.set("add-app", a.value, a.id)
+            if l.session.records != "add-app" { l.board.field = ""; l.board.aim = "letter:${a.value}"; l.board.top = 0 }
+        }
+        ":stop" => { l.stop_recording(); l.board.field = ""; l.board.top = 0 }
+        ":try" => {
+            if !a.value.is_empty() { let _ = l.send("settings-page", a.value) }
+            l.leave_settings(a.id)
+        }
+        ":open" => {
+            let folder = l.session.bar.settings.folder()
+            let target = match a.id {
+                "data-folder" => folder
+                "commands-folder" => std.path.join(folder, "commands")
+                "project" => "https://github.com/Aquitano/bbar"
+                _ => "https://github.com/Aquitano/bbar/blob/main/LICENSE"
+            }
+            l.request(Effect { name: "run", a: "open", b: target, c: a.value.clone() })
+        }
+        ":next" => l.go_on()
+        _ => {
+            l.board.field = ""
+            l.set(a.verb, a.id, a.value)
+        }
+    }
+}
+
+priv fn Launcher.choose_match(mut l: Launcher, i: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let found = l.board.matches()
+    if i >= found.len() { return }
+    l.visit(found[i].page)
+    l.board.aim = found[i].aim.clone()
+}
+
+/// The next spot for Tab. What is out of sight comes into view.
+priv fn Launcher.move_focus(mut l: Launcher, back: bool) {
+    let n = l.board.spots.len()
+    if n == 0 { return }
+    let here: Option<Act> = if !l.board.field.is_empty() { .Some(act(":field", l.board.field)) } else { l.board.focus.clone() }
+    let at: Option<u64> = if here is .Some(a) { l.board.spots.find_index { s => s.act == a } } else { .None }
+    let next = match at { .Some(i) => if back { (i + n - 1) % n } else { (i + 1) % n }, .None => if back { n - 1 } else { 0 } }
+    let a = l.board.spots[next].act
+    let (verb, id) = (a.verb.clone(), a.id.clone())
+    l.board.focus = .Some(act(a.verb, a.id, a.value))
+    l.board.ring = true
+    l.board.field = if verb == ":field" { move id } else { "" }
+    let (box, clip) = (l.board.spots[next].box, l.board.spots[next].clip)
+    let by = if box.y < clip.y { box.y - clip.y - 12 } else if box.y + box.h > clip.y + clip.h { box.y + box.h - clip.y - clip.h + 12 } else { 0 }
+    if clip.x < SIDE { l.board.side_top += by } else { l.board.top += by }
+    l.board.dirty = true
+}
+
+/// Returns whether the key is used up. The native field gets the others.
+pub fn Launcher.settings_key(mut l: Launcher, keys: str, repeated: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if keys.is_empty() || keys == "ctrl" { return false }
+    l.board.dirty = true
+    let records = l.session.records.clone()
+    if !records.is_empty() && records != "add-app" {
+        if !repeated { l.set("key", "", keys) }
+        return true
+    }
+    // A long press is one press, but it can move in a list.
+    if repeated && (keys == "enter" || keys == "escape" || keys == "space") { return l.board.field.is_empty() || keys != "space" }
+    if keys == "tab" || keys == "shift+tab" { l.move_focus(keys == "shift+tab"); return true }
+    if l.board.field.is_empty() && l.board.ring && (keys == "enter" || keys == "space") && l.board.focus is .Some(a) {
+        let chosen = act(a.verb, a.id, a.value)
+        if (l.board.spots.any { s => s.act == chosen }) { l.settings_do(chosen); return true }
+    }
+    if records == "add-app" {
+        let apps = l.board.found_apps()
+        match keys {
+            "escape" => l.settings_do(act(":stop"))
+            "up" => l.board.at = if l.board.at > 0 { l.board.at - 1 } else { 0 }
+            "down" => if l.board.at + 1 < apps.len() { l.board.at += 1 }
+            "enter" => if l.board.at < apps.len() { l.settings_do(act(":pick", apps[l.board.at].file, apps[l.board.at].title)) }
+            _ => return false
+        }
+        if keys == "up" || keys == "down" { l.board.aim = "pick" }
+        return true
+    }
+    let searching = !l.board.query.trim().is_empty()
+    match keys {
+        "escape" => {
+            if searching { let page = l.board.page.clone(); l.visit(page) }
+            else if !l.board.confirm.is_empty() || l.board.draft().is_some() { l.cancel_edit() }
+            else { l.close_settings() }
+        }
+        "ctrl+w" if is_mac() => l.close_settings()
+        "ctrl+f" if l.session.step == 0 => l.settings_do(act(":field", "search"))
+        "alt+left" | "alt+right" if l.board.field.is_empty() && l.session.step == 0 => l.travel(keys == "alt+right")
+        "enter" | "ctrl+enter" if l.board.field == "keyword" || l.board.field == "body" => {
+            if keys == "enter" && l.board.multiline() { return false }
+            l.save_edit()
+        }
+        "up" | "down" if l.session.step == 0 && (l.board.field.is_empty() || l.board.field == "search") => {
+            let found = l.board.matches()
+            if found.is_empty() { return true }
+            let at = if searching { l.board.at } else { found.find_index { m => m.page == l.board.page } ?? 0 }
+            let next = if keys == "up" { if at > 0 { at - 1 } else { 0 } } else { std.num.min(at + 1, found.len() - 1) }
+            if searching { l.board.at = next } else { l.visit(found[next].page) }
+            l.board.aim = "side"
+        }
+        "enter" if searching && l.board.field == "search" => { let at = l.board.at; l.choose_match(at) }
+        "enter" if l.session.step > 0 => l.go_on()
+        _ => return false
+    }
+    true
+}
+
+/// Another window has the keys now, so nothing here waits for them any longer.
+pub fn Launcher.settings_left(mut l: Launcher) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.board.keys = ""
+    l.board.leave()
+    if l.session.records != "add-app" { l.stop_recording() }
+}
+
+pub fn Board.spot_at(b: Board, x: i32, y: i32) -> Option<u64> {
+    // A button lies on top of the line that it belongs to.
+    for n in 0..b.spots.len() {
+        let i = b.spots.len() - 1 - n
+        if b.spots[i].box.contains(x, y) && b.spots[i].clip.contains(x, y) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Board.act_at(b: Board, x: i32, y: i32) -> Option<Act> {
+    if b.spot_at(x, y) is .Some(i) { let a = b.spots[i].act; .Some(act(a.verb, a.id, a.value)) } else { .None }
+}
+
+/// Moves the pointer. A press that leaves its spot is over, even if it comes back.
+pub fn Board.point(mut b: Board, x: i32, y: i32) {
+    let next = b.act_at(x, y)
+    if b.hover == next { return }
+    b.dirty = true
+    if b.held { b.held = false; b.hover = .None } else { b.hover = move next }
+}
+
+pub fn Board.leave(mut b: Board) {
+    if b.hover.is_some() || b.held { b.dirty = true }
+    b.hover = .None
+    b.held = false
+}
+
+pub fn Board.press(mut b: Board, x: i32, y: i32) {
+    b.held = false
+    b.point(x, y)
+    b.held = b.hover.is_some()
+    b.ring = false
+    b.dirty = true
+}
+
+pub fn Launcher.settings_release(mut l: Launcher, x: i32, y: i32) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    l.board.point(x, y)
+    if !l.board.held { return }
+    l.board.held = false
+    let .Some(a) = l.board.hover.clone() else { return }
+    l.board.focus = .Some(act(a.verb, a.id, a.value))
+    l.settings_do(a)
+}
+
+/// An assistive app can keep a control of an older frame, and must not press what took its place.
+pub fn Launcher.settings_press(mut l: Launcher, id: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !l.board.open || id / 256 != l.board.version || id % 256 >= l.board.spots.len() { return }
+    let a = l.board.spots[id % 256].act
+    let chosen = act(a.verb, a.id, a.value)
+    l.settings_do(chosen)
+}
+
+/// Scrolls the side under the pointer.
+pub fn Board.wheel(mut b: Board, x: i32, pixels: i32) {
+    b.leave()
+    if x < SIDE { b.side_top += pixels } else { b.top += pixels }
+    b.dirty = true
+}

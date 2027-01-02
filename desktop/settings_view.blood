@@ -1,0 +1,654 @@
+/// Draws the settings window. Lines are measured first, because a long hint wraps and makes its line taller.
+namespace bbar
+
+priv const VERSION: str = "0.2.1"
+priv const MOST: i32 = 860
+priv const STEP_W: i32 = 560
+
+@derive(Copy, std.Eq)
+priv enum Look { Button, Plain, Large, Wait, Danger, Note, Switch, Choice, Arrow, Cross }
+
+/// One control at the end of a line.
+/// A button with a `cover` is at least as wide as one with that text.
+priv struct Piece { look: Look, text: str = "", label: str = "", act: Act, on: bool = false, w: i32 = 0, cover: str = "" }
+
+priv struct Line { at: u64, pieces: Vec<Piece>, hint: Vec<str>, color: u32, h: i32, edit: bool = false }
+
+/// What is being drawn, and where it can be pressed.
+priv struct Sheet {
+    f: Frame
+    spots: Vec<Spot> = []
+    clip: Rect
+    hover: Option<Act>
+    held: bool
+    focus: Option<Act>
+    field: str
+    text: str
+}
+
+pub fn mix(under: u32, over: u32, percent: u32) -> u32 {
+    let out = 0u32
+    for shift in [16u32, 8, 0] {
+        let a = (under >> shift) & 255
+        let b = (over >> shift) & 255
+        out |= ((a * (100 - percent) + b * percent + 50) / 100) << shift
+    }
+    out
+}
+
+/// For the page of a feature that is off.
+priv fn Theme.faded(t: Theme) -> Theme {
+    Theme { text: mix(t.background, t.text, 48), title: mix(t.background, t.title, 48), weak: mix(t.background, t.weak, 60), secondary: mix(t.background, t.secondary, 48),
+        accent: mix(t.background, t.accent, 48), on: mix(t.background, t.on, 48), cap: mix(t.background, t.cap, 60), ..t }
+}
+
+pub fn keys_text(chord: str) -> str {
+    std.text.join([key_name(key) for key in chord.split("+") if !key.is_empty()], platform_text("", "+"))
+}
+
+priv fn wrap(text: str, room: i32, size: i32, measure: |str, i32, bool| -> i32 from { measure }) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        let next = if line.is_empty() { word.clone() } else { "$line $word" }
+        if !line.is_empty() && measure(next, size, false) > room { lines.push(std.mem.replace(mut line, word.clone())) } else { line = move next }
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}
+
+priv fn piece(look: Look, text: str, move a: Act, label: str = "") -> Piece {
+    Piece { look, text: text.clone(), label: if label.is_empty() { text.clone() } else { label.clone() }, act: move a }
+}
+
+priv fn Board.edit_piece(b: Board, line: Setting) -> Piece {
+    let text = if line.kind != "command" { "Edit" } else if line.choices.is_empty() { "Add Alias" } else { line.choices.clone() }
+    piece(.Button, text, act(":edit", line.id, line.kind), if line.kind == "command" { "Short name for ${line.title}" } else { "Edit ${line.title}" })
+}
+
+/// Shows keys, and waits for new ones after a press.
+priv fn Session.recorder(s: Session, line: Setting, asks: str, shown: str) -> Piece {
+    if s.records == line.id { piece(.Wait, asks, act(":record", line.id), "Cancel") } else { piece(.Button, shown, act(":record", line.id), "Change ${line.title}") }
+}
+
+priv fn Launcher.pieces(l: Launcher, line: Setting) -> Vec<Piece> {
+    let b = l.board
+    let s = l.session
+    let waits = s.records == line.id
+    match line.kind {
+        "folder" => [piece(.Button, "Open Folder", act(":open", line.id, line.title))]
+        "example" => [piece(.Note, line.detail, act("")), piece(.Arrow, "", act(""))]
+        "resource" => [piece(.Arrow, "", act(""))]
+        "note" => if line.value.is_empty() { [] } else { [piece(.Note, line.value, act(""))] }
+        "switch" => [Piece { on: line.value == "On", ..piece(.Switch, "", act("")) }]
+        "command" => {
+            let list = [s.recorder(line, "Press keys", if line.value.is_empty() { "Record Hotkey" } else { keys_text(line.value) })]
+            if !line.value.is_empty() && !waits { list.push(piece(.Cross, "", act("remove", line.value, "keys"), "Remove hotkey for ${line.title}")) }
+            list.push(b.edit_piece(line))
+            list
+        }
+        "link" | "snippet" | "clear" => {
+            let history = line.kind == "clear"
+            let first = if history { "Clear History…" } else { "Remove" }
+            if b.confirm == line.id {
+                // Cancel covers the whole first button, so that a double click removes nothing.
+                return [piece(.Danger, if history { "Clear All Copies and Pins" } else { "Confirm Removal" }, act(":confirmed", line.id, line.kind)), Piece { cover: first, ..piece(.Button, "Cancel", act(":cancel")) }]
+            }
+            let remove = piece(.Button, first, act(":confirm", line.id), if history { "Clear History" } else { "Remove ${line.title}" })
+            if history { [move remove] } else { [b.edit_piece(line), move remove] }
+        }
+        "choice" => {
+            if waits { return [piece(.Wait, if s.is_error { s.notice.clone() } else { "Press a key or keys" }, act(":record", line.id), "Cancel")] }
+            let list: Vec<Piece> = []
+            for choice in line.choices.split("|") {
+                let parts = choice.split("=")
+                if parts.len() != 2 { continue }
+                let custom = line.id == "letters-key" && parts[0].starts_with("custom")
+                let a = if custom { act(":record", line.id) } else { act("change", line.id, parts[0]) }
+                list.push(Piece { on: parts[0] == line.value, ..piece(.Choice, parts[1], move a, "${line.title}: ${parts[1]}") })
+            }
+            list
+        }
+        "keys" => [s.recorder(line, "Press the new keys", keys_text(line.value))]
+        "letter" => {
+            let list: Vec<Piece> = []
+            if !line.detail.is_empty() && !waits { list.push(piece(.Note, line.detail, act(""))) }
+            list.push(s.recorder(line, if line.choices == "pinned" { "Press a letter · Backspace to reset" } else { "Press a letter" }, line.value))
+            list.push(piece(.Cross, "", act("remove-letter", line.title), "Remove ${line.title}"))
+            list
+        }
+        "name" | "fixed-keys" => {
+            let first = if line.kind == "fixed-keys" { piece(.Note, keys_text(line.value), act("")) }
+                else if line.choices == "keys" { s.recorder(line, "Press the new keys", keys_text(line.value)) }
+                else { piece(.Button, line.value, act("alias", line.id), "Change ${line.value}") }
+            [move first, piece(.Button, "Remove", act("remove", line.id, line.choices), "Remove ${line.value}")]
+        }
+        "hidden" => [piece(.Button, "Show Again", act("show", line.id, line.value), "Show ${line.title} again")]
+        _ => []
+    }
+}
+
+priv fn Piece.size(mut p: Piece, measure: |str, i32, bool| -> i32 from { measure }) {
+    p.w = match p.look {
+        .Switch => 32
+        .Arrow => 16
+        .Cross => 26
+        .Note => std.num.min(measure(p.text, 12, false), 300)
+        .Plain => measure(p.text, 14, true) + 28
+        .Large => measure(p.text, 14, true) + 54
+        _ => std.num.max(30, std.num.min(std.num.max(measure(p.text, 12, true), measure(p.cover, 12, true)), 330) + 20)
+    }
+}
+
+/// The room between two controls. The choices of one setting stand together.
+priv fn gap(a: Piece, b: Piece) -> i32 { if a.look == .Choice && b.look == .Choice { 0 } else if b.look == .Cross { 2 } else { 8 } }
+
+priv fn width_of(pieces: Vec<Piece>) -> i32 {
+    let w: i32 = 0
+    for i in 0..pieces.len() { w += pieces[i].w + if i > 0 { gap(pieces[i - 1], pieces[i]) } else { 0 } }
+    w
+}
+
+priv fn is_head(s: Session, line: Setting) -> bool { s.step == 0 && (line.kind == "switch" && line.id.starts_with("plugin:") || line.kind == "version") }
+
+priv fn has_picture(s: Session, line: Setting) -> bool {
+    line.kind == "letter" || !line.file.is_empty() || line.page == "shortcuts" && line.kind != "note" || line.kind == "command" || s.step == 3
+}
+
+priv fn Launcher.measured(l: Launcher, at: u64, width: i32, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) -> Line {
+    let line = l.board.lines[at]
+    if l.board.draft() is .Some(i) && l.board.drafts[i].id == line.id && l.board.drafts[i].kind == line.kind {
+        let body = match line.kind { "snippet" => 110i32, "link" => 46, _ => 0 }
+        return Line { at, pieces: [], hint: [], color: 0, h: 112 + body, edit: true }
+    }
+    let pieces = l.pieces(line)
+    for p in mut pieces { p.size(measure) }
+    let head = is_head(l.session, line)
+    let left: i32 = if head { 72 } else if has_picture(l.session, line) { 52 } else { 16 }
+    let (text, color) = if line.kind == "version" { ("Version $VERSION", t.weak) }
+        else if line.kind == "letter" || line.kind == "example" { ("", t.weak) }
+        else { (line.detail.clone(), t.weak) }
+    let room = width - left - 16 - if pieces.is_empty() { 0 } else { width_of(pieces) + 16 }
+    let hint: Vec<str> = if text.is_empty() { [] } else if line.kind == "snippet" || line.kind == "link" || line.kind == "command" { [move text] } else { wrap(text, std.num.max(room, 120), 12, measure) }
+    let least: i32 = if head { 80 } else if l.session.step > 0 { 58 } else if hint.is_empty() { 52 } else { 62 }
+    let content = (if head { 28 } else { 20 }) + hint.len().to_i32() * 18 + 24
+    Line { at, pieces, hint, color, h: std.num.max(least, content) }
+}
+
+/// Adds a place to press, and says how it looks: 0 at rest, 1 under the pointer and 2 pressed.
+priv fn Sheet.spot(mut p: Sheet, box: Rect, a: Act, label: str, on: bool = false) -> u32 {
+    let state = if p.hover is .Some(h) && h == a { if p.held { 2u32 } else { 1 } } else { 0 }
+    if p.focus is .Some(f) && f == a {
+        // The ring lies around the control, whose own fill covers the inside.
+        p.f.fill(rect(box.x - 2, box.y - 2, box.w + 4, box.h + 4), p.f.theme.accent, 9)
+        p.f.fill(box, p.f.theme.background, 8)
+    }
+    p.spots.push(Spot { box, clip: p.clip, act: act(a.verb, a.id, a.value), label: label.clone(), on })
+    state
+}
+
+priv fn Sheet.control(mut p: Sheet, x: i32, y: i32, c: Piece, t: Theme) {
+    let h: i32 = if c.look == .Large || c.look == .Plain { 32 } else { 30 }
+    let box = rect(x, y - h / 2, c.w, h)
+    match c.look {
+        .Note => { p.f.text(rect(x, y - 10, c.w, 20), c.text, t.weak, 12); return }
+        .Arrow => { p.f.glyph(rect(x, y - 8, 16, 16), "arrow", t.weak); return }
+        .Switch => {
+            p.f.fill(rect(x, y - 9, 32, 18), if c.on { t.on } else { t.off }, 9)
+            p.f.fill(rect(x + if c.on { 16 } else { 2 }, y - 7, 14, 14), 0xFFFFFF, 7)
+            return
+        }
+        _ => ()
+    }
+    let state = p.spot(box, c.act, c.label, c.on)
+    let (fill, color) = match c.look {
+        .Choice => (if c.on { mix(t.cap, t.accent, 18) } else { t.cap }, if c.on { t.text } else { t.weak })
+        .Wait => (mix(t.background, t.accent, 20), t.text)
+        .Danger => (mix(t.background, t.error, 24), t.text)
+        .Large => (t.accent, t.background)
+        .Plain => if c.on { (t.cap, t.text) } else { (t.background, t.weak) }
+        .Cross => (t.background, t.weak)
+        _ => (t.cap, t.text)
+    }
+    if c.look == .Wait { p.f.fill(rect(box.x - 1, box.y - 1, box.w + 2, box.h + 2), t.accent, 8) }
+    if state > 0 { fill = mix(fill, t.text, if state == 2 { 20 } else { 9 }) }
+    if c.look == .Cross {
+        if state > 0 { p.f.fill(box, fill, 7) }
+        p.f.glyph(rect(x + 6, y - 7, 14, 14), "close", if state > 0 { t.text } else { t.weak })
+        return
+    }
+    if c.look == .Choice { if c.on || state > 0 { p.f.fill(rect(box.x + 2, box.y + 2, box.w - 4, h - 4), fill, 6) } }
+    else if c.look != .Plain || c.on || state > 0 { p.f.fill(box, fill, 7) }
+    let room = if c.look == .Large { 26 } else { 0 }
+    p.f.text(rect(box.x + 8, box.y, box.w - 16 - room, h), c.text, color, if h == 32 { 14 } else { 12 }, .Center, true)
+    if room > 0 { p.f.glyph(rect(box.x + box.w - 30, y - 7, 14, 14), "return", mix(fill, color, 75)) }
+}
+
+priv fn Sheet.controls(mut p: Sheet, right: i32, y: i32, pieces: Vec<Piece>, t: Theme) {
+    let x = right - width_of(pieces)
+    for i in 0..pieces.len() {
+        if i > 0 { x += gap(pieces[i - 1], pieces[i]) }
+        // The choices of one setting lie on one ground.
+        if pieces[i].look == .Choice && (i == 0 || pieces[i - 1].look != .Choice) { p.f.fill(rect(x, y - 15, right - x, 30), t.cap, 8) }
+        p.control(x, y, pieces[i], t)
+        x += pieces[i].w
+    }
+}
+
+priv fn Sheet.button(mut p: Sheet, right: i32, y: i32, text: str, move a: Act, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) {
+    let c = piece(.Button, text, move a)
+    c.size(measure)
+    p.control(right - c.w, y, c, t)
+}
+
+/// A box to type in. The native field lies over it while it is in use and whole.
+priv fn Sheet.input(mut p: Sheet, box: Rect, name: str, value: str, hint: str, inset: i32, fill: u32, t: Theme) {
+    let _ = p.spot(box, act(":field", name), hint)
+    p.f.fill(box, fill, 7)
+    let inner = rect(box.x + inset, box.y + 6, box.w - inset - 10, box.h - 12)
+    if p.field == name {
+        p.f.fill(rect(box.x, box.y + box.h - 2, box.w, 2), t.accent, 1)
+        if box.y >= p.clip.y && box.y + box.h <= p.clip.y + p.clip.h { p.f.field = inner; p.f.hint = hint.clone(); p.f.query = p.text.clone(); p.f.under = fill; return }
+    }
+    if value.is_empty() { p.f.text(rect(inner.x, inner.y, inner.w, 24), hint, t.weak); return }
+    let y = inner.y
+    for line in value.split("\n") {
+        if y + 20 > inner.y + inner.h { break }
+        p.f.text(rect(inner.x, y, inner.w, 24), line.replace("\r", ""), t.text)
+        y += 19
+    }
+}
+
+priv fn Sheet.editor(mut p: Sheet, d: Draft, r: Rect, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) {
+    let alias = d.kind == "command"
+    let y = r.y + 16
+    p.input(rect(r.x + 16, y, r.w - 32, 36), "keyword", d.keyword, if alias { "Short name" } else { "Keyword" }, 10, t.cap, t)
+    y += 46
+    if !alias {
+        let h: i32 = if d.kind == "snippet" { 100 } else { 36 }
+        p.input(rect(r.x + 16, y, r.w - 32, h), "body", d.body, if d.kind == "snippet" { "Text to paste" } else { "Web address" }, 10, t.cap, t)
+        y += h + 10
+    }
+    let pieces: Vec<Piece> = [piece(.Button, "Cancel", act(":cancel")), piece(.Button, "Save", act(":save"))]
+    for c in mut pieces { c.size(measure) }
+    p.controls(r.x + r.w - 16, y + 17, pieces, t)
+}
+
+priv fn Launcher.draw_line(l: Launcher, mut p: Sheet, m: Line, r: Rect, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) {
+    let line = l.board.lines[m.at]
+    if m.edit {
+        if l.board.draft() is .Some(i) { p.editor(l.board.drafts[i], r, t, measure) }
+        return
+    }
+    let press: Option<Act> = match line.kind {
+        "switch" => .Some(act("change", line.id))
+        "example" => .Some(act(":try", line.title, line.page))
+        "resource" => .Some(act(":open", line.id, line.title))
+        _ => .None
+    }
+    if press is .Some(a) {
+        let box = rect(r.x + 4, r.y + 4, r.w - 8, r.h - 8)
+        let state = p.spot(box, a, line.title, line.value == "On")
+        let ring = p.focus is .Some(f) && f == a
+        if ring || state > 0 { p.f.fill(box, mix(t.hover, t.text, if state == 2 { 12 } else if state == 1 { 5 } else { 0 }), 8) }
+    }
+    let middle = r.y + r.h / 2
+    let head = is_head(l.session, line)
+    let x = r.x + 16
+    if head {
+        p.f.tile(rect(x, middle - 22, 44, 44), if line.kind == "version" { "drop" } else { line.icon.clone() })
+        x += 60
+    } else if has_picture(l.session, line) {
+        let box = rect(x, middle - 12, 24, 24)
+        if line.kind == "letter" || !line.file.is_empty() { p.f.app_picture(box, line) } else { p.f.tile(box, line.icon) }
+        x += 36
+    }
+    let w = r.x + r.w - 16 - x - if m.pieces.is_empty() { 0 } else { width_of(m.pieces) + 16 }
+    let title: i32 = if head { 28 } else { 20 }
+    let y = middle - (title + m.hint.len().to_i32() * 18) / 2
+    p.f.text(rect(x, y, w, title), line.title, t.text, if head { 20 } else { 14 }, .Left, true)
+    y += title
+    for hint in m.hint { p.f.text(rect(x, y, w, 18), hint, m.color, 12); y += 18 }
+    p.controls(r.x + r.w - 16, middle, m.pieces, t)
+}
+
+/// Draws lines as one card, and returns where it ends.
+priv fn Launcher.card(l: Launcher, mut p: Sheet, lines: [Line], x: i32, top: i32, w: i32, t: Theme, measure: |str, i32, bool| -> i32 from { measure }) -> i32 {
+    let y = top
+    let h: i32 = 0
+    for m in lines { h += m.h }
+    p.f.fill(rect(x, y, w, h), t.hover, 10)
+    for i in 0..lines.len() {
+        if i > 0 { p.f.fill(rect(x + 16, y, w - 32, 1), t.line) }
+        if y + lines[i].h >= p.clip.y - 400 && y <= p.clip.y + p.clip.h + 400 { l.draw_line(mut p, lines[i], rect(x, y, w, lines[i].h), t, measure) }
+        y += lines[i].h
+    }
+    y
+}
+
+priv fn limit(top: i32, tall: i32, room: i32) -> i32 { std.num.clamp(top, 0, std.num.max(0, tall - room)) }
+
+priv fn Launcher.draw_page(mut l: Launcher, mut p: Sheet, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let w = std.num.min(MOST, l.board.width - SIDE - 48)
+    let x = SIDE + (l.board.width - SIDE - w) / 2
+    let lines = [l.measured(i, w, t, measure) for i in 0..l.board.lines.len() if l.board.lines[i].page == l.board.page]
+    let off = !lines.is_empty() && is_head(l.session, l.board.lines[lines[0].at]) && l.board.lines[lines[0].at].value == "Off"
+    // Where everything stands comes first, so that a line can be brought into view before it is drawn.
+    let y: i32 = 20
+    let ends: Vec<(u64, u64, i32, i32)> = []
+    let first = 0u64
+    while first < lines.len() {
+        let section = l.board.lines[lines[first].at].section.clone()
+        let end = first
+        let top = y + if section.is_empty() { 0 } else { 34 }
+        let bottom = top
+        while end < lines.len() && l.board.lines[lines[end].at].section == section {
+            if !l.board.aim.is_empty() && l.board.lines[lines[end].at].id == l.board.aim {
+                let at = bottom + lines[end].h / 2 - p.clip.h / 2
+                if bottom < l.board.top + 8 || bottom + lines[end].h > l.board.top + p.clip.h - 8 { l.board.top = at }
+                l.board.aim = ""
+            }
+            bottom += lines[end].h
+            end += 1
+        }
+        ends.push((first, end, y, bottom))
+        y = bottom + 20
+        first = end
+    }
+    l.board.tall = y
+    l.board.top = limit(l.board.top, y, p.clip.h)
+    let shift = p.clip.y - l.board.top
+    for (from_line, to_line, top, _) in ends {
+        let here = l.board.lines[lines[from_line].at]
+        let style = if off && from_line > 0 { t.faded() } else { t }
+        let begin = top + shift
+        if !here.section.is_empty() {
+            p.f.text(rect(x + 2, begin, w, 26), here.section, style.text, 14, .Left, true)
+            if here.page == "letters" && here.section == "Your Apps" && !off {
+                p.button(x + w, begin + 11, "Add App…", act(":add-app"), style, measure)
+            }
+            begin += 34
+        }
+        let count = p.spots.len()
+        let _ = l.card(mut p, lines.view_of()[from_line..to_line], x, begin, w, style, measure)
+        // What belongs to a feature that is off cannot be pressed.
+        if off && from_line > 0 { p.spots.truncate(count) }
+    }
+}
+
+priv fn Launcher.draw_picker(mut l: Launcher, mut p: Sheet, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let w = std.num.min(MOST, l.board.width - SIDE - 48)
+    let x = SIDE + (l.board.width - SIDE - w) / 2
+    let apps = l.board.found_apps()
+    let y = p.clip.y + 20
+    p.f.text(rect(x + 2, y, w, 30), "Add App", t.text, 20, .Left, true)
+    p.button(x + w, y + 15, "Cancel", act(":stop"), t, measure)
+    p.f.glyph(rect(x + 12, y + 52, 16, 16), "find", t.weak)
+    let whole = p.clip
+    p.input(rect(x, y + 42, w, 36), "apps", l.board.apps, "Search installed apps…", 38, t.cap, t)
+    p.f.glyph(rect(x + 12, y + 52, 16, 16), "find", t.weak)
+    y += 90
+    p.clip = rect(whole.x, y, whole.w, whole.y + whole.h - y)
+    l.board.tall = apps.len().to_i32() * 44 + 12
+    if l.board.aim == "pick" {
+        let at = l.board.at.to_i32() * 44
+        l.board.top = std.num.clamp(l.board.top, at + 52 - p.clip.h, at)
+        l.board.aim = ""
+    }
+    l.board.top = limit(l.board.top, l.board.tall, p.clip.h)
+    p.f.ops.push(Ink { kind: .Clip, box: p.clip })
+    if apps.is_empty() { p.f.text(rect(x + 2, y, w, 30), "No matching apps", t.weak, 14) }
+    for i in 0..apps.len() {
+        let row = rect(x, y + i.to_i32() * 44 - l.board.top, w, 44)
+        if row.y + 44 < y || row.y > p.clip.y + p.clip.h { continue }
+        let state = p.spot(row, act(":pick", apps[i].file, apps[i].title), "Add ${apps[i].title}", i == l.board.at)
+        if i == l.board.at || state > 0 { p.f.fill(row, if state == 2 { t.pressed } else if i == l.board.at { t.selected } else { t.hover }, 8) }
+        p.f.app_picture(rect(x + 12, row.y + 10, 24, 24), apps[i])
+        p.f.text(rect(x + 48, row.y, w - 180, 44), apps[i].title, t.text, 14, .Left, true)
+        p.f.text(rect(x + w - 120, row.y, 108, 44), apps[i].detail, t.weak, 12, .Right)
+    }
+    p.f.ops.push(Ink { kind: .Unclip, box: p.clip })
+}
+
+priv fn Launcher.draw_side(mut l: Launcher, mut p: Sheet, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let h = l.board.height
+    // The Mac has its window buttons here.
+    let y: i32 = if is_mac() { BAND } else { 12 }
+    p.f.fill(rect(0, 0, SIDE, h), t.foot)
+    p.f.fill(rect(SIDE - 1, 0, 1, h), t.line)
+    p.clip = rect(0, 0, SIDE, h)
+    p.input(rect(12, y, SIDE - 24, 36), "search", l.board.query, "Search settings…", 34, t.cap, t)
+    p.f.glyph(rect(22, y + 10, 16, 16), "find", t.weak)
+    y += 46
+    let bottom = h
+    let notice = l.session.notice.clone()
+    if !notice.is_empty() && l.session.records != "letters-key" {
+        let undo = notice.starts_with("Removed ") && !notice.ends_with("Add App")
+        let lines = wrap(notice, SIDE - 32 - if undo { 64 } else { 0 }, 12, measure)
+        bottom -= lines.len().to_i32() * 17 + 24
+        p.f.fill(rect(0, bottom, SIDE - 1, 1), t.line)
+        let at = bottom + 12
+        for line in lines { p.f.text(rect(16, at, SIDE - 24, 17), line, if l.session.is_error { t.error } else { t.weak }, 12); at += 17 }
+        if undo {
+            p.button(SIDE - 12, (bottom + h) / 2, "Undo", act("undo-remove", notice[8..notice.len()].clone()), t, measure)
+        }
+    }
+    p.clip = rect(0, y, SIDE - 1, bottom - y)
+    let found = l.board.matches()
+    let searching = !l.board.query.trim().is_empty()
+    l.board.side_tall = found.len().to_i32() * 38 + 24
+    let here = if searching { l.board.at } else { found.find_index { m => m.page == l.board.page } ?? 0 }
+    if l.board.aim == "side" {
+        let at = here.to_i32() * 38 + if !searching && here >= 4 { 14 } else { 0 }
+        l.board.side_top = std.num.clamp(l.board.side_top, at + 46 - p.clip.h, at)
+        l.board.aim = ""
+    }
+    l.board.side_top = limit(l.board.side_top, l.board.side_tall, p.clip.h)
+    p.f.ops.push(Ink { kind: .Clip, box: p.clip })
+    if found.is_empty() { p.f.text(rect(20, y, SIDE - 32, 30), "No matching settings", t.weak, 12) }
+    for i in 0..found.len() {
+        let m = found[i]
+        let box = rect(12, y + i.to_i32() * 38 - l.board.side_top + if !searching && i >= 4 { 14 } else { 0 }, SIDE - 24, 36)
+        let off = l.board.line("plugin:${m.page}") is .Some(line) && line.value == "Off"
+        let state = p.spot(box, if searching { act(":match", "$i") } else { act(":page", m.page) }, m.title, i == here)
+        if i == here || state > 0 { p.f.fill(box, if state == 2 { t.pressed } else if i == here { t.cap } else { t.hover }, 7) }
+        p.f.tile(rect(20, box.y + 6, 24, 24), m.glyph, off)
+        p.f.text(rect(54, box.y, SIDE - 74, 36), m.title, if off { t.weak } else { t.text }, 14, .Left, true)
+    }
+    p.f.ops.push(Ink { kind: .Unclip, box: p.clip })
+}
+
+/// The settings with the page that is open, the list of installed apps or the first steps.
+pub fn Launcher.settings_frame(mut l: Launcher, dark: bool, measure: |str, i32, bool| -> i32 from { measure }) -> Frame {
+    let t = theme(dark)
+    let (w, h) = (l.board.width, l.board.height)
+    let f = Frame { theme: t, hover: .None, held: false, hint: "", query: "", actions: false, selected: "", field: rect(0, 0, 0, 0) }
+    f.fill(rect(0, 0, w, h), t.background)
+    let focus: Option<Act> = if l.board.ring && l.board.field.is_empty() { l.board.focus.clone() } else { .None }
+    let p = Sheet { f: move f, clip: rect(0, 0, w, h), hover: l.board.hover.clone(), held: l.board.held, focus: move focus, field: l.board.field.clone(), text: l.board.text() }
+    if l.session.step > 0 { l.draw_steps(mut p, measure) }
+    else {
+        l.draw_side(mut p, measure)
+        p.clip = rect(SIDE, 0, w - SIDE, BAND)
+        for (x, glyph, verb, label, can) in [(SIDE + 12, "back", ":back", "Back", !l.board.back.is_empty()), (SIDE + 46, "forward", ":forward", "Forward", !l.board.forward.is_empty())] {
+            let box = rect(x, 7, 30, 30)
+            let state = if can { p.spot(box, act(verb), label) } else { 0 }
+            if state > 0 { p.f.fill(box, if state == 2 { t.pressed } else { t.cap }, 7) }
+            p.f.glyph(rect(x + 7, 14, 16, 16), glyph, if can { t.text } else { mix(t.background, t.weak, 40) })
+        }
+        for m in l.board.pages() { if m.page == l.board.page { p.f.text(rect(SIDE + 88, 0, w - SIDE - 100, BAND), m.title, t.text, 14, .Left, true) } }
+        p.f.fill(rect(SIDE, BAND, w - SIDE, 1), t.line)
+        p.clip = rect(SIDE, BAND + 1, w - SIDE, h - BAND - 1)
+        if l.session.records == "add-app" { l.draw_picker(mut p, measure) }
+        else {
+            p.f.ops.push(Ink { kind: .Clip, box: p.clip })
+            l.draw_page(mut p, measure)
+            p.f.ops.push(Ink { kind: .Unclip, box: p.clip })
+        }
+    }
+    let same = p.spots.len() == l.board.spots.len() && for i in 0..p.spots.len() {
+        let (a, b) = (p.spots[i].box, l.board.spots[i].box)
+        if p.spots[i].act != l.board.spots[i].act || p.spots[i].label != l.board.spots[i].label || p.spots[i].on != l.board.spots[i].on || a != b { break false }
+    } else { true }
+    if !same { l.board.version += 1 }
+    l.board.spots = std.mem.take(mut p.spots)
+    l.board.dirty = false
+    let Sheet { f: done, .. } = move p
+    move done
+}
+
+// The first steps
+
+priv fn Launcher.draw_steps(mut l: Launcher, mut p: Sheet, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let step = l.session.step
+    let s = (l.session.notice.clone(), l.session.is_error, l.session.records.clone(), l.session.has_tried)
+    let letters = l.board.is_on("plugin:letters")
+    let x = (l.board.width - STEP_W) / 2
+    let (title, about, color) = match step {
+        1 => {
+            let (says, color) = if s.1 && !s.0.is_empty() { (s.0.clone(), t.error) }
+                else if s.2 == "hotkey" { ("Press the new keys, or Esc to keep these", t.accent) }
+                else if s.3 { ("That works", t.on) }
+                else { ("Press these keys to open it from anywhere", t.weak) }
+            ("Welcome to bbar", says, color)
+        }
+        2 => ("Switch apps with one letter", if letters { "Try it: hold ${l.session.bar.letters_key()}" } else { (l.board.line("plugin:letters") ?? Setting { page: "", section: "", kind: "", id: "", icon: "", title: "" }).detail.clone() }, t.weak)
+        3 => ("Pick what you want", "You can change all of this later in the settings", t.weak)
+        _ => ("You are ready", "Try one of these now", t.weak)
+    }
+    let ids: Vec<str> = match step { 2 => ["letters-key"], 3 => ["autostart", "plugin:clips", "plugin:snippets", "plugin:files"], _ => [] }
+    let lines: Vec<Line> = []
+    for id in ids { if (l.board.lines.find_index { line => line.id == id }) is .Some(i) { lines.push(l.measured(i, STEP_W, t, measure)) } }
+    let tall: i32 = 0
+    for m in lines { tall += m.h }
+    let apps = [line.clone() for line in l.board.lines if line.kind == "letter" && !line.value.is_empty()]
+    if apps.len() > 6 { apps.truncate(6) }
+    let about_lines = wrap(about, STEP_W, 14, measure)
+    // The open apps, two or three to a row.
+    let chips: Vec<(u64, Rect)> = []
+    let rows: Vec<(i32, i32, i32)> = []
+    if step == 2 {
+        let at: i32 = 0
+        let y: i32 = 0
+        for i in 0..apps.len() {
+            let w = std.num.min(measure(apps[i].title, 14, true), 130) + 84
+            if at + w > STEP_W { rows.push((y, at - 8, 0)); at = 0; y += 48 }
+            chips.push((i, rect(at, y, w, 40)))
+            at += w + 8
+        }
+        if at > 0 { rows.push((y, at - 8, 0)); y += 48 }
+        tall += y + 8
+    }
+    if step == 1 { tall = 48 + 46 }
+    if step == STEPS { tall = l.tries().len().to_i32() * 48 }
+    let mark: i32 = if step == 1 { 80 } else { 0 }
+    let whole = mark + 42 + about_lines.len().to_i32() * 22 + 24 + tall
+    let y = std.num.max(24, (l.board.height - 72 - whole) / 2)
+    if step == 1 { p.f.glyph(rect(l.board.width / 2 - 28, y, 56, 56), "drop", t.accent); y += mark }
+    p.f.text(rect(x, y, STEP_W, 36), title, t.text, 26, .Center, true)
+    y += 42
+    for line in about_lines { p.f.text(rect(x, y, STEP_W, 22), line, color, 14, .Center); y += 22 }
+    y += 24
+    if step == 1 { l.draw_hotkey(mut p, y, measure) }
+    else if step == STEPS { l.draw_tries(mut p, x, y) }
+    else {
+        if step == 2 {
+            let style = if letters { t } else { t.faded() }
+            for (i, box) in chips {
+                let row = for r in rows { if r.0 == box.y { break r.1 } } else { STEP_W }
+                let left = x + (STEP_W - row) / 2 + box.x
+                p.f.fill(rect(left, y + box.y, box.w, 40), t.hover, 8)
+                p.f.app_picture(rect(left + 8, y + box.y + 8, 24, 24), apps[i])
+                p.f.text(rect(left + 40, y + box.y, box.w - 76, 40), apps[i].title, style.text, 14, .Left, true)
+                p.f.cap(left + box.w - 30, y + box.y + 10, 22, apps[i].value, style.text)
+            }
+            y += rows.len().to_i32() * 48 + 8
+        }
+        let _ = l.card(mut p, lines.view_of(), x, y, STEP_W, t, measure)
+    }
+    l.draw_way(mut p, x, letters, measure)
+}
+
+/// The keys that open bbar. Whoever holds one sees that it is noticed.
+priv fn Launcher.draw_hotkey(l: Launcher, mut p: Sheet, y: i32, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let caps = [(key.clone(), key_name(key)) for key in l.session.bar.usage.hotkey.split("+")]
+    let w: i32 = -8
+    for cap in caps { w += std.num.max(48, measure(cap.1, 20, true) + 32) + 8 }
+    let x = (l.board.width - w) / 2
+    for cap in caps {
+        let side = std.num.max(48, measure(cap.1, 20, true) + 32)
+        let down = "+${l.board.keys}".contains("+${cap.0}+")
+        let (edge, fill) = if l.session.has_tried { (t.on, mix(t.background, t.on, 18)) } else if down { (t.accent, mix(t.background, t.accent, 18)) } else { (t.edge, t.cap) }
+        p.f.fill(rect(x, y, side, 48), edge, 10)
+        p.f.fill(rect(x + 1, y + 1, side - 2, 46), fill, 9)
+        p.f.text(rect(x, y, side, 48), cap.1, t.text, 20, .Center, true)
+        x += side + 8
+    }
+    let other = "Use Other Keys"
+    p.button((l.board.width + measure(other, 12, true) + 20) / 2, y + 79, other, act(":record", "hotkey"), t, measure)
+}
+
+/// What to type, and two keys. An empty first part means that it only tells.
+priv fn Launcher.tries(l: Launcher) -> Vec<(str, str, str)> {
+    let list: Vec<(str, str, str)> = []
+    for (plugin, typed, does) in [("answers", "20% off 150", "Sums, units, money and dates"), ("clips", "clipboard history", "What you copied before"), ("timers", "timer 10 min", "Tells you when it ends")] {
+        if l.board.is_on("plugin:$plugin") { list.push((typed.clone(), "", does.clone())) }
+    }
+    list.push(("", "ctrl+k", "Everything else you can do with a result"))
+    list.push(("", "ctrl+,", "Opens the settings"))
+    list
+}
+
+priv fn Launcher.draw_tries(l: Launcher, mut p: Sheet, x: i32, top: i32) {
+    let t = p.f.theme
+    let y = top
+    let list = l.tries()
+    p.f.fill(rect(x, y, STEP_W, list.len().to_i32() * 48), t.hover, 10)
+    for i in 0..list.len() {
+        let item = list[i]
+        if i > 0 { p.f.fill(rect(x + 16, y, STEP_W - 32, 1), t.line) }
+        if item.1.is_empty() {
+            let box = rect(x + 4, y + 4, STEP_W - 8, 40)
+            let state = p.spot(box, act(":try", item.0), "Try ${item.0}")
+            if state > 0 { p.f.fill(box, mix(t.hover, t.text, if state == 2 { 12 } else { 5 }), 8) }
+            p.f.text(rect(x + 16, y, 150, 48), item.0, t.text, 14, .Left, true)
+            p.f.glyph(rect(x + STEP_W - 32, y + 16, 16, 16), "arrow", t.weak)
+        } else {
+            let w: i32 = 0
+            for key in item.1.split("+") { w += std.num.max(20, letters(key_name(key)).to_i32() * 6 + 10) + 3 }
+            w -= 3
+            let _ = p.f.keys(x + 16 + w, y + 14, item.1)
+        }
+        p.f.text(rect(x + 166, y, STEP_W - 210, 48), item.2, t.weak, 14)
+        y += 48
+    }
+}
+
+/// Where the user is, and the ways on, back and out.
+priv fn Launcher.draw_way(l: Launcher, mut p: Sheet, x: i32, letters_on: bool, measure: |str, i32, bool| -> i32 from { measure }) {
+    let t = p.f.theme
+    let step = l.session.step
+    let y = l.board.height - 36
+    let offer = step == 2 && !letters_on
+    let next: Vec<Piece> = [piece(.Large, if offer { "Turn On" } else if step == STEPS { "Start Using bbar" } else { "Continue" }, act(":next"))]
+    if step == 1 { let _ = try next.insert(0, piece(.Plain, "Skip", act(":try"))) }
+    if offer { let _ = try next.insert(0, piece(.Plain, "Not Now", act("step", "", "3"))) }
+    for c in mut next { c.size(measure) }
+    if step > 1 {
+        let back = [Piece { look: .Plain, text: "Back", label: "Back", on: true, act: act("step", "", "${step - 1}") }]
+        back[0].size(measure)
+        p.control(x, y, back[0], t)
+    }
+    let dot = l.board.width / 2 - 21
+    for i in 1..STEPS + 1 {
+        let w: i32 = if i == step { 18 } else { 6 }
+        p.f.fill(rect(dot, y - 3, w, 6), if i == step { t.accent } else { mix(t.background, t.weak, 45) }, 3)
+        dot += w + 6
+    }
+    p.controls(x + STEP_W, y, next, t)
+}

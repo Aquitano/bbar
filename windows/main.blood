@@ -23,6 +23,7 @@ pub struct WinUI {
     paste_target: u64 = 0
     deadline: u64 = 0
     sequence: u32 = 0
+    settings: WinSettings = WinSettings {}
 }
 
 pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
@@ -31,7 +32,7 @@ pub fn windows_main(paths: Paths, background: bool) -> u8 needs { Windows } {
 
 pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8 from { run }) -> u8 needs { Windows } {
     let _ = Win.dpi_mode(-4)
-    let id = wide("dev.aquitano.bbar")
+    let id = wide(paths.id)
     let lock = Win.mutex(0, 0, id)
     let running = WinJobs.error() == 183
     defer { if lock != 0 { let _ = WinJobs.close(lock) } }
@@ -75,7 +76,8 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let keys = ui.l.session.bar.usage.hotkey.clone()
     let registered = register_key(hwnd, 1, keys)
     ui.l.start()
-    if !background || !registered { ui.open() }
+    // The first start shows the first steps instead.
+    if (!background || !registered) && ui.l.session.bar.settings.is_set_up { ui.open() }
     if !registered { let _ = ui.l.send("hotkey-taken", keys) }
     // The notification area can take a while to respond at sign-in.
     if ui.l.shown { ui.redraw(jobs) }
@@ -86,6 +88,7 @@ pub fn with_windows(paths: Paths, background: bool, run: |mut WinUI, Jobs| -> u8
     let _ = Win.release(hwnd, 1)
     for i in 0..ui.shortcuts.len() { let _ = Win.release(hwnd, i.to_i32() + 2) }
     ui.hide()
+    ui.close_settings()
     finish(move jobs)
     result
 }
@@ -116,7 +119,7 @@ priv fn WinUI.place(mut ui: WinUI) needs { Windows } {
     let h = px(HEIGHT, dpi)
     let x = area.left + (area.right - area.left - w) / 2
     let y = area.top + std.num.clamp(area.bottom - area.top - h - px(8, dpi), 0, px(170, dpi))
-    ui.dark = dark_windows()
+    ui.dark = ui.l.is_dark(dark_windows())
     let dark = if ui.dark { 1u32 } else { 0u32 }
     let _ = Win.attribute(ui.hwnd, 20, mut dark, 4)
     let corners = 2u32
@@ -211,6 +214,8 @@ priv fn WinUI.edited(mut ui: WinUI) needs { Windows } {
 
 pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
     loop {
+        // A hotkey that is taken has to be known before anything else happens, or the last one is gone.
+        ui.flush(jobs)
         ui.l.tick()
         if ui.tree_at != 0 && now_ms() >= ui.tree_at {
             ui.tree_at = 0
@@ -221,15 +226,14 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
         loop {
             let .Ok(reply) = jobs.replies.try_recv() else { break }
             if reply.name == "icon" {
-                if ui.canvas.received(move reply) { ui.l.dirty = true }
+                if ui.settings.canvas.wants(reply) { if ui.settings.canvas.received(move reply) { ui.l.board.dirty = true } }
+                else if ui.canvas.received(move reply) { ui.l.dirty = true }
             } else { ui.l.reply(move reply) }
         }
-        while !ui.l.pending.is_empty() {
-            let list = std.mem.take(mut ui.l.pending)
-            std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
-        }
+        ui.flush(jobs)
         if ui.l.quit { break }
         if ui.l.shown && ui.l.dirty { ui.redraw(jobs) }
+        ui.sync_settings(jobs)
         let msg = Message {}
         if Win.peek(mut msg, 0, 0, 0, 1) == 0 {
             let wait = ui.l.delay(0xFFFFFFFF)
@@ -243,6 +247,7 @@ pub fn WinUI.loop_messages(mut ui: WinUI, jobs: Jobs) needs { Windows } {
             let _ = Win.translate(msg)
             let _ = Win.dispatch(msg)
             if msg.window == ui.edit && (msg.id == 0x0102 || msg.id == 0x0302) { ui.edited() }
+            if ui.settings.has(msg.window) && (msg.id == 0x0102 || msg.id == 0x0302) { ui.settings_edited() }
         }
     }
 }
@@ -308,6 +313,7 @@ pub fn Contact.update(mut c: Contact, mut l: Launcher, msg: Message, x: i32, y: 
 }
 
 priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
+    if ui.settings.has(msg.window) { return ui.settings_message(msg) }
     let pt = Point { x: signed_word(msg.lp), y: signed_word(msg.lp >> 16) }
     // Wheel and pointer messages use screen coordinates, mouse events use client coordinates.
     if msg.id == 0x20A || (msg.id >= 0x245 && msg.id <= 0x247) { let _ = Win.client(ui.hwnd, mut pt) }
@@ -344,7 +350,7 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
         TRAY => ui.menu(msg.lp)
         REFRESH => if ui.l.shown { ui.place() }
         0x312 => {
-            if msg.wp == 1 { if ui.l.shown { ui.hide() } else { ui.open() } }
+            if msg.wp == 1 { if ui.l.settings_hotkey() { } else if ui.l.shown { ui.hide() } else { ui.open() } }
             else if msg.wp >= 2 && msg.wp - 2 < ui.shortcuts.len() {
                 if !ui.l.shown { ui.l.before = win_before() }
                 let _ = ui.l.send("fired", ui.shortcuts[msg.wp - 2])
@@ -383,6 +389,13 @@ priv fn WinUI.consume(mut ui: WinUI, msg: Message) -> bool needs { Windows } {
     true
 }
 
+priv fn WinUI.flush(mut ui: WinUI, jobs: Jobs) needs { Windows } {
+    while !ui.l.pending.is_empty() {
+        let list = std.mem.take(mut ui.l.pending)
+        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
+    }
+}
+
 priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows } {
     match job.name {
         "show" => ui.open()
@@ -400,6 +413,7 @@ priv fn WinUI.apply(mut ui: WinUI, jobs: Jobs, move job: Effect) needs { Windows
         }
         "run" if job.a == "properties" => ui.l.reply(windows_action(ui.paths, job))
         "hide" => ui.hide()
+        "settings" => { ui.l.open_settings(job.a); ui.settings.front = true }
         "snippets" => ui.learn(job.a == "on")
         "put" if job.b == "image" && job.bytes.is_empty() => { let _ = jobs.submit(move job) }
         "copy" | "put" => ui.put(job)

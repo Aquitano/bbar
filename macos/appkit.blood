@@ -144,6 +144,23 @@ pub extern service Kit {
     @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(o: Obj) -> bool
     @objc("scrollingDeltaY") fn wheel(o: Obj) -> f64
     @objc("hasPreciseScrollingDeltas") fn precise(o: Obj) -> bool
+    @objc("class") fn class_of(o: Obj) -> Obj
+    @objc_class("NSWindow") fn window_type() -> Obj
+    @objc("setTitlebarAppearsTransparent:") fn plain_title(o: Obj, yes: bool)
+    @objc("setTitleVisibility:") fn title_shown(o: Obj, kind: i64)
+    @objc("center") fn center(o: Obj)
+    @objc("activateIgnoringOtherApps:") fn activate(o: Obj, yes: bool)
+    @objc("close") fn close_window(o: Obj)
+    @objc_class("NSAppearance") fn appearance_type() -> Obj
+    @objc("appearanceNamed:") fn named_appearance(o: Obj, name: Obj) -> Obj
+    @objc("setAppearance:") fn set_appearance(o: Obj, appearance: u64)
+    @objc("setHidden:") fn conceal(o: Obj, hidden: bool)
+    @objc("insertNewlineIgnoringFieldEditor:") fn new_line(o: Obj, sender: u64)
+    @objc("setWraps:") fn wraps(o: Obj, yes: bool)
+    @objc("buttonNumber") fn mouse_button(o: Obj) -> i64
+    @c_symbol("bbar_settings_open") fn settings_action() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_settings_closed") fn settings_closed() -> std.ffi.CFn<fn(u64, u64, u64)>
+    @c_symbol("bbar_settings_blur") fn settings_blurred() -> std.ffi.CFn<fn(u64, u64, u64)>
     @objc_class("NSPanel") fn panel() -> Obj
     @objc("initWithContentRect:styleMask:backing:defer:") fn make(o: Obj, move r: MRect, mask: u64, backing: u64, deferred: bool) -> Obj
     @objc("setLevel:") fn level(o: Obj, level: i64)

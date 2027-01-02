@@ -69,6 +69,8 @@ pub fn WinUI.menu(mut ui: WinUI, msg: u64) needs { Windows } {
     let menu = Win.menu()
     defer { let _ = Win.close_menu(menu) }
     let _ = Win.append(menu, 0, 1, wide("Open bbar"))
+    let _ = Win.append(menu, 0, 3, wide("Settings…"))
+    let _ = Win.append(menu, 0x800, 0, wide(""))
     let _ = Win.append(menu, 0, 2, wide("Quit"))
     let point = Point {}
     let _ = Win.mouse(mut point)
@@ -77,6 +79,7 @@ pub fn WinUI.menu(mut ui: WinUI, msg: u64) needs { Windows } {
     match Win.popup(menu, 0x102, point.x, point.y, 0, ui.hwnd, 0) {
         1 => { ui.open(); if before != ui.hwnd { ui.l.before = before } }
         2 => ui.l.quit = true
+        3 => ui.l.request(Effect { name: "settings", a: "general" })
         _ => ()
     }
 }

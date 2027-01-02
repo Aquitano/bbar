@@ -11,6 +11,8 @@ pub struct Paths {
     pipe: str = ""
     workspace: str = ""
     env: Option<Vec<str>> = .None
+    /// Only one bbar runs under a name. Tests have their own, so that they can run beside the installed one.
+    id: str = "dev.aquitano.bbar"
 }
 
 pub fn Paths.current() -> Paths needs { std.sys.Env, std.sys.Fs, std.sys.Process } {

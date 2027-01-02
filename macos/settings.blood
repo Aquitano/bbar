@@ -1,0 +1,249 @@
+/// The settings window on a Mac: an ordinary window whose title bar lies over the shared drawing.
+/// Zero stands for a window that is not there.
+namespace bbar
+
+pub struct MacSettings {
+    window: u64 = 0
+    view: u64 = 0
+    field: u64 = 0
+    delegate: u64 = 0
+    canvas: u64 = 0
+    front: bool = false
+    /// What the native field stands for now, so that it only moves when that changes.
+    name: str = ""
+    hint: str = ""
+    dark: bool = false
+    scroll: f64 = 0.0
+    version: u64 = 0
+    ax_x: f64 = 0.0
+    ax_y: f64 = 0.0
+}
+
+pub fn MacSettings.wants(s: MacSettings, reply: Effect) -> bool {
+    s.canvas != 0 && std.hot.with_box<MacCanvas, bool>(s.canvas, { c => c.wants(reply) })
+}
+
+pub fn MacSettings.received(s: MacSettings, reply: Effect) -> bool needs { Kit, Cocoa } {
+    let c = std.hot.box_take<MacCanvas>(s.canvas)
+    let used = c.received(reply)
+    std.hot.box_put(s.canvas, move c)
+    used
+}
+
+/// The theme of the user for both windows, or none to follow the system.
+pub fn MacUI.choose_appearance(mut ui: MacUI) needs { Kit, Cocoa } {
+    let chosen = ui.l.session.bar.settings.theme.clone()
+    if ui.theme == chosen { return }
+    let name = match chosen { "dark" => "NSAppearanceNameDarkAqua", "light" => "NSAppearanceNameAqua", _ => "" }
+    Kit.set_appearance(ui.app, if name.is_empty() { 0 } else { Kit.named_appearance(Kit.appearance_type(), ns(name)).id() })
+    ui.theme = move chosen
+    ui.l.dirty = true
+    ui.l.board.dirty = true
+}
+
+priv fn MacUI.make_settings(mut ui: MacUI) needs { Mac } {
+    let screen = Kit.visible_frame(Cocoa.at(Kit.screens(Kit.screen()), 0))
+    let w = std.num.min(SETTINGS_W, screen.w.to_i32() - 16)
+    let h = std.num.min(SETTINGS_H, screen.h.to_i32() - 16)
+    ui.l.board.width = w
+    ui.l.board.height = h
+    let bounds = rect(0, 0, w, h)
+    // Titled, closable and miniaturizable, and the content reaches under the title bar.
+    let window = Kit.make(Cocoa.alloc(Kit.window_type()), ns_rect(bounds), 0x8007, 2, false)
+    Kit.release_on_close(window, false)
+    Kit.title(window, ns("bbar Settings"))
+    Kit.plain_title(window, true)
+    Kit.title_shown(window, 1)
+    Kit.moved(window, true)
+    let cls = Kit.subclass(Kit.object(), c"BBSettingsDelegate", 0)
+    if cls.id() != 0 {
+        let _ = Kit.method(cls, Kit.selector(c"windowWillClose:"), Kit.settings_closed().raw(), c"v@:@")
+        let _ = Kit.method(cls, Kit.selector(c"windowDidResignKey:"), Kit.settings_blurred().raw(), c"v@:@")
+        Kit.register(cls)
+        ui.settings_class = cls.id()
+    }
+    let delegate = Cocoa.init(Cocoa.alloc(obj(ui.settings_class)))
+    Kit.delegate(window, delegate.id())
+    let canvas = std.hot.box_new<MacCanvas>(MacCanvas {})
+    let view = Kit.init_view(Cocoa.alloc(obj(ui.view_class)), ns_rect(bounds))
+    attach(view, canvas)
+    Kit.ax_enabled(view, true)
+    Kit.ax_role(view, ns("AXGroup"))
+    Kit.ax_label(view, ns("bbar Settings"))
+    let tracking = Kit.tracking(Cocoa.alloc(Kit.tracking_area()), ns_rect(bounds), 0x21, view, 0)
+    Kit.track(view, tracking)
+    Cocoa.drop(tracking)
+    Kit.content(window, view)
+    let field = make_field(view)
+    Kit.ax_label(field, ns("Settings"))
+    Kit.conceal(field, true)
+    Kit.center(window)
+    ui.settings = MacSettings { window: window.id(), view: view.id(), field: field.id(), delegate: delegate.id(), canvas, front: true }
+}
+
+pub fn MacUI.close_settings(mut ui: MacUI) needs { Mac } {
+    let s = std.mem.replace(mut ui.settings, MacSettings {})
+    if s.window == 0 { return }
+    Kit.delegate(obj(s.window), 0)
+    let c = std.hot.box_into_inner<MacCanvas>(s.canvas)
+    c.close()
+    Kit.close_window(obj(s.window))
+    for o in [s.field, s.view, s.window, s.delegate] { Cocoa.drop(obj(o)) }
+}
+
+pub fn MacUI.sync_settings(mut ui: MacUI, jobs: Jobs) needs { Mac } {
+    if !ui.l.board.open { ui.close_settings(); return }
+    if ui.settings.window == 0 { ui.make_settings() }
+    let window = obj(ui.settings.window)
+    let dark = ns_text(Kit.appearance_name(Kit.appearance(window)).id()).contains("Dark")
+    if ui.settings.dark != dark { ui.settings.dark = dark; ui.settings.hint = ""; ui.l.board.dirty = true }
+    if Kit.is_key(window) != ui.l.board.is_front { ui.l.board.is_front = Kit.is_key(window) }
+    if !ui.l.board.dirty && !ui.settings.front { return }
+    let frame = ui.l.settings_frame(dark, { text, size, bold => mac_width(text, size, bold) })
+    ui.settings_field(frame)
+    let c = std.hot.box_take<MacCanvas>(ui.settings.canvas)
+    c.prepare(move frame, Kit.scale(window), ui.l, jobs)
+    std.hot.box_put(ui.settings.canvas, move c)
+    let view = obj(ui.settings.view)
+    Kit.invalidate(view, true)
+    if ui.settings.front {
+        ui.settings.front = false
+        Kit.activate(ui.app, true)
+        Kit.show(window, 0)
+        if ui.l.board.field.is_empty() { let _ = Kit.focus(window, view) }
+    }
+    Kit.display(view)
+    ui.settings_accessibility()
+}
+
+/// Puts the native field where the text is that the user changes, and takes it away from everywhere else.
+priv fn MacUI.settings_field(mut ui: MacUI, frame: Frame) needs { Mac } {
+    let (window, field) = (obj(ui.settings.window), obj(ui.settings.field))
+    if frame.field.w <= 0 {
+        if !ui.settings.name.is_empty() {
+            Kit.end_editing(window, field)
+            Kit.conceal(field, true)
+            let _ = Kit.focus(window, obj(ui.settings.view))
+            ui.settings.name = ""
+        }
+        return
+    }
+    let multi = ui.l.board.multiline()
+    let r = frame.field
+    Kit.resize(field, ns_rect(rect(r.x - 2, r.y + 3, r.w + 2, r.h)))
+    Kit.text_color(field, mac_color(frame.theme.text))
+    let moved = ui.settings.name != ui.l.board.field || ui.settings.hint != frame.hint
+    if moved {
+        Kit.end_editing(window, field)
+        Kit.single(Kit.cell(field), !multi)
+        Kit.wraps(Kit.cell(field), multi)
+        Kit.line_break(field, if multi { 0 } else { 2 })
+        Kit.font(field, mac_font(14, false))
+        let hint = Kit.attributed(Cocoa.alloc(Kit.attributed_type()), ns(frame.hint), attributes(14, false, frame.theme.weak))
+        Kit.hint(field, hint)
+        Cocoa.drop(hint)
+        Kit.ax_label(field, ns(frame.hint))
+        Kit.conceal(field, false)
+        ui.settings.name = ui.l.board.field.clone()
+        ui.settings.hint = frame.hint.clone()
+    }
+    let editor = Kit.editor(field)
+    if editor != 0 && Kit.composing(obj(editor)) { return }
+    if moved || ui.settings_text() != frame.query {
+        let text = ns(frame.query)
+        Kit.set_text(field, text)
+        if moved {
+            let _ = Kit.focus(window, field)
+            let editor = Kit.editor(field)
+            if editor != 0 {
+                Kit.smart_quotes(obj(editor), false)
+                Kit.smart_dashes(obj(editor), false)
+                Kit.replacements(obj(editor), false)
+                Kit.spelling(obj(editor), false)
+            }
+        }
+        let editor = Kit.editor(field)
+        if editor != 0 { Kit.select_range(obj(editor), MRange { location: Cocoa.length(text) }) }
+    }
+}
+
+priv fn MacUI.settings_text(ui: MacUI) -> str needs { Kit, Cocoa, Memory } {
+    let editor = Kit.editor(obj(ui.settings.field))
+    ns_text(if editor == 0 { Kit.text(obj(ui.settings.field)).id() } else { Kit.editor_text(obj(editor)).id() })
+}
+
+pub fn MacUI.settings_edited(mut ui: MacUI) needs { Mac } {
+    // An event from before the field moved on is about the last one.
+    if ui.settings.window == 0 || ui.settings.name.is_empty() || ui.settings.name != ui.l.board.field { return }
+    let editor = Kit.editor(obj(ui.settings.field))
+    if editor == 0 || Kit.composing(obj(editor)) { return }
+    let text = ui.settings_text()
+    ui.l.settings_typed(text)
+}
+
+pub fn MacUI.settings_event(mut ui: MacUI, event: Obj, kind: u64) -> bool needs { Mac } {
+    let editor = Kit.editor(obj(ui.settings.field))
+    match kind {
+        10 => {
+            if editor != 0 && Kit.composing(obj(editor)) { return false }
+            let records = !ui.l.session.records.is_empty() && ui.l.session.records != "add-app"
+            let keys = mac_settings_keys(event, records)
+            if ui.l.settings_key(keys, Kit.repeats(event)) { return true }
+            if keys == "enter" && ui.l.board.multiline() && editor != 0 {
+                // Return would end the editing of a text field.
+                Kit.new_line(obj(editor), 0)
+                ui.settings_edited()
+                return true
+            }
+            let command = match keys {
+                "ctrl+c" => Kit.selector(c"copy:")
+                "ctrl+x" => Kit.selector(c"cut:")
+                "ctrl+v" => Kit.selector(c"paste:")
+                "ctrl+a" => Kit.selector(c"selectAll:")
+                "ctrl+z" => Kit.selector(c"undo:")
+                "ctrl+shift+z" => Kit.selector(c"redo:")
+                _ => 0u64
+            }
+            // Without a field nothing takes a key, and AppKit would beep.
+            if command == 0 { return editor == 0 && keys != "ctrl+m" && keys != "ctrl+h" && keys != "ctrl+q" }
+            if editor != 0 { let _ = Kit.action(ui.app, command, 0, obj(ui.settings.field)); ui.settings_edited() }
+            true
+        }
+        12 => {
+            let held = mac_held(Kit.flags(event))
+            if ui.l.board.keys != held { ui.l.board.keys = held; ui.l.board.dirty = true }
+            false
+        }
+        9 => { ui.l.board.leave(); false }
+        1 | 2 | 5 | 6 | 22 | 26 => {
+            let p = Kit.point(event)
+            let x = p.x.to_i32()
+            let y = ui.l.board.height - p.y.to_i32()
+            match kind {
+                22 => {
+                    ui.settings.scroll -= Kit.wheel(event) * if Kit.precise(event) { 1.0 } else { 20.0 }
+                    let pixels = ui.settings.scroll.to_i32()
+                    ui.settings.scroll -= pixels.to_f64()
+                    if pixels != 0 { ui.l.board.wheel(x, pixels) }
+                    return true
+                }
+                // The two buttons at the side of a mouse.
+                26 => {
+                    let button = Kit.mouse_button(event)
+                    if button == 3 || button == 4 { ui.l.settings_do(act(if button == 3 { ":back" } else { ":forward" })) }
+                    return true
+                }
+                5 | 6 => { ui.l.board.point(x, y); return kind == 6 && ui.l.board.held }
+                _ => ()
+            }
+            // The native field takes the clicks that are for its text.
+            let inside = editor != 0 && ui.l.board.spot_at(x, y) is .Some(i) && ui.l.board.spots[i].act == act(":field", ui.l.board.field)
+            if inside { return false }
+            if kind == 1 { ui.l.board.press(x, y); return ui.l.board.held }
+            if !ui.l.board.held { return false }
+            ui.l.settings_release(x, y)
+            true
+        }
+        _ => false
+    }
+}

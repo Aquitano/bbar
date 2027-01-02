@@ -26,7 +26,7 @@ pub struct Processes { pub programs: Vec<Program>, pub ports: Vec<Port>, priv is
 pub fn Processes.none() -> Processes { Processes { programs: [], ports: [], is_asked: false } }
 
 pub fn processes() -> Plugin {
-    Plugin { name: "processes", title: "Programs and Ports", about: "see what runs, and stop it", icon: "pulse", hint: "Search running programs and ports…", commands: process_commands, rows: process_rows, actions: process_actions, act: act_on_process, on: on_processes, ..idle() }
+    Plugin { name: "processes", title: "Programs and Ports", about: "See what uses memory or a port and stop a program if needed.", icon: "pulse", hint: "Search running programs and ports…", commands: process_commands, rows: process_rows, actions: process_actions, act: act_on_process, on: on_processes, ..idle() }
 }
 
 priv fn process_commands() -> Vec<Item> { [command("show:processes", "Running Programs and Ports", "System", "pulse", "process kill stop end task port memory prozesse beenden")] }

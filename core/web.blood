@@ -53,7 +53,7 @@ pub fn address_of(typed: str) -> Option<str> {
 }
 
 pub fn web() -> Plugin {
-    Plugin { name: "web", title: "Web Search", about: "Google, YouTube, DuckDuckGo and your quicklinks", icon: "globe", hint: "Search your quicklinks…", commands: web_commands, rows: web_rows, actions: web_actions, act: act_on_web, ..idle() }
+    Plugin { name: "web", title: "Web Search", about: "Search the web or go straight to a site with a keyword.", icon: "globe", hint: "Search your quicklinks…", commands: web_commands, rows: web_rows, actions: web_actions, act: act_on_web, ..idle() }
 }
 
 priv fn web_commands() -> Vec<Item> {

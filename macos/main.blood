@@ -20,6 +20,11 @@ pub struct MacUI {
     dark: bool = false
     hint: str = ""
     scroll: f64 = 0.0
+    theme: str = ""
+    settings: MacSettings = MacSettings {}
+    /// Classes can only be made once.
+    view_class: u64
+    settings_class: u64 = 0
 }
 
 pub fn mac_main(paths: Paths, background: bool) -> u8 needs { Mac } {
@@ -66,11 +71,12 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     let key = l.session.bar.usage.hotkey.clone()
     let handle = if handler == 0 { 0u64 } else { mac_register(key, 0) }
     let listener = Listener { id: std.hot.box_new<MacTap>(MacTap {}) }
-    let ui = MacUI { app, panel, view, field, canvas, control_type: accessible_controls(view), l, paths: paths.clone(), keys: [MacKey { keys: key.clone(), handle }],
+    let ui = MacUI { app, panel, view, field, canvas, control_type: accessible_controls(view), l, paths: paths.clone(), view_class: Kit.class_of(view).id(), keys: [MacKey { keys: key.clone(), handle }],
         clipboard: MacBoard { changed: Kit.changes(board()) }, listener }
     let jobs = Jobs.open(paths, app.id())
     ui.l.start()
-    if (!background && !from_login) || handle == 0 { ui.open() }
+    // The first start shows the first steps instead.
+    if ((!background && !from_login) || handle == 0) && ui.l.session.bar.settings.is_set_up { ui.open() }
     if handle == 0 { let _ = ui.l.send("hotkey-taken", key) }
     // Let the first frame reach the screen before querying login items
     // or waiting on the menu bar.
@@ -80,6 +86,7 @@ pub fn with_mac(paths: Paths, background: bool, run: |mut MacUI, Jobs| -> u8 fro
     Cocoa.drain(startup)
     let result = run(mut ui, jobs)
     ui.hide()
+    ui.close_settings()
     ui.listener.close()
     std.hot.box_drop<MacTap>(ui.listener.id)
     for k in ui.keys { if k.handle != 0 { let _ = Kit.unregister(k.handle) } }
@@ -214,23 +221,26 @@ priv fn MacUI.display(mut ui: MacUI, jobs: Jobs) needs { Mac } {
 pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
+    // A hotkey that is taken has to be known before anything else happens, or the last one is gone.
+    ui.flush(jobs)
     ui.l.tick()
     ui.clipboard.poll(mut ui.l)
     ui.listener.sync(ui.paths, mut ui.l)
     loop {
         let .Ok(reply) = jobs.replies.try_recv() else { break }
-        if reply.name == "icon" {
+        if reply.name == "icon" && ui.settings.wants(reply) {
+            if ui.settings.received(reply) { ui.l.board.dirty = true }
+        } else if reply.name == "icon" {
             let c = std.hot.box_take<MacCanvas>(ui.canvas)
             if c.received(reply) { ui.l.dirty = true }
             std.hot.box_put(ui.canvas, move c)
         } else { ui.l.reply(move reply) }
     }
-    while !ui.l.pending.is_empty() {
-        let list = std.mem.take(mut ui.l.pending)
-        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
-    }
+    ui.flush(jobs)
     if ui.l.quit { return }
+    ui.choose_appearance()
     ui.display(jobs)
+    ui.sync_settings(jobs)
     let wait = ui.l.delay(300)
     let now = now_ms()
     for t in [ui.clipboard.paste_at, ui.clipboard.next] { if t != 0 { wait = std.num.min(wait, std.num.max(t, now) - now) } }
@@ -238,12 +248,17 @@ pub fn MacUI.iteration(mut ui: MacUI, jobs: Jobs) needs { Mac } {
     if event != 0 && !ui.consume(obj(event)) {
         Kit.send(ui.app, obj(event))
         ui.edited()
+        ui.settings_edited()
     }
 }
 
 priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
     match Kit.subtype(event) {
         MAC_OPEN => ui.open()
+        MAC_SETTINGS => ui.l.request(Effect { name: "settings", a: "general" })
+        MAC_SETTINGS_CLOSED => ui.l.close_settings()
+        MAC_SETTINGS_BLUR => if ui.settings.window != 0 && !Kit.is_key(obj(ui.settings.window)) { ui.l.board.is_front = false; ui.l.settings_left() }
+        MAC_SETTINGS_PRESS => ui.l.settings_press(Kit.data(event).to_u64())
         MAC_PRESS => ui.l.press_control(Kit.data(event).to_u64())
         MAC_BLUR => {
             ui.l.cancel_pointer()
@@ -252,7 +267,7 @@ priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
         MAC_QUIT => ui.l.quit = true
         MAC_KEY => {
             let id = Kit.data(event).to_u64()
-            if id == 0 { if ui.l.shown { ui.hide() } else { ui.open() } }
+            if id == 0 { if ui.l.settings_hotkey() { } else if ui.l.shown { ui.hide() } else { ui.open() } }
             else if id < ui.keys.len() && ui.keys[id].handle != 0 {
                 if !ui.l.shown { ui.l.before = mac_target_window() }
                 let _ = ui.l.send("fired", ui.keys[id].keys)
@@ -269,6 +284,7 @@ priv fn MacUI.custom(mut ui: MacUI, event: Obj) needs { Mac } {
 priv fn MacUI.consume(mut ui: MacUI, event: Obj) -> bool needs { Mac } {
     let kind = Kit.kind(event)
     if kind == 15 { ui.custom(event); return true }
+    if ui.settings.window != 0 && Kit.window(event) == ui.settings.window { return ui.settings_event(event, kind) }
     if !ui.l.shown || Kit.window(event) != ui.panel.id() { return false }
     match kind {
         10 => {
@@ -343,10 +359,18 @@ priv fn MacUI.notify(mut ui: MacUI, job: Effect) needs { Mac } {
     }
 }
 
+priv fn MacUI.flush(mut ui: MacUI, jobs: Jobs) needs { Mac } {
+    while !ui.l.pending.is_empty() {
+        let list = std.mem.take(mut ui.l.pending)
+        std.Vec.drain_with(move list, { move job => ui.apply(jobs, move job) })
+    }
+}
+
 priv fn MacUI.apply(mut ui: MacUI, jobs: Jobs, move job: Effect) needs { Mac } {
     match job.name {
         "show" => ui.open()
         "hide" => ui.hide()
+        "settings" => { ui.l.open_settings(job.a); ui.settings.front = true }
         "copy" | "put" if job.b != "image" || !job.bytes.is_empty() => ui.clipboard.put(mut ui.l, job)
         "login" | "autostart" => ui.login(job.name == "autostart")
         "hotkey" | "listen" | "unlisten" => mac_shortcut(mut ui.l, mut ui.keys, job)

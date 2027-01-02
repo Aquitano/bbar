@@ -74,6 +74,22 @@ pub fn mac_keys(event: Obj, recording: bool) -> str needs { Kit, Cocoa, Memory }
     chord(key, flags & 0x100000 != 0, flags & 0x80000 != 0, flags & 0x20000 != 0, false, flags & 0x40000 != 0)
 }
 
+/// The settings also need the keys that move between controls.
+pub fn mac_settings_keys(event: Obj, recording: bool) -> str needs { Kit, Cocoa, Memory } {
+    let code = Kit.code(event)
+    let flags = Kit.flags(event)
+    if code == 48 { return if flags & 0x20000 != 0 { "shift+tab" } else { "tab" } }
+    if (code == 123 || code == 124) && flags & 0x80000 != 0 { return if code == 123 { "alt+left" } else { "alt+right" } }
+    mac_keys(event, recording)
+}
+
+/// What is held, with the names that a hotkey has.
+pub fn mac_held(flags: u64) -> str {
+    let held: Vec<str> = []
+    for (bit, name) in [(0x40000u64, "control"), (0x100000, "ctrl"), (0x80000, "alt"), (0x20000, "shift")] { if flags & bit != 0 { held.push(name.clone()) } }
+    std.text.join(held, "+")
+}
+
 pub fn mac_register(keys: str, id: u32) -> u64 needs { Kit } {
     let mods = 0u32
     let key = ""

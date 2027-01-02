@@ -81,6 +81,11 @@ pub fn MacCanvas.close(mut c: MacCanvas) needs { Cocoa } {
     c = MacCanvas {}
 }
 
+/// Whether this window asked for an icon. Both can show the same app.
+pub fn MacCanvas.wants(c: MacCanvas, result: Effect) -> bool {
+    result.generation == (24.0 * c.scale).to_u64() && (c.icons.any { icon => icon.side == 0 && icon.name == result.a && icon.image == 0 })
+}
+
 pub fn MacCanvas.received(mut c: MacCanvas, result: Effect) -> bool needs { Kit, Cocoa } {
     for icon in mut c.icons {
         if icon.side == 0 && icon.name == result.a && icon.image == 0 && result.generation == (24.0 * c.scale).to_u64() {

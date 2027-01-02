@@ -68,8 +68,8 @@ priv fn Canvas.device(c: Canvas, r: Rect) -> Bounds {
     // At 125% the panel is 937.5 px wide. The surface doubles the rounded
     // width to 1876, so extend edge fills through the last source pixel.
     if c.density != c.dpi {
-        if r.x + r.w == WIDTH { edge.right = 2 * px(WIDTH, c.dpi) }
-        if r.y + r.h == HEIGHT { edge.bottom = 2 * px(HEIGHT, c.dpi) }
+        if r.x + r.w == c.w { edge.right = 2 * px(c.w, c.dpi) }
+        if r.y + r.h == c.h { edge.bottom = 2 * px(c.h, c.dpi) }
     }
     edge
 }
@@ -84,6 +84,9 @@ priv fn WinIcon.close(icon: WinIcon) needs { Draw } {
 }
 
 pub struct Canvas {
+    /// The window in points.
+    w: i32 = WIDTH
+    h: i32 = HEIGHT
     dc: u64 = 0
     dpi: i32 = 96
     density: i32 = 96
@@ -117,7 +120,7 @@ pub fn Canvas.close(mut c: Canvas) needs { Windows } {
     for g in c.glyphs { let _ = Draw.delete(g.bitmap) }
     for item in c.icons { item.close() }
     c.photo.close()
-    c = Canvas { inter: c.inter }
+    c = Canvas { inter: c.inter, w: c.w, h: c.h }
 }
 
 pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
@@ -130,8 +133,8 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
     c.scratch = Draw.compatible(screen)
     // At 100% and 125% GDI quantizes contours and side bearings to whole
     // pixels. Paint at double density here. EDIT still runs at screen DPI.
-    let w = px(WIDTH, dpi)
-    let h = px(HEIGHT, dpi)
+    let w = px(c.w, dpi)
+    let h = px(c.h, dpi)
     c.density = dpi
     if dpi <= 120 {
         c.front = Draw.compatible(screen)
@@ -153,8 +156,8 @@ pub fn Canvas.open(mut c: Canvas, hwnd: u64, dpi: i32) needs { Windows } {
 /// Do this once per frame, even when the accessible controls repaint too.
 pub fn Canvas.surface(c: Canvas) -> u64 needs { Draw, Pictures } {
     if c.density == c.dpi { return c.dc }
-    let w = px(WIDTH, c.dpi)
-    let h = px(HEIGHT, c.dpi)
+    let w = px(c.w, c.dpi)
+    let h = px(c.h, c.dpi)
     let _ = Draw.flush()
     let image = 0u64
     // PixelFormat32bppRGB ignores the unused alpha byte of the GDI surface.
@@ -189,7 +192,7 @@ pub fn Canvas.wrap(mut c: Canvas, mut l: Launcher) needs { Draw } {
     l.wrap_preview { text, size, bold => c.width(text, size, bold) }
 }
 
-priv fn Canvas.width(mut c: Canvas, text: str, size: i32, bold: bool) -> i32 needs { Draw } {
+pub fn Canvas.width(mut c: Canvas, text: str, size: i32, bold: bool) -> i32 needs { Draw } {
     let font = c.face(size, bold)
     let _ = Draw.select(c.dc, font)
     let extent = Extent {}
@@ -242,6 +245,11 @@ priv fn Canvas.rgba(c: Canvas, move data: Vec<u8>, side: i32) -> u64 needs { Dra
     if bitmap == 0 || ptr == 0 { return 0 }
     let _ = Memory.write(ptr, data, data.len())
     bitmap
+}
+
+/// Whether this window asked for an icon. Both can show the same app.
+pub fn Canvas.wants(c: Canvas, result: Effect) -> bool {
+    result.generation == px(24, c.density).to_u64() && c.dc != 0 && (c.icons.any { item => item.path == result.a && item.handle == 0 })
 }
 
 pub fn Canvas.received(mut c: Canvas, move result: Effect) -> bool needs { Draw, Memory } {

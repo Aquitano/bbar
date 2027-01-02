@@ -8,7 +8,8 @@ pub fn mac_control_press(o: u64, _sel: u64) -> bool {
     provide { std.Unsafe, Kit, Cocoa } {
         let id = associated(o)
         if id == 0 { return false }
-        post_event(MAC_PRESS, id.to_i64())
+        // The controls of the settings have the highest bit.
+        if id >> 62 != 0 { post_event(MAC_SETTINGS_PRESS, (id & 0x3FFFFFFFFFFFFFFF).to_i64()) } else { post_event(MAC_PRESS, id.to_i64()) }
         true
     }
 }
@@ -31,6 +32,30 @@ priv fn element(cls: Obj, parent: Obj, role: str, label: str, window: MRect, r: 
     Kit.ax_frame(child, MRect { x: window.x + r.x.to_f64(), y: window.y + window.h - (r.y + r.h).to_f64(),
         w: r.w.to_f64(), h: r.h.to_f64() })
     child
+}
+
+/// The settings are all buttons. Their names say what is on.
+pub fn MacUI.settings_accessibility(mut ui: MacUI) needs { Kit, Cocoa } {
+    let b = ui.l.board
+    let (window, view) = (obj(ui.settings.window), obj(ui.settings.view))
+    let frame = Kit.frame(window)
+    if ui.settings.version == b.version && ui.settings.ax_x == frame.x && ui.settings.ax_y == frame.y { return }
+    let children = Cocoa.empty(Cocoa.mutable_array())
+    Cocoa.add(children, obj(ui.settings.field))
+    for i in 0..std.num.min(b.spots.len(), 256) {
+        let s = b.spots[i]
+        let top = std.num.max(s.box.y, s.clip.y)
+        let bottom = std.num.min(s.box.y + s.box.h, s.clip.y + s.clip.h)
+        if s.label.is_empty() || bottom <= top || s.act.verb == ":field" && s.act.id == b.field { continue }
+        let child = element(ui.control_type, view, "AXButton", if s.on { "${s.label}, on" } else { s.label.clone() }, frame, rect(s.box.x, top, s.box.w, bottom - top))
+        attach(child, (1u64 << 62) | (b.version * 256 + i))
+        Cocoa.add(children, child)
+    }
+    Kit.ax_children(view, children)
+    Kit.ax_changed(view, ns("AXLayoutChanged"))
+    ui.settings.version = ui.l.board.version
+    ui.settings.ax_x = frame.x
+    ui.settings.ax_y = frame.y
 }
 
 /// The search field is already native. Give the painted controls their
