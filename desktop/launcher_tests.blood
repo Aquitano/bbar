@@ -271,6 +271,35 @@ test "neither a held click nor a delayed accessibility press opens a replacement
     }
 }
 
+test "a press on a port or its footer cannot follow the port to another program" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let start = Launcher.open("data", Place {})
+        start.show()
+        let _ = start.send("typed", "running programs")
+        assert start.key("enter", false)
+        let _ = start.send("processes", "port\t3000\t/bin/node\tNode.js\n")
+        assert start.frame(true).selected == "Port 3000"
+        for (x, y) in [(120i32, 125i32), (560, 455), (650, 455)] {
+            let .Some(i) = start.area_at(x, y) else { assert false; return }
+            for repaint in [false, true] {
+                let l = start.clone()
+                let old = l.control_id(i)
+                l.press(x, y)
+                let _ = l.send("processes", "port\t3000\t/bin/python\tPython\n")
+                if repaint { let _ = l.frame(true) }
+                l.release(x, y)
+                assert l.session.notice.is_empty() && l.session.panel.is_none()
+                l.press_control(old)
+                assert l.session.notice.is_empty() && l.session.panel.is_none()
+                let _ = l.frame(true)
+                l.press_control(l.control_id(i))
+                if x == 650 { assert l.session.panel.is_some() }
+                else { assert l.session.notice.contains("Python") }
+            }
+        }
+    }
+}
+
 test "fast Enter opens the row highlighted on the first frame after Down" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let l = Launcher.open("data", Place {})

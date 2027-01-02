@@ -45,9 +45,15 @@ pub fn Launcher.area_at(l: Launcher, x: i32, y: i32) -> Option<u64> {
     for i in 0..l.hits.len() {
         let area = l.hits[i]
         if !area.bounds.contains(x, y) { continue }
-        if area.target == .None { return .None }
-        // A reply may have replaced this file before the next paint.
-        if area.target is .Row(row) && (row >= l.session.rows.len() || l.session.rows[row].id != area.id) { return .None }
+        // A reply can replace the program on a port before the next paint.
+        let row = match area.target {
+            .None => return .None
+            .Row(n) => n
+            .Panel if !area.id.is_empty() => l.session.at
+            _ => return .Some(i)
+        }
+        if area.bounds.y >= FOOT && row != l.session.at { return .None }
+        if row >= l.session.rows.len() || name_of(l.session.rows[row]) != area.id { return .None }
         return .Some(i)
     }
     .None
@@ -261,7 +267,7 @@ priv fn role_name(kind: str) -> str {
 priv fn Frame.row(mut f: Frame, r: Row, i: u64, y: i32, width: i32, selected: bool, numbered: bool, marked: str) {
     let t = f.theme
     let bounds = rect(8, y, width - 16, LINE * units(r))
-    f.button(bounds, .Row(i), r.title, selected, 8, r.id, r.kind == "answer")
+    f.button(bounds, .Row(i), r.title, selected, 8, name_of(r), r.kind == "answer")
     if r.kind == "answer" {
         f.answer(r, y)
         if numbered { f.cap(width - 36, y + 8, 20, "${i + 1}", t.text) }
@@ -331,8 +337,9 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) 
     }
     let right: i32 = WIDTH - 8
     if !main.is_empty() {
+        let id = name_of(s.rows[s.at])
         if s.prompt.is_none() {
-            f.button(rect(619, FOOT + 6, 123, 28), .Panel, "Actions", false, 8, s.rows[s.at].id)
+            f.button(rect(619, FOOT + 6, 123, 28), .Panel, "Actions", false, 8, id)
             let x = f.keys(734, FOOT + 10, "ctrl+k")
             let down = f.held && f.hover is .Some(h) && h == f.hits[f.hits.len() - 1]
             f.text(rect(619, FOOT, x - 624, 40), "Actions", if down { t.text } else { t.weak }, 12, .Right, true)
@@ -340,7 +347,7 @@ priv fn Frame.footer(mut f: Frame, s: Session, main: str, history_warning: str) 
             right = 613
         }
         let w = std.num.clamp(letters(main).to_i32() * 7 + 48, 86, 260)
-        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at), main, false, 8, s.rows[s.at].id)
+        f.button(rect(right - w, FOOT + 6, w, 28), .Row(s.at), main, false, 8, id)
         f.cap(right - 30, FOOT + 10, 22, "Enter", t.weak)
         f.text(rect(right - w, FOOT, w - 38, 40), main, t.text, 12, .Right, true)
         right -= w
