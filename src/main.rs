@@ -10,6 +10,7 @@ mod desktop;
 #[cfg_attr(target_os = "macos", path = "mac/files.rs")]
 mod files;
 mod icons;
+mod letters;
 #[cfg(target_os = "macos")]
 #[path = "mac/keychain.rs"]
 mod keychain;

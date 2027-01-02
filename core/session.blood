@@ -10,7 +10,7 @@ priv struct Panel { actions: Vec<Action>, at: u64 }
 
 /// What the next text or the next keys are for.
 priv struct Prompt {
-    /// `text` and `keyword` make a snippet and `rename` changes one, `address` and `link` make a quicklink, `alias` and `keys` name a row, and `hotkey` opens bbar.
+    /// `text` and `keyword` make a snippet and `rename` changes one, `address` and `link` make a quicklink, `alias` and `keys` name a row, `letter` gives one to an app, and `hotkey` opens bbar.
     what: str
     /// What it is about: a row to name, or a snippet or quicklink with its text or address in `detail`.
     row: Row
@@ -23,6 +23,8 @@ pub struct Session {
     pub view_name: str
     /// Whether a hotkey opened this view, so that Escape closes the window.
     priv is_direct: bool
+    /// Whether the view is only there while the key of the app letters is held.
+    priv is_peek: bool = false
     priv prompt: Option<Prompt>
     /// What blood-tree found last. It stays for the next letters until a new answer comes.
     priv files: str
@@ -60,6 +62,7 @@ pub fn Session.new(move bar: Bar, now: u64) -> Session {
 /// - `put`, `paste` or `copy`, `text`, `private`, `files` or `image`, its file, and the text or the paths
 /// - `window`, `switch` or `close`, and its number
 /// - `processes`: list what runs, and answer with `processes`. `end`, a file, a port or nothing, and a name: stop that first
+/// - `letters` and `on` or `off`: follow the key of the app letters. `peek`: show the list if it is still held in a moment
 /// - `hotkey` and keys: listen for them, and answer with `hotkey-set` or `hotkey-taken`
 /// - `listen` or `unlisten` and keys: the same for the hotkey of a row, where `fired` tells that it was pressed
 /// - `follow`, `on` or `off`: whether to tell what is copied
@@ -100,6 +103,13 @@ pub fn Session.on(mut s: Session, event: str, text: str, now: u64) -> str needs 
             s.remake(mut out, before, now)
         }
         "fired" => s.fire(mut out, text, now)
+        "letters" => if s.bar.settings.is_on("letters") {
+            out.push("show\n")
+            s.show_view(mut out, "letters", now)
+            s.is_direct = true
+            s.is_peek = true
+        }
+        "letters-release" => if s.is_peek { out.push("hide\n") }
         "key" => s.key(mut out, text, now)
         "back" => {
             // The button leaves a nested view even when the search field still contains text.
@@ -204,6 +214,7 @@ priv fn Session.hint(s: Session) -> str {
         "hotkey" => "Press the new keys, or Esc to keep ${label(s.bar.usage.hotkey)}"
         "keys" => "Press keys for ${p.row.title}, Backspace for none, or Esc"
         "alias" => "Type a short name for ${p.row.title}…"
+        "letter" => "Type a letter for ${p.row.title}…"
         "text" => "Type the text of the snippet, also with {date} or {time}…"
         "address" => "Type an address, such as github.com/search?q={query}…"
         "link" => "Type a keyword, such as gh…"
@@ -242,6 +253,12 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
             row.title = if typed.is_empty() { "Remove the Short Name" } else { "Save “${std.text.lower(typed)}”" }
             row.detail = if typed.is_empty() { p.row.title.clone() } else { "opens ${p.row.title}" }
         }
+        "letter" => {
+            let letter = std.text.upper(typed_letter(typed))
+            if letter.is_empty() && !typed.is_empty() { return [] }
+            row.title = if letter.is_empty() { "Use the First Letter" } else { "Save “$letter”" }
+            row.detail = "${letters_key()} and ${if letter.is_empty() { "a letter of its name" } else { letter }} open ${p.row.title}"
+        }
         "text" => {
             if typed.is_empty() { return [] }
             row.title = "Next: Pick a Keyword"
@@ -267,7 +284,7 @@ priv fn prompt_rows(p: Prompt, query: str, snippets: Snippets) -> Vec<Row> {
     [row]
 }
 
-priv fn empty_row(p: Prompt) -> Row { Row { section: match p.what { "alias" => "Short Name", "address" | "link" => "Quicklink", _ => "Snippet" }, kind: "prompt", icon: match p.what { "alias" => "keyboard", "address" | "link" => "globe", _ => "snippet" }, id: "", title: "", detail: "" } }
+priv fn empty_row(p: Prompt) -> Row { Row { section: match p.what { "alias" => "Short Name", "letter" => "App Letters", "address" | "link" => "Quicklink", _ => "Snippet" }, kind: "prompt", icon: match p.what { "alias" | "letter" => "keyboard", "address" | "link" => "globe", _ => "snippet" }, id: "", title: "", detail: "" } }
 
 /// Makes the list again, and keeps the row that the user moved to or opened the panel for.
 priv fn Session.refresh(mut s: Session, mut out: str, now: u64) { s.remake(mut out, [], now) }
@@ -328,6 +345,7 @@ priv fn Session.enter(mut s: Session, view_name: str, now: u64) {
     s.calm()
     s.view_name = view_name.clone()
     s.is_direct = false
+    s.is_peek = false
     s.prompt = .None
     s.query = ""
     s.files = ""
@@ -716,6 +734,11 @@ priv fn Session.answer(mut s: Session, mut out: str, now: u64) {
             s.bar.usage.name(word, false, p.row)
             s.bar.save_usage()
             s.say(if word.is_empty() { "${p.row.title} has no short name now" } else { "$word opens ${p.row.title} now" }, false)
+        }
+        "letter" => {
+            let letter = typed_letter(typed)
+            if letter.is_empty() && !typed.is_empty() { return }
+            s.bar.pin(letter, p.row.left, p.row.title)
         }
         "text" => {
             p.row.detail = move typed

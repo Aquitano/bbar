@@ -171,7 +171,7 @@ test "a new hotkey shows at once, and what has no switch cannot be turned off" {
     assert s.rows[s.at].right == key_label("alt+shift+b")
     let again = Settings.new()
     again.read("off\tsettings\noff\tapps\noff\tweb\n")
-    assert again.off == ["web"]
+    assert again.off == ["letters", "web"]
 }
 
 test "an umlaut without its dots is no second mistake" {

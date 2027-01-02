@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, RecvTimeoutError, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -25,7 +25,7 @@ use core_graphics::sys::CGEventRef;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use serde_json::{Map, Value};
 
-use crate::{desktop, others};
+use crate::{desktop, letters, others};
 
 const RIGHT_COMMAND: u16 = 0x36;
 const RIGHT_SHIFT: u16 = 0x3C;
@@ -401,6 +401,12 @@ pub fn start() -> Option<Watcher> {
 }
 
 fn watch(stop: Receiver<()>) {
+    // The user can give the permission at any time, and macOS makes no tap without it.
+    while !others::is_trusted(false) {
+        if !matches!(stop.recv_timeout(Duration::from_secs(1)), Err(RecvTimeoutError::Timeout)) {
+            return;
+        }
+    }
     let config = Config::load();
     let state = Box::new(TapState::new(
         config,
@@ -520,6 +526,7 @@ impl TapState {
             CGEventType::FlagsChanged if key == RIGHT_COMMAND => {
                 let down = flags.bits() & 0x10 != 0;
                 self.right_command = down;
+                letters::held(down);
                 if !down {
                     self.active_letter = None;
                     self.cycle_index.clear();
@@ -557,7 +564,22 @@ impl TapState {
                 }
             }
             CGEventType::KeyUp if self.consumed.remove(&key) => true,
-            CGEventType::KeyDown => self.key_down(key, autorepeat),
+            CGEventType::KeyDown => {
+                // A shortcut that the user set by hand wins over the letter that an app has by itself.
+                if self.right_command
+                    && !autorepeat
+                    && letters::is_on()
+                    && !flags.intersects(CGEventFlags::CGEventFlagControl | CGEventFlags::CGEventFlagAlternate)
+                    && let Some(letter) = letter_for_key(key)
+                    && !self.config.assignments.contains_key(&letter)
+                {
+                    letters::press(letter, flags.contains(CGEventFlags::CGEventFlagShift));
+                    self.consumed.insert(key);
+                    return true;
+                }
+                letters::other();
+                self.key_down(key, autorepeat)
+            }
             _ => false,
         }
     }

@@ -14,11 +14,11 @@ use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetCl
 use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
     VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+    GA_ROOTOWNER, GetAncestor, EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
     SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PWSTR};
@@ -47,6 +47,11 @@ pub fn list() -> String {
         }
     }
     list
+}
+
+/// On a Mac there are also apps without a window here.
+pub fn apps() -> String {
+    list()
 }
 
 /// Collects windows into the `Vec` that `into` points to.
@@ -137,8 +142,16 @@ pub fn switch(number: &str) {
             // Without waiting for the other program, which may hang.
             _ = ShowWindowAsync(window, SW_RESTORE);
         }
+        earn_front();
         _ = SetForegroundWindow(window);
     }
+}
+
+/// Windows only lets the program of the last input choose what comes to the front, and a key that a hook took is none.
+/// This is a mouse that does not move.
+pub fn earn_front() {
+    // SAFETY: the input outlives the call.
+    unsafe { _ = SendInput(&[INPUT { r#type: INPUT_MOUSE, ..INPUT::default() }], size_of::<INPUT>() as i32) };
 }
 
 /// Asks the window to close, as its own button does. It may ask the user back.
@@ -165,6 +178,13 @@ pub fn in_front() -> Option<isize> {
     // SAFETY: the call takes nothing.
     let window = unsafe { GetForegroundWindow() };
     (!window.is_invalid() && owner(window) != std::process::id()).then_some(window.0 as isize)
+}
+
+/// The number in `list` of the window in front, also while a dialog of it is open.
+pub fn front() -> Option<String> {
+    // SAFETY: a window that is gone only makes the call fail.
+    let main = |window: isize| unsafe { GetAncestor(HWND(window as *mut _), GA_ROOTOWNER) };
+    in_front().map(|window| (main(window).0 as isize).to_string())
 }
 
 pub fn is_there(window: isize) -> bool {

@@ -1,5 +1,6 @@
 //! Other programs: their windows, what they put on the clipboard, and typing into them.
 
+use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -15,10 +16,10 @@ use core_graphics::geometry::CGPoint;
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::window::{copy_window_info, kCGWindowBounds, kCGWindowLayer, kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSPasteboard, NSRunningApplication, NSScreen, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSPasteboard, NSRunningApplication, NSScreen, NSWorkspace};
 use rune::ClipboardContent;
 
-use crate::{processes, state};
+use crate::{desktop, processes, state};
 
 /// Marks keys that bbar sends itself.
 pub const OURS: i64 = 0x6262_6172;
@@ -138,6 +139,23 @@ pub fn list() -> String {
     list
 }
 
+/// Every window as in `list`, and then the open apps that have none here, because they are hidden, minimized or on another
+/// Space. Those have the number of their process, below zero.
+pub fn apps() -> String {
+    let mut list = list();
+    let here: std::collections::HashSet<i32> = on_screen().into_iter().map(|(_, owner, _)| owner).collect();
+    for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+        let process = app.processIdentifier();
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular || process <= 0 || process == std::process::id() as i32 || here.contains(&process) {
+            continue;
+        }
+        let (Some(name), Some(file)) = (app.localizedName(), processes::file_of(process)) else { continue };
+        let name = name.to_string().replace(['\t', '\n', '\r'], " ");
+        list.push_str(&format!("-{process}\t{name}\t{name}\t{file}\n"));
+    }
+    list
+}
+
 /// Finds a window again and does something with it and its program, on a thread that may wait for that program.
 fn with_window(number: &str, work: fn(i32, Element, Option<Element>)) {
     let Ok(number) = number.parse::<i32>() else { return };
@@ -151,6 +169,14 @@ fn with_window(number: &str, work: fn(i32, Element, Option<Element>)) {
 
 /// Without Accessibility this brings the program to the front, with the window that it used last.
 pub fn switch(number: &str) {
+    if let Some(process) = number.strip_prefix('-').and_then(|process| process.parse().ok()) {
+        // As a click in the Dock does, which also goes to its Space and brings back a minimized window.
+        std::thread::spawn(move || {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process)?;
+            desktop::open(Path::new(&app.bundleURL()?.path()?.to_string())).ok()
+        });
+        return;
+    }
     with_window(number, |owner, program, window| {
         if let Some(window) = window {
             window.turn_on("AXMain");
@@ -223,6 +249,11 @@ pub fn in_front() -> Option<Target> {
 
 pub fn is_there(target: Target) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(target.process).is_some()
+}
+
+/// The number in `list` of the window in front.
+pub fn front() -> Option<String> {
+    in_front().map(|front| front.window.to_string())
 }
 
 /// Whether a program is one that people work in. Windows has its taskbar in front at times.
@@ -309,7 +340,8 @@ pub fn refusal(_: Target) -> Option<String> {
 
 const ALLOW_ACCESS: &str = "Allow bbar in System Settings > Privacy & Security > Accessibility. If already enabled, remove and add bbar again, then restart it";
 
-fn is_trusted(asks: bool) -> bool {
+/// Whether bbar has that permission. It can ask the user for it.
+pub fn is_trusted(asks: bool) -> bool {
     let options = CFDictionary::from_CFType_pairs(&[(CFString::new("AXTrustedCheckOptionPrompt"), CFBoolean::from(asks))]);
     // SAFETY: the options outlive the call.
     unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) != 0 }

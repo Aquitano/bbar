@@ -230,6 +230,8 @@ fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
 
 /// Lets the program that opens next come to the front, although it is no longer in front that asked for it.
 pub fn let_others_in_front() {
+    // A letter of the app letters opens an app while bbar was never in front.
+    crate::others::earn_front();
     // SAFETY: passes on a right that this process has or has not.
     unsafe { _ = AllowSetForegroundWindow(ASFW_ANY) };
 }

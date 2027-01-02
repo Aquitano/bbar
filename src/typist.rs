@@ -2,9 +2,10 @@
 //!
 //! What is typed never leaves this thread and is never written down. The core only keeps the last word.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -18,7 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::core::Typist;
-use crate::others;
+use crate::{letters, others};
+
+/// Windows repeats a key after a second at the latest. Later it is a new one, and nobody saw the old one let go.
+const LONGEST_REPEAT: Duration = Duration::from_millis(1200);
 
 pub struct Watcher {
     snippets: Sender<String>,
@@ -34,6 +38,8 @@ struct Watch {
 thread_local! {
     /// Windows calls the hook without a way to pass this.
     static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+    /// The letter that went to the app letters, and when it last came. It comes again and again until it is let go.
+    static TAKEN: Cell<Option<(u8, Instant)>> = const { Cell::new(None) };
 }
 
 impl Watcher {
@@ -78,7 +84,7 @@ fn watch(news: &Receiver<String>) {
             // SAFETY: a hook that is gone only makes the call fail.
             unsafe { _ = UnhookWindowsHookEx(old) };
         }
-        if is_needed {
+        if is_needed || letters::is_on() {
             // SAFETY: the function lives as long as the program, and the hook belongs to this thread.
             hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0) }.ok();
         }
@@ -91,6 +97,13 @@ fn watch(news: &Receiver<String>) {
 
 unsafe extern "system" fn on_key(code: i32, event: WPARAM, info: LPARAM) -> LRESULT {
     let is_down = event.0 as u32 == WM_KEYDOWN || event.0 as u32 == WM_SYSKEYDOWN;
+    if code == 0 && letters::is_on() {
+        // SAFETY: Windows passes this structure with every key.
+        let key = unsafe { *(info.0 as *const KBDLLHOOKSTRUCT) };
+        if key.dwExtraInfo != others::OURS && is_for_letters(VIRTUAL_KEY(key.vkCode as u16), is_down) {
+            return LRESULT(1);
+        }
+    }
     if code == 0 && is_down {
         // SAFETY: Windows passes this structure with every key.
         let key = unsafe { *(info.0 as *const KBDLLHOOKSTRUCT) };
@@ -100,6 +113,42 @@ unsafe extern "system" fn on_key(code: i32, event: WPARAM, info: LPARAM) -> LRES
     }
     // SAFETY: these are the arguments of this call.
     unsafe { CallNextHookEx(None, code, event, info) }
+}
+
+/// Right Ctrl and a letter are for the app letters. With Shift they pin the letter to the app in front.
+fn is_for_letters(code: VIRTUAL_KEY, is_down: bool) -> bool {
+    // SAFETY: the call takes a number.
+    let is_held = |code: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(code.0)) < 0 };
+    if code == VK_RCONTROL {
+        // No hook sees a key that is let go in the window of an administrator.
+        if is_down && !is_held(VK_RCONTROL) {
+            letters::held(false);
+        }
+        letters::held(is_down);
+        return false;
+    }
+    // A key has the letter of the layout as its number.
+    let letter = u8::try_from(code.0).ok().filter(u8::is_ascii_uppercase);
+    let now = Instant::now();
+    if let Some((taken, last)) = TAKEN.get()
+        && letter == Some(taken)
+        && now - last < LONGEST_REPEAT
+    {
+        TAKEN.set(is_down.then_some((taken, now)));
+        return true;
+    }
+    if !is_down {
+        return false;
+    }
+    let Some(letter) = letter.filter(|_| is_held(VK_RCONTROL) && ![VK_LCONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(is_held)) else {
+        letters::other();
+        return false;
+    };
+    TAKEN.set(Some((letter, now)));
+    // The next word belongs to another program.
+    take("");
+    letters::press(char::from(letter.to_ascii_lowercase()), is_held(VK_SHIFT));
+    true
 }
 
 /// Returns whether the key must not reach the other program.
