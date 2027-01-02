@@ -121,29 +121,24 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
         } else { [] }
     }
     let previous = l.session.at
-    let old_top = l.top
-    let old_action_top = l.action_top
-    let old_action: Option<u64> = if l.session.panel is .Some(p) { .Some(p.at) } else { .None }
+    let actions = l.session.panel.is_some()
     let rows = l.session.rows.len()
-    let actions = old_action.is_some()
     let effects = l.session.on(event, text, now)
+    let reset = event == "typed" || event == "hidden"
+    let navigate = event == "key" || event == "held" || event == "typed-action" || event == "select"
+    let panel_changed = actions != l.session.panel.is_some()
     if event == "typed-action" { l.action_query = text.clone() }
-    if event == "typed" || event == "hidden" {
-        l.top = 0
-        l.wheel_remainder = 0
-        l.motion = Motion { enabled: l.motion.enabled }
+    if reset { l.top = 0 }
+    if reset || navigate || panel_changed || previous != l.session.at { l.wheel_remainder = 0 }
+    if reset || navigate { l.motion = Motion { enabled: l.motion.enabled } }
+    else if rows != l.session.rows.len() { l.motion.scroll = Shift {} }
+    if panel_changed || event == "typed-action" {
+        l.action_top = 0
+        l.motion.card = Shift {}
+    } else if navigate && l.session.panel is .Some(p) {
+        let at = p.at.to_i32()
+        l.action_top = std.num.clamp(l.action_top, std.num.max(0, at - 8), at)
     }
-    if actions != l.session.panel.is_some() {
-        l.wheel_remainder = 0
-        l.motion.focus = Shift {}
-        l.motion.card = if l.motion.enabled && !actions { Shift { by: 6, start: now_ms(), duration: 145 } } else { Shift {} }
-    }
-    if event == "typed-action" || previous != l.session.at { l.wheel_remainder = 0 }
-    if event == "typed-action" || rows != l.session.rows.len() {
-        l.motion.focus = Shift {}
-        l.motion.scroll = Shift {}
-    }
-    if actions != l.session.panel.is_some() || event == "typed-action" { l.action_top = 0 }
     if l.top > 0 && rows > l.session.rows.len() { l.clamp_scroll() }
     let next = l.session.preview()
     let unchanged = next is .Some(p) && l.preview is .Some(old) && p.body == old.body && p.kind == old.kind
@@ -190,16 +185,6 @@ pub fn Launcher.send(mut l: Launcher, event: str, text: str = "") -> bool needs 
             }
         }
     }
-    if event == "key" || event == "held" || event == "typed-action" {
-        if l.session.panel is .Some(p) {
-            let at = p.at.to_i32()
-            l.action_top = std.num.clamp(l.action_top, std.num.max(0, at - 8), at)
-        }
-    }
-    if old_action_top != l.action_top { l.motion.focus = Shift {} }
-    else if (event == "key" || event == "held") && rows == l.session.rows.len() && actions == l.session.panel.is_some() {
-        l.navigate(previous, old_top, old_action)
-    } else if previous != l.session.at || event == "select" { l.motion.focus = Shift {} }
     used
 }
 
@@ -301,17 +286,23 @@ pub fn Launcher.reply(mut l: Launcher, move result: Effect) needs { std.sys.Fs, 
     if !result.name.is_empty() { let _ = l.send(result.name, result.a) }
 }
 
-pub fn Launcher.click(mut l: Launcher, x: i32, y: i32) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub fn Launcher.click(mut l: Launcher, x: i32, y: i32, pointer: bool = true) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let target = l.hit(x, y)
     if target is .Row(_) | .Action(_) {
         let t = now_ms()
         if l.pressed_at != 0 && t < l.pressed_at + 500 { return }
         l.pressed_at = t
     }
+    if !pointer { l.motion = Motion { enabled: l.motion.enabled } }
     match target {
         .Row(i) => { let _ = l.send("press", "$i") }
         .Action(i) => { let _ = l.send("press-action", "$i") }
-        .Panel => { let _ = l.send("panel") }
+        .Panel => {
+            let _ = l.send("panel")
+            if pointer && l.motion.enabled && l.session.panel.is_some() {
+                l.motion.card = Shift { by: 6, start: now_ms(), duration: 145 }
+            }
+        }
         .Back => { let _ = l.send("back") }
         .None => ()
     }
@@ -325,7 +316,7 @@ pub fn Launcher.press_control(mut l: Launcher, id: u64) needs { std.sys.Fs, std.
     let i = id % 32
     if !l.shown || id / 32 != l.controls || i >= l.hits.len() { return }
     let r = l.hits[i].bounds
-    l.click(r.x + r.w / 2, r.y + r.h / 2)
+    l.click(r.x + r.w / 2, r.y + r.h / 2, false)
 }
 
 pub fn Launcher.point(mut l: Launcher, x: i32, y: i32) {

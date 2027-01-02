@@ -1,5 +1,4 @@
-/// All distances are offsets from the new layout. Keyboard input and Enter
-/// always target the new selection, even if an earlier transition is running.
+/// Wheel and Actions offsets are relative to the final layout.
 namespace bbar
 
 @derive(Copy)
@@ -11,22 +10,22 @@ pub fn Shift.at(s: Shift, now: u64) -> i32 {
     std.f32.round(s.by.to_f32() * (1.0 - progress)).to_i32()
 }
 
+@derive(Copy)
 pub struct Motion {
     enabled: bool = false
     scroll: Shift = Shift {}
-    focus: Shift = Shift {}
     card: Shift = Shift {}
     next: u64 = 0
 }
 
 @derive(Copy)
-pub struct Pose { scroll: i32 = 0, focus: i32 = 0, card: i32 = 0 }
+pub struct Pose { scroll: i32 = 0, card: i32 = 0 }
 
 pub fn Motion.sample(mut m: Motion, now: u64) -> Pose {
     m.next = 0
     if !m.enabled { return Pose {} }
-    let p = Pose { scroll: m.scroll.at(now), focus: m.focus.at(now), card: m.card.at(now) }
-    if p.scroll != 0 || p.focus != 0 || p.card != 0 { m.next = now + 15 }
+    let p = Pose { scroll: m.scroll.at(now), card: m.card.at(now) }
+    if p.scroll != 0 || p.card != 0 { m.next = now + 15 }
     p
 }
 
@@ -34,30 +33,4 @@ pub fn Motion.slide(mut m: Motion, old: i32, top: i32, direct: bool, now: u64) {
     let by = old + m.scroll.at(now) - top
     m.scroll = if !m.enabled || direct || by < -240 || by > 240 { Shift {} }
         else { Shift { by, start: now, duration: 135 } }
-}
-
-/// Do not sweep a highlight across unrelated results, across a change of
-/// section, or from the last row to the first on keyboard wraparound.
-pub fn Launcher.navigate(mut l: Launcher, old: u64, old_top: i32, action: Option<u64>) {
-    if !l.motion.enabled || !l.shown { return }
-    let now = now_ms()
-    if old_top != l.top { l.motion.slide(old_top, l.top, false, now) }
-    let by = 0i32
-    if l.session.panel is .Some(p) {
-        let .Some(from) = action else { return }
-        if from == p.at { return }
-        by = (from.to_i32() - p.at.to_i32()) * 36
-    } else {
-        let at = l.session.at
-        if at == old { return }
-        if old < l.session.rows.len() && at < l.session.rows.len() {
-            let prev = l.session.rows[old]
-            let row = l.session.rows[at]
-            if prev.section == row.section && prev.kind != "answer" && row.kind != "answer" {
-                by = (old.to_i32() - at.to_i32()) * LINE
-            }
-        }
-    }
-    l.motion.focus = if by == 0 || by < -LINE || by > LINE { Shift {} }
-        else { Shift { by: by + l.motion.focus.at(now), start: now, duration: 105 } }
 }
