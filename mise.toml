@@ -11,6 +11,16 @@ description = "Open bbar"
 depends = ["fetch"]
 run = "cargo run --release"
 
+[tasks.dev]
+description = "Try this checkout in place of the installed bbar, with its own data (Windows)"
+depends = ["fetch"]
+run = "pwsh -NoProfile -File tools/dev.ps1"
+
+[tasks."dev:new"]
+description = "The same as a new user, who sees the first steps"
+depends = ["fetch"]
+run = "pwsh -NoProfile -File tools/dev.ps1 -New"
+
 [tasks.test]
 description = "Test the Blood core and the window"
 depends = ["test:core", "test:window"]

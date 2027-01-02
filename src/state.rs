@@ -736,6 +736,12 @@ impl State {
     }
 
     fn toggle_autostart(&mut self, tx: &mut Tx) {
+        // A preview is not what should start with the computer, but its switch still has to move.
+        if cfg!(debug_assertions) {
+            PRETENDS.fetch_xor(true, Ordering::Relaxed);
+            self.on("autostart", starts_itself(), tx);
+            return;
+        }
         let is_on = starts_itself() == "1";
         let done = if is_on { rune::login_item::disable_with(&crate::login()) } else { rune::login_item::enable_with(&crate::login()) };
         self.on("autostart", starts_itself(), tx);
@@ -826,7 +832,13 @@ impl State {
     }
 }
 
+/// Whether a debug build says that it starts with the computer.
+static PRETENDS: AtomicBool = AtomicBool::new(false);
+
 fn starts_itself() -> &'static str {
+    if cfg!(debug_assertions) {
+        return if PRETENDS.load(Ordering::Relaxed) { "1" } else { "0" };
+    }
     if rune::login_item::status_with(&crate::login()).is_enabled() { "1" } else { "0" }
 }
 
